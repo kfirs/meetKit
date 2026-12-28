@@ -1,0 +1,13 @@
+pydantic_settings/sources/utils.py:47: IncompleteFieldDefinitionWarning: Field 'lifespan' has an incomplete definition: its annotation contains an unresolved forward reference, so settings sources may fail to correctly resolve its value. Call `model_rebuild()` on the model where the field is defined, once all the referenced types are defined.
+  warnings.warn(
+Processing request of type ListToolsRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+Processing request of type CallToolRequest
+.
+----------------------------------------------------------------------
+Ran 1 test in 2.139s
+
+OK
+PASS: 19.2 MB uploaded in private store; report and one image retrieved through authenticated HTTP and MCP; cross-meeting access denied; no email attachments.

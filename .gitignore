@@ -1,0 +1,11 @@
+private-data/
+.env
+.env.*
+*.keystore
+*.jks
+__pycache__/
+*.pyc
+.gradle/
+build/
+local.properties
+*.apk
