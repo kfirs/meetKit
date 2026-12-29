@@ -1,0 +1,46 @@
+# INERT TEMPLATE: keep outside .github/workflows until separately authorized.
+# Bind final reviewed source and affirmative independent diagnostic receipt.
+name: One-shot MeetMeKit actual native animation qualification
+on:
+  push:
+    branches: [codex/meetmekit-active-animation-qualification]
+    paths: ['.github/workflows/meetmekit-active-animation-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-active-animation-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-product-virtual-capture:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-active-animation-qualification' && github.event.before == '2b4269f27b5d93b57b8042cb26edc4533b1d42c2'
+    env:
+      MEETKIT_CAPTURE_APPROVED_PARENT: 2b4269f27b5d93b57b8042cb26edc4533b1d42c2
+      MEETKIT_CAPTURE_ANIMATION_PROOF: '1'
+      MEETKIT_CAPTURE_LAB_RUN_ID: 52538349894
+      MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Actual product isolated synthetic capture
+        shell: bash
+        run: bash experiments/product-capture-smoke/ci-product-capture-once.sh
+      - name: Upload exactly six synthetic app-only animation screenshots
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: meetmekit-synthetic-native-animation
+          path: |
+            ${{ runner.temp }}/meetmekit-synthetic-animation/recording-1.png
+            ${{ runner.temp }}/meetmekit-synthetic-animation/recording-2.png
+            ${{ runner.temp }}/meetmekit-synthetic-animation/paused-1.png
+            ${{ runner.temp }}/meetmekit-synthetic-animation/paused-2.png
+            ${{ runner.temp }}/meetmekit-synthetic-animation/finished-1.png
+            ${{ runner.temp }}/meetmekit-synthetic-animation/finished-2.png
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: false

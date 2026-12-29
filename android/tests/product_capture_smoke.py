@@ -775,7 +775,8 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--virtual-silence-host-mic-disabled",action="store_true",required=True)
     parser.add_argument("--scope",choices=("core","full"),required=True)
-    a=parser.parse_args();include_notes=a.scope=="full"
+    parser.add_argument("--animation-folder",type=Path)
+    a=parser.parse_args();include_notes=a.scope=="full";animation=None
     stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set();observed_start_id=""
     def adb(*args,timeout=8):return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
@@ -990,13 +991,43 @@ def main():
         require(valid_id(meeting),"MEETING_SCOPE")
         data=adb("exec-out","run-as",PACKAGE,"head","-c",str(MAX_MANIFEST+1),"files/meetings/"+meeting+"/meeting.json",timeout=10)
         require(len(data)<=MAX_MANIFEST,"JOURNAL_LIMIT");return data
+    def animation_capture(phase,meeting):
+        if animation is None:return
+        from product_visual_evidence import VisualHold
+        def checkpoint():
+            require(note_own_window(sh("dumpsys","window",timeout=5)) and selected_meeting()==meeting,"ANIMATION_OWNER")
+            tree=dump();require(note_own_window(sh("dumpsys","window",timeout=5)),"ANIMATION_WINDOW")
+            if phase=="recording":
+                require(status(tree,"Microphone recording") and op() is True and startup_notice() is True and read_startup_journal(meeting)=="RECORDING_OPEN","ANIMATION_ACTIVE")
+            elif phase=="paused":
+                require(status(tree,"Paused · microphone off") and op() is False and startup_notice() is True,"ANIMATION_PAUSED")
+                verify_manifest(manifest(meeting),meeting,"paused",1,include_notes=include_notes)
+            else:
+                require(status(tree,"Microphone not observed") and op() is False and startup_notice() is False,"ANIMATION_FINISHED")
+                verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=include_notes)
+                from product_usability_observer import app_semantic_node
+                require(app_semantic_node(tree,"finish_saved_receipt","Meeting saved locally. Open Meetings to review.") is not None,"ANIMATION_FINISHED")
+                return "FINISHED"
+            nodes=[n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("resource-id")==PACKAGE+":id/capture_elapsed" and n.get("visible-to-user")!="false"]
+            require(len(nodes)==1,"ANIMATION_ANCHOR")
+            bounds=rect(nodes[0]);require(bounds is not None and bounds[2]-bounds[0]==bounds[3]-bounds[1]==352,"ANIMATION_ANCHOR")
+            return bounds
+        # Tap/swipe only existing trusted visible app controls; no raw UI output.
+        # The active and paused anchor must be in the top of the scroll panel.
+        if phase!="recording":top()
+        try:
+            animation.take(phase,boundary=assert_offline,checkpoint=checkpoint,own_window=lambda:note_own_window(sh("dumpsys","window",timeout=5)),screenshot=lambda:adb("exec-out","screencap","-p",timeout=8))
+        except VisualHold as exc:
+            code=str(exc)
+            raise Hold(code if re.fullmatch(r"[A-Z_]+",code) else "ANIMATION_HOLD") from None
+        print("PRODUCT_CAPTURE_ANIMATION:"+phase.upper()+(":TERMINAL_SCREENSHOTS" if phase=="finished" else ":PASS"),flush=True)
     def stage_begin(value):
         nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
     def stage_pass():assert_offline();emit(stage,"PASS")
     try:
         print("PRODUCT_CAPTURE_SCOPE:"+("FULL_NOTE_AND_CORE" if include_notes else "CORE_ONLY_NOTE_NOT_EXERCISED"),flush=True)
         emit(stage,"BEGIN")
-        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-wave2-3-adapters","RUNNER_SCOPE")
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetmekit-active-animation-qualification","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
         verify_virtual_audio_environment(os.environ)
         require(re.fullmatch(r"emulator-[0-9]+",a.serial) is not None and re.fullmatch(r"[A-Za-z0-9_-]+",a.avd) is not None,"EMULATOR_SCOPE")
@@ -1016,6 +1047,9 @@ def main():
         require(re.search(r"^package: name='com\.inpersonmeetkit\.app'",badging,re.M) and "application-label:'MeetMeKit'" in badging and "launchable-activity: name='com.inpersonmeetkit.app.MainActivity'" in badging and "application-debuggable" in badging,"APK_MANIFEST")
         require(not sh("pm","list","packages",PACKAGE).strip(),"PACKAGE_EXISTS")
         stage_pass()
+        if a.animation_folder:
+            from product_capture_animation import Evidence
+            animation=Evidence(a.animation_folder)
         stage_begin("INSTALL")
         install_capture_apk(a.serial,a.apk);installed=True
         require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
@@ -1058,7 +1092,7 @@ def main():
         stage_begin("ACTIVE")
         wait_status("Microphone recording");assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
         meeting=selected_meeting();require(not observed_start_id or observed_start_id==meeting,"START_JOURNAL_OWNER_CHANGED")
-        wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);stage_pass()
+        wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);animation_capture("recording",meeting);stage_pass()
         if include_notes:
             stage_begin("NOTE")
             type_fixture("Quick note",NOTE)
@@ -1091,7 +1125,7 @@ def main():
         assert_op(True);first_last=time.monotonic();tap("Pause microphone")
         first_release=wait_op(False);wait_status("Paused · microphone off")
         first_manifest=manifest(meeting);verify_manifest(first_manifest,meeting,"paused",1,include_notes=include_notes)
-        stage_pass()
+        animation_capture("paused",meeting);stage_pass()
         stage_begin("BREAK");time.sleep(5);assert_op(False)
         require(manifest(meeting)==first_manifest,"BREAK_JOURNAL_CHANGED");assert_offline();stage_pass()
         stage_begin("RESUME")
@@ -1113,7 +1147,7 @@ def main():
         finish_receipt();print("PRODUCT_CAPTURE_FINISH_UI:REQUEST_OR_SAVED_PASS",flush=True)
         second_release=wait_op(False);wait_status("Microphone not observed")
         wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=include_notes),op,startup_notice)
-        finish_receipt(True);print("PRODUCT_CAPTURE_FINISH_UI:SAVED_PASS",flush=True);stage_pass()
+        finish_receipt(True);animation_capture("finished",meeting);print("PRODUCT_CAPTURE_FINISH_UI:SAVED_PASS",flush=True);stage_pass()
         stage_begin("SEALED")
         stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2,include_notes=include_notes)
         assert_offline();stage_pass()
@@ -1158,6 +1192,8 @@ def main():
         sh("am","force-stop",PACKAGE,timeout=5);wait_op(False)
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity",timeout=20);history()
         require(manifest(meeting)==stored,"HISTORY_JOURNAL_CHANGED");assert_offline();stage_pass()
+        if animation is not None:
+            for name,digest in animation.finish():print("PRODUCT_CAPTURE_ANIMATION_IMAGE:"+name+":"+digest,flush=True)
         stage_begin("COMPLETE");journey_complete=True;return 0
     except Hold as exc:
         emit(stage,"HOLD")
