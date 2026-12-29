@@ -2,10 +2,10 @@
 # Inert until an exact, separately authorized one-shot workflow invokes it.
 set -euo pipefail
 # Scope fixed before any startup; separately reviewed one-shot may select full.
-capture_scope=full
+capture_scope=core
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-capture-smoke"; shared="$repo/experiments/product-ui-smoke"
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-wave2-3-adapters && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-polished-core-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
 [[ "${MEETKIT_CAPTURE_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_CAPTURE_APPROVED_PARENT" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_CAPTURE_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
@@ -112,7 +112,7 @@ echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-wave2-3-adapters bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-polished-core-qualification bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.

@@ -3,18 +3,18 @@
 name: One-shot MeetMeKit actual product virtual-null-audio capture
 on:
   push:
-    branches: [codex/meetkit-wave2-3-adapters]
+    branches: [codex/meetkit-polished-core-qualification]
     paths: ['.github/workflows/meetmekit-product-capture-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-product-capture-one-shot
+  group: meetmekit-polished-core-one-shot
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '42a5a6dd7bad30cce6571f992ce84bb22a614eda'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-polished-core-qualification' && github.event.before == '663b0da98c9e6f9fc0a8ec889a957ee50e668866'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: 42a5a6dd7bad30cce6571f992ce84bb22a614eda
+      MEETKIT_CAPTURE_APPROVED_PARENT: 663b0da98c9e6f9fc0a8ec889a957ee50e668866
       MEETKIT_CAPTURE_LAB_RUN_ID: 52538349894
       MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48
     runs-on: ubuntu-24.04

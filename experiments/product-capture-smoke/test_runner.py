@@ -159,9 +159,18 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","42a5a6dd7bad30cce6571f992ce84bb22a614eda")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","663b0da98c9e6f9fc0a8ec889a957ee50e668866").replace("codex/meetkit-wave2-3-adapters","codex/meetkit-polished-core-qualification").replace("group: meetmekit-product-capture-one-shot","group: meetmekit-polished-core-one-shot")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)
+            # All three active guards must name the same single dedicated ref.
+            dedicated_ref="refs/heads/codex/meetkit-polished-core-qualification"
+            harness=(REPO/"android/tests/product_capture_smoke.py").read_text()
+            self.assertEqual(active.read_text().count(dedicated_ref),1)
+            self.assertEqual(outer.count(dedicated_ref),2)
+            self.assertEqual(harness.count(dedicated_ref),1)
+            for source in (active.read_text(),outer,harness):
+                self.assertNotIn("refs/heads/codex/meetkit-wave2-3-adapters",source)
+            self.assertIn('os.environ.get("GITHUB_REF")=="'+dedicated_ref+'","RUNNER_SCOPE"',harness)
 
 if __name__=="__main__":unittest.main()
