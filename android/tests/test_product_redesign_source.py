@@ -10,8 +10,11 @@ class Redesign(unittest.TestCase):
    self.assertIn(name,IDS);self.assertIn('"'+name+'"',SOURCE)
   self.assertIn('getResources().getIdentifier(name,"id",getPackageName())',SOURCE)
  def test_fixed_controls_and_real_capture_state(self):
-  self.assertLess(SOURCE.index('pause=button('),SOURCE.index('shell.addView(scroll'))
-  self.assertLess(SOURCE.index('finish=button('),SOURCE.index('shell.addView(scroll'))
+  self.assertLess(SOURCE.index('layout=captureFooter;pause=pagingButton('),SOURCE.index('shell.addView(scroll'))
+  self.assertLess(SOURCE.index('finish=pagingButton('),SOURCE.index('shell.addView(scroll'))
+  self.assertLess(SOURCE.index('shell.addView(scroll'),SOURCE.index('shell.addView(captureFooter'))
+  self.assertLess(SOURCE.index('shell.addView(captureFooter'),SOURCE.index('shell.addView(navigation'))
+  self.assertIn('captureFooter.setVisibility(mustCapture?View.VISIBLE:View.GONE)',SOURCE)
   self.assertIn('navigation.setVisibility(mustCapture?View.GONE:View.VISIBLE)',SOURCE)
   self.assertIn('captureIndicator.setVisibility(mustCapture?View.VISIBLE:View.GONE)',SOURCE)
   self.assertIn('ProductCaptureIndicator.fromObserved(captureStatus,!good||!CaptureService.failure.isEmpty()||CaptureService.failureReason!=CaptureDiagnostic.Code.NONE)',SOURCE)

@@ -170,6 +170,27 @@ def visible_rect(node, width, height, min_height=1):
     return b if 0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height and y2-y1 >= min_height and x2-x1 >= min_height else None
 
 
+PHOTO_CLOSE_CODES=frozenset({"READY","ID_MISSING","ID_AMBIGUOUS","CLASS","LABEL_CASE","LABEL_OTHER","HIDDEN","DISABLED","NOT_CLICKABLE","BOUNDS","UNDERSIZED","OCCLUDED","OVERLAY"})
+def photo_close_evidence(tree,width,height,dpi,safe):
+    """Read-only finite modal diagnosis; never emits label or geometry."""
+    if any(n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")):return "OVERLAY"
+    nodes=[n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("resource-id")==PACKAGE+":id/photo_close"]
+    if len(nodes)!=1:return "ID_MISSING" if not nodes else "ID_AMBIGUOUS"
+    n=nodes[0]
+    if n.get("class")!="android.widget.Button":return "CLASS"
+    label=n.get("text","")
+    if label!="Close":return "LABEL_CASE" if label.casefold()=="close" else "LABEL_OTHER"
+    if n.get("visible-to-user")=="false":return "HIDDEN"
+    if n.get("enabled")!="true":return "DISABLED"
+    if n.get("clickable")!="true":return "NOT_CLICKABLE"
+    b=visible_rect(n,width,height)
+    if b is None:return "BOUNDS"
+    minimum=round(dpi*48/160)
+    if min(b[2]-b[0],b[3]-b[1])<minimum:return "UNDERSIZED"
+    if not(safe[0]<=b[0]<b[2]<=safe[2] and safe[1]<=b[1]<b[3]<=safe[3]):return "OCCLUDED"
+    return "READY"
+
+
 def find_control(root, text, width, height, match="exact", action=False, min_height=1):
     parents = {c:p for p in root.iter() for c in p}
     results = {}
@@ -924,8 +945,11 @@ def main():
     scope.add_argument("--observe-media-only",action="store_true",help="Independent actual local-media journey; notes history not re-exercised")
     scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
+    parser.add_argument("--photo-visual-output",type=Path)
     args=parser.parse_args()
     require(not (args.observe_history or args.observe_media_only or args.observe_photo_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require((args.photo_visual_output is not None)==args.observe_photo_only,"Photo evidence scope")
+    if args.observe_photo_only:require(args.photo_visual_output==args.synthetic_media_fixture.parent/"photo-visual-png" and args.profile=="phone","Exact photo evidence path")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -1152,7 +1176,17 @@ def main():
             # snapshot has exact app-owned button identity/geometry; no idle
             # dump or scroll while live progress is updating.
             try:
-                if non_idle:
+                if stage in {"PHOTO6_CLOSE","PHOTO8_CLOSE"}:
+                    # Modal Close is fixed, not an app scroll target. Observe
+                    # exact current app window, semantic Button and safe insets;
+                    # no swipe or fallback action when evidence is missing.
+                    require(rid=="photo_close" and label=="Close" and not desc,"Photo close target scope")
+                    safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    evidence=photo_close_evidence(tree(),width,height,dpi,safe)
+                    require(evidence in PHOTO_CLOSE_CODES,"Photo close diagnostic scope")
+                    print("PRODUCT_UI_PHOTO_CLOSE_DIAG:"+stage+":"+evidence,flush=True)
+                    require(evidence=="READY" and own(),"Photo close evidence unavailable")
+                elif non_idle:
                     require(app_semantic_node(playback_tree(),rid,label,action=True,description=desc) is not None,"Exact playback target not visible")
                 else:reveal(label,action=True)
             except Exception as exc:
@@ -1176,6 +1210,10 @@ def main():
             from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID,player_time,progress_proof,paused_proof,seek_proof,photo_orientation_oracle
             from product_usability_observer import source_safe,inside,screenshot_hash
         prepared=verify_local_fixture(args.synthetic_media_fixture,MEETING_ID,MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID)
+        visual=None
+        if photo_only:
+            from product_photo_visual_evidence import PhotoVisualEvidence
+            visual=PhotoVisualEvidence(args.photo_visual_output,width,height)
         advance("HISTORY_EMPTY")
         observe("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
         advance("FIXTURE");offline("before synthetic fixture")
@@ -1248,14 +1286,31 @@ def main():
             def photo_visible(t):return seen(t,"photo_image","Saved local photo",True)
             observe("PHOTO"+str(orientation)+"_OPEN","photo_view",row_desc,photo_visible,True)
             with media_step("PHOTO"+str(orientation)+"_PROOF"):
-                photo=app_semantic_node(tree(),"photo_image","Saved local photo",description=True);require(photo is not None,"Synthetic photo image missing")
-                bounds=box(photo.get('bounds',''));safe=source_safe(read("dumpsys","window","displays"),width,height);require(inside(bounds,safe),"Synthetic photo clipped")
-                require(own(),"Photo window changed")
-                png=shot();screenshot_hash(png,width,height)
-                current=app_semantic_node(tree(),"photo_image","Saved local photo",description=True)
-                require(current is not None and box(current.get('bounds',''))==bounds and source_safe(read("dumpsys","window","displays"),width,height)==safe and own(),"Photo geometry changed")
-                photo_orientation_oracle(png,bounds,orientation)
-                boundary()
+                if photo_only:
+                    def checkpoint():
+                        t=tree();safe=source_safe(read("dumpsys","window","displays"),width,height)
+                        photo=app_semantic_node(t,"photo_image","Saved local photo",description=True)
+                        require(photo is not None and photo_close_evidence(t,width,height,dpi,safe)=="READY","Exact synthetic photo modal")
+                        bounds=box(photo.get('bounds',''));require(inside(bounds,safe),"Synthetic photo clipped")
+                        # No visible foreign application/dialog within the actual
+                        # safe app area. Navigation/status chrome outside allowed.
+                        for n in t.iter("node"):
+                            if n.get("visible-to-user")=="false" or n.get("package") in {"",PACKAGE}:continue
+                            b=box(n.get("bounds",""))
+                            require(not b or not (max(b[0],safe[0])<min(b[2],safe[2]) and max(b[1],safe[1])<min(b[3],safe[3])),"Unexpected foreign UI")
+                        require(own(),"Photo window changed")
+                        return bounds
+                    row=visual.take(orientation,boundary=boundary,own_window=own,checkpoint=checkpoint,screenshot=shot)
+                    print("PRODUCT_UI_PHOTO_VISUAL:"+str(orientation)+":"+row["sha256"],flush=True)
+                else:
+                    photo=app_semantic_node(tree(),"photo_image","Saved local photo",description=True);require(photo is not None,"Synthetic photo image missing")
+                    bounds=box(photo.get('bounds',''));safe=source_safe(read("dumpsys","window","displays"),width,height);require(inside(bounds,safe),"Synthetic photo clipped")
+                    require(own(),"Photo window changed")
+                    png=shot();screenshot_hash(png,width,height)
+                    current=app_semantic_node(tree(),"photo_image","Saved local photo",description=True)
+                    require(current is not None and box(current.get('bounds',''))==bounds and source_safe(read("dumpsys","window","displays"),width,height)==safe and own(),"Photo geometry changed")
+                    photo_orientation_oracle(png,bounds,orientation)
+                    boundary()
             print("PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),flush=True)
             observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
         if photo_only:
@@ -1263,6 +1318,7 @@ def main():
             for role,name,data,digest in prepared:
                 with media_step("POST_READ_"+role):readback_fixture(args.serial,role,name,data,digest)
             boundary()
+            visual.finish()
         if not photo_only:
             observe("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after observed history");boundary()

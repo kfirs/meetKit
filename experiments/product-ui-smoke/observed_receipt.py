@@ -37,6 +37,10 @@ def receipts(raw,*,media_only=False,photo_only=False):
         if taps!=["PRODUCT_UI_OBSERVED_ACTION:"+stage+":TAP_SENT" for stage in expected]:raise ValueError("TAPS")
         snapshots=[line for line in raw.splitlines() if line.startswith("PRODUCT_UI_PLAYBACK_SNAPSHOT:")]
         if photo_only:
+            visual=[x for x in raw.splitlines() if x.startswith("PRODUCT_UI_PHOTO_VISUAL:")]
+            if len(visual)!=2 or any(re.fullmatch("PRODUCT_UI_PHOTO_VISUAL:"+str(o)+":[0-9a-f]{64}",line) is None for o,line in zip((6,8),visual)):raise ValueError("PHOTO_VISUAL")
+            for o,line in zip((6,8),visual):
+                if not raw.index("PRODUCT_UI_MEDIA_STEP:PHOTO"+str(o)+"_PROOF:BEGIN")<raw.index(line)<raw.index("PRODUCT_UI_MEDIA_STEP:PHOTO"+str(o)+"_PROOF:PASS"):raise ValueError("PHOTO_VISUAL_ORDER")
             stage_pass=[x for x in raw.splitlines() if x.startswith("PRODUCT_UI_OBSERVED:")]
             if stage_pass!=["PRODUCT_UI_OBSERVED:"+stage+":PASS" for stage in expected]:raise ValueError("PHOTO_STAGES")
             actual=[x for x in raw.splitlines() if x.startswith(("PRODUCT_UI_OBSERVED:","PRODUCT_UI_MEDIA_PROOF:","PRODUCT_UI_MEDIA_STEP:PHOTO6_PROOF:","PRODUCT_UI_MEDIA_STEP:PHOTO8_PROOF:"))]

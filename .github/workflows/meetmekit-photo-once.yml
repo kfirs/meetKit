@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-photo-qualification' && github.event.before == 'a1e5c410b9b85270c251d94de96f86d922089633'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-photo-qualification' && github.event.before == 'dccafe29e7c7878ecdd0b0a9301b8a2e6bf0b57e'
     env:
-      MEETKIT_APPROVED_PARENT: a1e5c410b9b85270c251d94de96f86d922089633
+      MEETKIT_APPROVED_PARENT: dccafe29e7c7878ecdd0b0a9301b8a2e6bf0b57e
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -26,3 +26,13 @@ jobs:
       - name: Actual product isolated no-mic smoke
         shell: bash
         run: bash experiments/product-ui-smoke/ci-product-ui-once.sh photo-only
+      - name: Upload two actual synthetic saved-photo modal screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: meetmekit-synthetic-saved-photo
+          path: |
+            ${{ runner.temp }}/meetmekit-synthetic-photos/photo6.png
+            ${{ runner.temp }}/meetmekit-synthetic-photos/photo8.png
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: false
