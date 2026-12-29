@@ -5,7 +5,7 @@ set -euo pipefail
 capture_scope=camera-provider
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-camera-provider-smoke"; shared="$repo/experiments/product-ui-smoke"
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetmekit-camera-provider-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetmekit-camera-fixture-explicit-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
 [[ "${MEETKIT_CAPTURE_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_CAPTURE_APPROVED_PARENT" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_CAPTURE_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
@@ -13,27 +13,13 @@ e=json.load(open(sys.argv[1]));assert e.get("before")==sys.argv[2] and e.get("af
 PY
 # Guard the complete exact independently reviewed candidate path set, not just the workflow.
 expected_paths=$(cat <<'MEETKIT_CAMERA_PATHS'
-.github/workflows/meetmekit-camera-provider-once.yml
-android/app/src/main/java/com/inpersonmeetkit/app/LegacyCameraAdmission.java
-android/app/src/main/java/com/inpersonmeetkit/app/LegacySelectedMeeting.java
-android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java
-android/app/src/main/java/com/inpersonmeetkit/app/MeetingStore.java
-android/app/src/main/java/com/inpersonmeetkit/app/PhotoProvider.java
-android/tests/LegacyCameraAdmissionTest.java
-android/tests/MeetingStoreContractTest.java
-android/tests/local_export_proof.py
-android/tests/product_camera_provider_contract.py
+.github/workflows/meetmekit-camera-fixture-explicit-once.yml
 android/tests/product_camera_provider_smoke.py
-android/tests/test_product_camera_provider_contract.py
-experiments/product-camera-provider-smoke/README.md
+experiments/product-camera-provider-smoke/README-explicit-variant.md
 experiments/product-camera-provider-smoke/ci-product-capture-once.sh
-experiments/product-camera-provider-smoke/fixture/AndroidManifest.xml
-experiments/product-camera-provider-smoke/fixture/SyntheticCameraActivity.java
-experiments/product-camera-provider-smoke/fixture/build.sh
-experiments/product-camera-provider-smoke/fixture/fixture.json
+experiments/product-camera-provider-smoke/fixture_route_overlay.py
 experiments/product-camera-provider-smoke/receipt_filter.py
-experiments/product-camera-provider-smoke/run-in-namespace.sh
-experiments/product-camera-provider-smoke/workflow.template.yml
+experiments/product-camera-provider-smoke/test_fixture_route_overlay.py
 MEETKIT_CAMERA_PATHS
 )
 actual_paths=$(git diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)
@@ -71,7 +57,7 @@ cleanup(){
   echo "PRODUCT_VIRTUAL_CAPTURE:TEARDOWN_COMPLETE"
   if ((rc==0 && qualified==1)); then
     echo "PRODUCT_VIRTUAL_CAPTURE:PRODUCT_SYNTHETIC_PASS"
-    printf 'MeetMeKit actual product synthetic camera-provider responder and null-audio capture PASS; source %s; ephemeral test APK SHA256 %s; signer SHA256 %s; approved diagnostic run %s at %s. No physical microphone, no hardware or stock camera, no upload, agent, or physical-device qualification.\n' "$GITHUB_SHA" "$digest" "$signer" "$MEETKIT_CAPTURE_LAB_RUN_ID" "$MEETKIT_CAPTURE_LAB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
+    printf 'MeetMeKit explicit TEST-ONLY fixture-routed camera retention and null-audio capture PASS; not stock/release APK; source %s; ephemeral test APK SHA256 %s; signer SHA256 %s; approved diagnostic run %s at %s. No physical microphone, no hardware or stock camera, no upload, agent, or physical-device qualification.\n' "$GITHUB_SHA" "$digest" "$signer" "$MEETKIT_CAPTURE_LAB_RUN_ID" "$MEETKIT_CAPTURE_LAB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
   fi
   exit "$rc"
 }
@@ -98,14 +84,16 @@ unzip -q "$base/tools/buildtools.zip" -d "$base/bt"
 unzip -q "$base/tools/platform.zip" -d "$base/platform"
 bt="$base/bt/android-15"
 set +e
-bash "$shared/build-product-package.sh" "$repo" "$base" 2>&1 | python "$shared/bounded_log.py" "$base/build.log" 1048576
+python "$lane/test_fixture_route_overlay.py" >/dev/null 2>&1 || exit 1
+python "$lane/fixture_route_overlay.py" "$repo" "$base/fixture-route-overlay" || exit 1
+bash "$shared/build-product-package.sh" "$base/fixture-route-overlay" "$base" 2>&1 | python "$shared/bounded_log.py" "$base/build.log" 1048576
 build_status=("${PIPESTATUS[@]}")
 set -e
 [[ "${build_status[*]}" == "0 0" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_BUILD_OR_PACKAGE";exit 1; }
 digest=$(sha256sum "$base/apk/product-debug.apk"|cut -d' ' -f1)
 certs=$("$bt/apksigner" verify --print-certs "$base/apk/product-debug.apk") || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SIGNER";exit 1; }
 signer=$(printf '%s\n' "$certs"|python "$lane/receipt_filter.py" --signer) || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SIGNER";exit 1; }
-printf 'PRODUCT_VIRTUAL_CAPTURE:PACKAGE_PASS SHA256=%s SIGNER_SHA256=%s\n' "$digest" "$signer"
+printf 'PRODUCT_VIRTUAL_CAPTURE:EXPLICIT_TEST_VARIANT_PACKAGE_PASS SHA256=%s SIGNER_SHA256=%s\n' "$digest" "$signer"
 set +e
 bash "$lane/fixture/build.sh" "$repo" "$base" 2>&1 | python "$shared/bounded_log.py" "$base/camera-fixture-build.log" 1048576
 fixture_build_status=("${PIPESTATUS[@]}")
@@ -145,7 +133,7 @@ echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetmekit-camera-provider-qualification bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetmekit-camera-fixture-explicit-qualification bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.

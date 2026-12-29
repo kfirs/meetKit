@@ -1082,16 +1082,8 @@ def main():
         while time.monotonic()<deadline:
             comp=current_component()
             if comp==C.FIXTURE_COMPONENT:return
-            if comp==C.RESOLVER_COMPONENT:
-                real_native_touch("android",comp,lambda tree,_safe:C.resolver_row(tree),32)
-                time.sleep(.4)
-                if current_component()==C.FIXTURE_COMPONENT:return
-                require(current_component()==comp,"CAMERA_RESOLVER_SCOPE")
-                modal_action("Just once","android","android:id/button_once",component=comp,proof=C.resolver_selected)
-                for _ in range(10):
-                    if current_component()==C.FIXTURE_COMPONENT:return
-                    time.sleep(.3)
-                raise Hold("CAMERA_FIXTURE_NOT_SELECTED")
+            # Explicit fixture-only build must open the exact responder.
+            # A resolver or any foreign Activity is not an admissible fallback.
             require(comp in product_components or comp is None,"CAMERA_FOREIGN_RESPONDER")
             time.sleep(.3)
         raise Hold("CAMERA_FIXTURE_NOT_VISIBLE")
@@ -1134,9 +1126,9 @@ def main():
         nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
     def stage_pass():assert_offline();emit(stage,"PASS")
     try:
-        print("PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_FIXTURE_ONLY",flush=True)
+        print("PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_TEST_VARIANT",flush=True)
         emit(stage,"BEGIN")
-        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetmekit-camera-provider-qualification","RUNNER_SCOPE")
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetmekit-camera-fixture-explicit-qualification","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
         verify_virtual_audio_environment(os.environ)
         require(re.fullmatch(r"emulator-[0-9]+",a.serial) is not None and re.fullmatch(r"[A-Za-z0-9_-]+",a.avd) is not None,"EMULATOR_SCOPE")
