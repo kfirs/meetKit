@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off
+from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
 class ParserTests(unittest.TestCase):
     def test_exact(self):
         self.assertFalse(exact_status(ET.fromstring('<root><node package="com.inpersonmeetkit.capturetest.recordercheck" class="android.widget.TextView" text="NOT RECORDING"/></root>'),"RECORDING"))
@@ -41,4 +41,29 @@ class ParserTests(unittest.TestCase):
             b"Other Display Power: state=OFF\n",
         ):
             self.assertFalse(screen_off(unknown_or_contradicted))
+    def test_hold_diagnostic_privacy(self):
+        def tree(text,package=PACKAGE,cls="android.widget.TextView"):
+            root=ET.Element("root")
+            ET.SubElement(root,"node",{"package":package,"class":cls,"text":text})
+            return root
+        live="private /raw/path\nFirst hold: INPUT_CONFIRM / OWN_INPUT_NULL"
+        self.assertEqual(diagnostic_codes(tree(live)),(("INPUT_CONFIRM","OWN_INPUT_NULL"),None))
+        self.assertEqual(diagnostic_codes(tree(live,"other.app")),(None,None))
+        self.assertEqual(diagnostic_codes(tree(live,cls="android.widget.Button")),(None,None))
+        self.assertEqual(diagnostic_codes(tree(live+" secret")),(None,None))
+        self.assertEqual(diagnostic_codes(tree("First hold: INPUT_CONFIRM / PRIVATE_ID")),(None,None))
+        self.assertEqual(diagnostic_codes(tree(live+"\nFirst hold: RECORDER_START / IO_OTHER")),(None,None))
+        receipt="Last stopped UI result: INTERRUPTED\nObserved journal state: INTERRUPTED\n"+live
+        self.assertEqual(diagnostic_codes(tree(receipt),receipt_only=True),(("INPUT_CONFIRM","OWN_INPUT_NULL"),"INTERRUPTED"))
+        self.assertEqual(diagnostic_codes(tree(receipt)),(None,None))
+        self.assertEqual(diagnostic_codes(tree(receipt.replace("result: INTERRUPTED","result: PAUSED")),receipt_only=True),(None,None))
+        self.assertEqual(diagnostic_codes(tree("Observed journal state: INTERRUPTED"),receipt_only=True),(None,None))
+        self.assertEqual(safe_progress(["private /raw/path","LAB_HOLD:INPUT_CONFIRM:OWN_INPUT_NULL","LAB_HOLD:INPUT_CONFIRM:PRIVATE_ID","LAB_JOURNAL:INTERRUPTED","LAB_JOURNAL:INTERRUPTED raw"]),["LAB_HOLD:INPUT_CONFIRM:OWN_INPUT_NULL","LAB_JOURNAL:INTERRUPTED"])
+    def test_diagnostic_enum_parity(self):
+        import pathlib,re
+        source=pathlib.Path(__file__).resolve().parents[1]/"src/com/inpersonmeetkit/app/CaptureLabDiagnostics.java"
+        java=source.read_text()
+        for name,expected in [("Step",HOLD_STEPS),("Cause",HOLD_CAUSES),("Durable",DURABLE_STATES)]:
+            values=re.search(r"enum "+name+r" \{([^}]+)\}",java)[1]
+            self.assertEqual(frozenset(v.strip() for v in values.split(",")),expected)
 if __name__=="__main__":unittest.main()

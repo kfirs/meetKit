@@ -122,7 +122,7 @@ python "$lab/tests/emulator_journey.py" --serial emulator-5554 --apk "$apk" --ex
  | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import safe_progress,STAGES; n=0
 for line in sys.stdin:
     for marker in safe_progress([line]):
-        if n<len(STAGES)*2+2: print(marker,flush=True); n+=1'
+        if n<len(STAGES)*2+4: print(marker,flush=True); n+=1'
 journey_statuses=("${PIPESTATUS[@]}")
 set -e
 journey_status=1

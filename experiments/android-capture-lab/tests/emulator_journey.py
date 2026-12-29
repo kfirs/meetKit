@@ -72,6 +72,9 @@ def scroll_bounds(tree):
                 if x2>x1 and y2-y1>=80:return x1,y1,x2,y2
     return None
 
+HOLD_STEPS=frozenset("IDLE FOREGROUND_SERVICE START_GESTURE STORE_PROVISION RUNTIME_PATH RECORDER_CREATE RECORDER_CONFIGURE RECORDER_PREPARE RECORDER_START INPUT_CONFIRM INPUT_SIGNAL RECORDING STOP_REQUEST RECORDER_STOP RECORDER_RELEASE INPUT_DRAIN SEGMENT_CLOSE AAC_FILE AAC_TRACK AAC_CODEC AAC_PACKET AAC_PCM AAC_DURATION AAC_CLEANUP AAC_VERIFIED JOURNAL_READ JOURNAL_SEAL INTERRUPTION COMPLETE".split())
+HOLD_CAUSES=frozenset("GESTURE_OR_NOTICE GESTURE_EXPIRED PERMISSION_MISSING NOTICE_NOT_POSTED NOTICE_LOST FGS_REJECTED START_CANCELED START_UNCONFIRMED RECORDER_NOT_FRESH PRIOR_INPUT_UNKNOWN RECORDER_EVENT_THREAD OWN_INPUT_UNCONFIRMED OWN_INPUT_NULL INPUT_SILENCED INPUT_ABSENT INPUT_CONFIG_INVALID INPUT_CALLBACK_ERROR NATIVE_ERROR NATIVE_LIMIT CALLBACK_UNREGISTER DRAIN_TIMEOUT RELEASE_UNKNOWN RECORDER_STOP_NOT_FINALIZED HARDWARE_NOT_STOPPED NO_LIVE_SEGMENT MEDIA_FILE_INVALID MEDIA_CHANGED MEDIA_FORMAT_UNVERIFIED AAC_FILE_INVALID AAC_NOT_MP4 AAC_TRACK_COUNT AAC_NOT_AAC AAC_NOT_MONO AAC_SAMPLE_RATE AAC_TRACK_DURATION AAC_VALIDATION_TIMEOUT AAC_INPUT_BUFFER AAC_PACKET_INVALID AAC_PACKET_FLAGS AAC_TRUNCATED_PACKET AAC_PCM_FORMAT AAC_DECODER_RATE_CHANGED AAC_PCM_CONFIG AAC_PCM_BUFFER AAC_PCM_PTS AAC_DECODE_TOO_LONG AAC_EOS AAC_STALLED AAC_EMPTY_DECODE AAC_DURATION_DISAGREEMENT AAC_EMPTY_DURATION CANONICAL_DURATION STORE_REVISION STORE_ATOMIC STORE_OWNER STORE_HISTORY STORE_STATE STORE_CLOCK STORE_UNAVAILABLE NONCANONICAL_MEDIA_ROOT ANDROID_SECURITY ANDROID_STATE ANDROID_ARGUMENT ANDROID_CODEC IO_OTHER UNKNOWN".split())
+DURABLE_STATES=frozenset("CREATED CAPTURE_READY OPEN_MEDIA PAUSED INTERRUPTED RECOVERY_READY SEALED UNKNOWN".split())
 def safe_progress(lines):
     # Fixed allowlist; never echo subprocess errors, UI text, paths or XML.
     seen=[]
@@ -79,7 +82,30 @@ def safe_progress(lines):
         match=re.fullmatch(r"LAB_STAGE:([A-Z_]+):(BEGIN|PASS|TIMEOUT|FAILED)",line.strip())
         if match and match[1] in STAGES and len(seen)<len(STAGES)*2+2:
             seen.append("LAB_STAGE:"+match[1]+":"+match[2])
+        hold=re.fullmatch(r"LAB_HOLD:([A-Z_]+):([A-Z_]+)",line.strip())
+        if hold and hold[1] in HOLD_STEPS and hold[2] in HOLD_CAUSES and len(seen)<len(STAGES)*2+4:
+            seen.append("LAB_HOLD:"+hold[1]+":"+hold[2])
+        durable=re.fullmatch(r"LAB_JOURNAL:([A-Z_]+)",line.strip())
+        if durable and durable[1] in DURABLE_STATES and len(seen)<len(STAGES)*2+4:
+            seen.append("LAB_JOURNAL:"+durable[1])
     return seen
+
+def diagnostic_codes(tree,*,receipt_only=False):
+    holds=set();journals=set()
+    for node in tree.iter("node"):
+        if node.attrib.get("package")!=PACKAGE or node.attrib.get("class")!="android.widget.TextView":continue
+        lines=node.attrib.get("text","").splitlines()
+        # Journal proof is accepted only from the explicit persisted receipt.
+        is_receipt=bool(lines and lines[0].startswith("Last stopped UI result: "))
+        if is_receipt!=receipt_only:continue
+        if receipt_only and not re.fullmatch(r"Last stopped UI result: (NOT_STARTED|INTERRUPTED|REVIEW_REQUIRED|UNKNOWN)",lines[0]):continue
+        for line in lines:
+            hold=re.fullmatch(r"First hold: ([A-Z_]+) / ([A-Z_]+)",line)
+            if hold and hold[1] in HOLD_STEPS and hold[2] in HOLD_CAUSES :holds.add((hold[1],hold[2]))
+            journal=re.fullmatch(r"Observed journal state: ([A-Z_]+)",line)
+            if is_receipt and journal and journal[1] in DURABLE_STATES:journals.add(journal[1])
+    return (next(iter(holds)) if len(holds)==1 else None,
+            next(iter(journals)) if len(journals)==1 else None)
 
 def screen_off(raw):
     text=raw.decode("utf-8","replace")
@@ -112,9 +138,9 @@ def main():
         if a.aapt is None:raise SystemExit("Fresh build requires manifest verification.")
         verify_manifest_permissions(subprocess.check_output([str(a.aapt),"dump","permissions",str(a.apk)],timeout=30).decode("utf-8"))
     a.out.mkdir(parents=True,exist_ok=False)
-    def state():
-        adb("shell","uiautomator","dump","/sdcard/capture-lab-journey.xml",timeout=12)
-        raw=adb("exec-out","cat","/sdcard/capture-lab-journey.xml",timeout=5)
+    def state(timeout=12):
+        adb("shell","uiautomator","dump","/sdcard/capture-lab-journey.xml",timeout=timeout)
+        raw=adb("exec-out","cat","/sdcard/capture-lab-journey.xml",timeout=min(5,timeout))
         tree=ET.fromstring(raw)
         return tree,raw
     def texts(tree):
@@ -125,8 +151,8 @@ def main():
         if name not in STAGES or event not in ("BEGIN","PASS","TIMEOUT","FAILED"):raise AssertionError("bad stage")
         current_stage=name
         print("LAB_STAGE:"+name+":"+event,flush=True)
-    def safe_state():
-        try:return state()
+    def safe_state(timeout=12):
+        try:return state(timeout)
         except (subprocess.TimeoutExpired,subprocess.CalledProcessError,ET.ParseError):return None
     def swipe(tree, toward_top):
         bounds=scroll_bounds(tree)
@@ -153,16 +179,50 @@ def main():
                     adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2),timeout=5);return
                 if not swipe(tree,direction):break
         stage(current_stage,"TIMEOUT");raise RuntimeError("UI control unavailable")
+    def emit_hold_diagnostic(tree):
+        first,_=diagnostic_codes(tree);persisted=None;journal=None
+        if first:print("LAB_HOLD:"+first[0]+":"+first[1],flush=True)
+        # Live status already carries the first cause. Only attempt read-only
+        # receipt navigation if terminal AND AppOps affirmatively inactive.
+        # A release-unknown or unconfirmed capture proceeds directly to force-stop.
+        try:
+            terminal=any(exact_status(tree,state) for state in ("INTERRUPTED","REVIEW REQUIRED","NOT STARTED"))
+            if terminal and appops_running(adb("shell","cmd","appops","get",PACKAGE,"RECORD_AUDIO",timeout=4)) is False:
+                deadline=time.monotonic()+20;clicked=False
+                for i in range(6):
+                    if time.monotonic()>=deadline:break
+                    observed=safe_state(timeout=min(4,max(.1,(deadline-time.monotonic())/2)))
+                    if observed is None:continue
+                    current,_=observed
+                    if clicked:
+                        persisted,journal=diagnostic_codes(current,receipt_only=True)
+                        if journal is not None:break
+                    else:
+                        node=exact_control(current,"Read last stopped diagnostic")
+                        if node is not None:
+                            coords=re.findall(r"[0-9]+",node.attrib.get("bounds",""))
+                            if len(coords)==4:
+                                x1,y1,x2,y2=map(int,coords)
+                                if x2>x1 and y2>y1:
+                                    adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2),timeout=4)
+                                    clicked=True;continue
+                    if not swipe(current,False):break
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError,ET.ParseError):
+            pass
+        if persisted is None or first is None or first!=persisted:
+            journal=None # no exact matching persisted hold; stale/contradictory receipt cannot prove journal
+        if journal:print("LAB_JOURNAL:"+journal,flush=True)
+
     def wait(text,name,seconds=90,*,exact=False,predicate=None,down=False):
         deadline=time.monotonic()+seconds;scrolls=0
         while time.monotonic()<deadline:
             observed=safe_state()
             if observed is None:time.sleep(.5);continue
             tree,raw=observed;visible=texts(tree)
-            if any("REVIEW REQUIRED" in s or s=="INTERRUPTED" or s=="RELEASE UNKNOWN" or s.startswith("HOLD ·") for s in visible):
-                (a.out/(name+"-hold.xml")).write_bytes(raw)
-                (a.out/(name+"-hold.png")).write_bytes(adb("exec-out","screencap","-p"))
-                stage(current_stage,"FAILED");raise RuntimeError("Lab reported HOLD")
+            if any(exact_status(tree,state) for state in ("REVIEW REQUIRED","INTERRUPTED","RELEASE UNKNOWN","NOT STARTED")) or any(s.startswith("HOLD ·") for s in visible):
+                stage(current_stage,"FAILED")
+                emit_hold_diagnostic(tree)
+                raise RuntimeError("Lab reported HOLD")
             if (predicate(visible) if predicate else exact_status(tree,text) if exact else any(s.startswith(text) for s in visible)):
                 (a.out/(name+".xml")).write_bytes(raw)
                 (a.out/(name+".png")).write_bytes(adb("exec-out","screencap","-p"));return visible
