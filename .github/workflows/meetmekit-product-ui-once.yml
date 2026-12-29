@@ -3,18 +3,18 @@
 name: One-shot MeetMeKit actual product no-mic smoke
 on:
   push:
-    branches: [codex/meetkit-wave2-3-adapters]
+    branches: [codex/meetkit-native-visual-qualification]
     paths: ['.github/workflows/meetmekit-product-ui-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-product-ui-one-shot
+  group: meetmekit-native-visual-one-shot
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == 'fd7273478076dc20c1fa7fd2739a666cfc2aa040'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-native-visual-qualification' && github.event.before == 'f65cdc96002608b2cb2ca49851f6ccb94abb8a3f'
     env:
-      MEETKIT_APPROVED_PARENT: fd7273478076dc20c1fa7fd2739a666cfc2aa040
+      MEETKIT_APPROVED_PARENT: f65cdc96002608b2cb2ca49851f6ccb94abb8a3f
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -25,4 +25,16 @@ jobs:
           fetch-depth: 2
       - name: Actual product isolated no-mic smoke
         shell: bash
-        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh media-only
+        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh visual-only
+      - name: Upload four synthetic app-only screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: meetmekit-synthetic-native-visual
+          path: |
+            ${{ runner.temp }}/meetmekit-synthetic-visual/idle-capture.png
+            ${{ runner.temp }}/meetmekit-synthetic-visual/history-list.png
+            ${{ runner.temp }}/meetmekit-synthetic-visual/history-detail.png
+            ${{ runner.temp }}/meetmekit-synthetic-visual/settings.png
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: false

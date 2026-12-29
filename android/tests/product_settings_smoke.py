@@ -920,11 +920,14 @@ def main():
     scope=parser.add_mutually_exclusive_group()
     scope.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
     scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
+    scope.add_argument("--observe-visual-only",action="store_true",help="Four synthetic own-app native screenshots; no media/settings edit")
+    parser.add_argument("--visual-output",type=Path)
     scope.add_argument("--observe-media-only",action="store_true",help="Independent actual local-media journey; notes history not re-exercised")
     scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
     require(not (args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(args.observe_visual_only==(args.visual_output is not None) and (not args.observe_visual_only or (args.profile=="phone" and args.synthetic_media_fixture is None)),"Exact visual-only scope")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -971,7 +974,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history or args.observe_media_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.observe_media_only or args.observe_visual_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1107,6 +1110,61 @@ def main():
                 if read_ime()[0]!='HIDDEN':raise FieldHold('IME_NOT_HIDDEN')
             elif state!='HIDDEN':raise FieldHold('IME_UNKNOWN')
             if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
+
+    def observe_visual_only():
+        from product_visual_evidence import VisualEvidence
+        from product_usability_observer import app_semantic_node,box,source_safe,inside,observed_touch,Hold
+        from dataclasses import asdict
+        require((width,height,dpi,font,rtl)==(720,1280,320,1.0,False),"Exact 360dp portrait visual profile")
+        evidence=VisualEvidence(args.visual_output,width,height)
+        def own():return settings_window_evidence(sh("dumpsys","window"))==OWN_SETTINGS_WINDOW
+        def tree():
+            require(own(),"Visual own window");t=raw_tree();require(own(),"Visual own window changed");require(not any(n.get("package","").endswith("permissioncontroller") for n in t.iter("node")),"Visual permission overlay");return t
+        def boundary():
+            offline("visual screenshot",emit=False);require(permissions()==initial,"Permission state changed")
+            require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
+            source_safe(sh("dumpsys","window","displays"),width,height)
+        def shot():return subprocess.check_output(["adb","-s",args.serial,"exec-out","screencap","-p"],stderr=subprocess.PIPE,timeout=5)
+        def node(t,rid,label,desc=False,action=False):return app_semantic_node(t,rid,label,description=desc,action=action)
+        def seen(t,rid,label,desc=False):return node(t,rid,label,desc) is not None
+        def capture(stage,checkpoint):
+            evidence.take(stage,boundary=boundary,own_window=own,checkpoint=lambda:checkpoint(tree()),screenshot=shot)
+            print("PRODUCT_UI_VISUAL:"+stage+":PASS",flush=True)
+        def transition(stage,rid,label,post,desc=False):
+            reveal(label,action=True)
+            def target(t):
+                n=node(t,rid,label,desc,True);return (box(n.get('bounds','')),(rid,label)) if n is not None else None
+            obtained=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:sh("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:sh("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary)
+            print("PRODUCT_UI_OBSERVATION:"+json.dumps(asdict(obtained),separators=(',',':')),flush=True)
+            print("PRODUCT_UI_VISUAL_TOUCH:"+stage+":PASS",flush=True)
+        # Capture only after the existing denied-consent Start and microphone-off checks.
+        reveal(LABEL)
+        def idle(t):
+            rows=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('resource-id')==PACKAGE+':id/capture_status' and n.get('visible-to-user')!='false']
+            return len(rows)==1 and rows[0].get('text','').startswith("Microphone not observed") and seen(t,"nav_meetings","Meetings")
+        capture("idle-capture",idle)
+        advance("HISTORY_EMPTY")
+        transition("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
+        advance("FIXTURE");offline("before synthetic fixture")
+        folder="files/meetings/"+FIXTURE_ID;payload=json.dumps(fixture()).encode();require(len(payload)<16384,"Fixture bound")
+        sh("run-as",PACKAGE,"mkdir",folder)
+        subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],input=payload,check=True,timeout=15,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        actual=subprocess.check_output(["adb","-s",args.serial,"exec-out","run-as",PACKAGE,"cat",folder+"/meeting.json"],stderr=subprocess.PIPE,timeout=8)
+        require(actual==payload,"Exact synthetic fixture readback")
+        tap("Refresh local meetings");reveal("Synthetic prior meeting")
+        description="Open meeting: Synthetic prior meeting"
+        reveal(description,action=True)
+        capture("history-list",lambda t:seen(t,"history_row",description,True) and not seen(t,"history_selected_heading","Synthetic prior meeting"))
+        advance("HISTORY_DETAIL")
+        transition("OPEN","history_row",description,lambda t:seen(t,"history_selected_heading","Synthetic prior meeting"),True)
+        reveal("Synthetic prior meeting");capture("history-detail",lambda t:seen(t,"history_selected_heading","Synthetic prior meeting") and not seen(t,"history_row",description,True))
+        advance("SETTINGS_AGENT")
+        transition("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        capture("settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        advance("FINAL");offline("after visual screenshots");boundary()
+        receipts=evidence.finish()
+        for r in receipts:print("PRODUCT_UI_VISUAL_IMAGE:"+r['stage']+":"+str(r['width'])+":"+str(r['height'])+":"+r['sha256'],flush=True)
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS",flush=True)
 
     def observe_local_history(media_only=False):
         from dataclasses import asdict
@@ -1286,6 +1344,8 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
+        if args.observe_visual_only:
+            observe_visual_only();return
         if args.observe_history or args.observe_media_only:
             observe_local_history(media_only=args.observe_media_only);return
         if args.settings_only:

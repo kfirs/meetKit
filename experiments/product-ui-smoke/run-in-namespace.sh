@@ -2,7 +2,7 @@
 # Executed only in the fresh loopback-only host namespace by ci-product-ui-once.sh.
 set -euo pipefail
 repo=$1;base=$2;aapt2=$3;python=$4;ns=$5;mode=${6:-history-media}
-[[ $# -le 6 && ( "$mode" == history-media || "$mode" == media-only || "$mode" == insets-diagnostic-only ) ]] || { echo "PRODUCT_UI_CHILD:HOLD_MODE";exit 1; }
+[[ $# -le 6 && ( "$mode" == history-media || "$mode" == media-only || "$mode" == insets-diagnostic-only || "$mode" == visual-only ) ]] || { echo "PRODUCT_UI_CHILD:HOLD_MODE";exit 1; }
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] || { echo "PRODUCT_UI_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/product-ui-smoke"
@@ -171,6 +171,18 @@ if [[ "$mode" == insets-diagnostic-only ]];then
   setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
   setup_step SHELL_UID guest_shell_identity
   echo "PRODUCT_UI_CHILD:INSETS_DIAGNOSTIC_ONLY_COMPLETE"
+  exit 0
+fi
+if [[ "$mode" == visual-only ]];then
+  set +e
+  timeout -k 5 280 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone --observe-visual-only --visual-output "$base/visual-png" --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/visual-smoke.log" 1048576
+  visual_status=("${PIPESTATUS[@]}")
+  set -e
+  [[ "${visual_status[*]}" == "0 0" ]] || { echo "PRODUCT_UI_CHILD:HOLD_VISUAL_SMOKE";exit 1; }
+  "$python" "$lane/visual_artifact_receipt.py" "$base/visual-smoke.log" "$base/visual-png" || { echo "PRODUCT_UI_CHILD:HOLD_VISUAL_RECEIPT";exit 1; }
+  setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
+  setup_step SHELL_UID guest_shell_identity
+  echo "PRODUCT_UI_CHILD:VISUAL_ONLY_PASS"
   exit 0
 fi
 # Separate verified no-permission, self-targeted instrumentation package,

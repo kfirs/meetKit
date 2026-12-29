@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-ui-smoke"
-mode=${1:-history-media}
-[[ $# -le 1 && ( "$mode" == history-media || "$mode" == media-only || "$mode" == insets-diagnostic-only ) ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-wave2-3-adapters && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
+mode=${1:-visual-only}
+[[ $# == 1 && "$mode" == visual-only ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-native-visual-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
 [[ "${MEETKIT_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
@@ -38,12 +38,20 @@ cleanup(){
     [[ -z "$pids" ]] || failed=1
     if ((failed==0)); then timeout -k 2 5 sudo ip netns del "$ns" >/dev/null 2>&1 || failed=1;fi
   fi
+  # Stage only the complete, independently revalidated synthetic four-image set
+  # after the kernel namespace is gone, before deleting its private scratch.
+  if ((failed==0 && rc==0 && qualified==1)) && [[ "$mode" == visual-only ]]; then
+    "$fixture_python" "$lane/visual_artifact_receipt.py" "$base/visual-smoke.log" "$base/visual-png" --destination "$RUNNER_TEMP/meetmekit-synthetic-visual" || failed=1
+  fi
   if ((failed==0)); then timeout -k 2 10 rm -rf -- "$base" || failed=1;fi
   if ((failed));then echo "PRODUCT_UI:HOLD_TEARDOWN";exit 1;fi
   echo "PRODUCT_UI:TEARDOWN_COMPLETE"
   if ((rc==0 && diagnostic_complete==1)); then
     echo "PRODUCT_UI:INSETS_DIAGNOSTIC_ONLY_COMPLETE"
     printf 'MeetMeKit synthetic empty-guest insets diagnostic captured; not UI, media, recording or device qualification. Source %s.\n' "$GITHUB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
+  elif ((rc==0 && qualified==1)) && [[ "$mode" == visual-only ]]; then
+    echo "PRODUCT_UI:PHONE_VISUAL_ONLY_NO_MIC_PASS"
+    printf 'MeetMeKit four synthetic native phone screenshots, exact own-app no-mic checkpoints and actual 48dp navigation touches PASS. Not media, complete settings flow, physical device or full UI qualification; source %s; APK SHA256 %s.\n' "$GITHUB_SHA" "$digest" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
   elif ((rc==0 && qualified==1)) && [[ "$mode" == media-only ]]; then
     echo "PRODUCT_UI:PHONE_OBSERVED_MEDIA_ONLY_NO_MIC_PASS"
     printf 'MeetMeKit synthetic local-media-only playback/EXIF phone smoke PASS; prior notes-history paging and reopen not re-exercised. No microphone, real camera, agent, or physical device qualification; source %s; ephemeral APK SHA256 %s.\n' "$GITHUB_SHA" "$digest" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
@@ -122,6 +130,12 @@ set +e
 timeout -k 10 780 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetmekit-ui-audio bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt2" "$fixture_python" "$ns" "$mode" 2>&1 | python "$lane/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
+if [[ "$mode" == visual-only ]];then
+  [[ "${child_status[*]}" == "0 0" ]] && [[ $(grep -cx 'PRODUCT_UI_CHILD:VISUAL_ONLY_PASS' "$base/child.log") == 1 ]] || { echo "PRODUCT_UI:HOLD_VISUAL_ONLY";exit 1; }
+  "$fixture_python" "$lane/visual_artifact_receipt.py" "$base/visual-smoke.log" "$base/visual-png" || { echo "PRODUCT_UI:HOLD_VISUAL_RECEIPT";exit 1; }
+  qualified=1
+  exit 0
+fi
 if [[ "$mode" == insets-diagnostic-only ]];then
   [[ "${child_status[*]}" == "0 0" ]] || { echo "PRODUCT_UI:HOLD_INSETS_DIAGNOSTIC";exit 1; }
   "$fixture_python" "$lane/insets_diagnostic_receipt.py" "$base/child.log" --child || { echo "PRODUCT_UI:HOLD_INSETS_DIAGNOSTIC_RECEIPT";exit 1; }

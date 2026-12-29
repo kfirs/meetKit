@@ -257,4 +257,18 @@ printf 'unexpected continuation'
         self.assertNotIn("schedule:",s)
         self.assertNotIn("upload-artifact",s)
 
+    def test_visual_workflow_exact_artifact_scope(self):
+        active=(REPO/".github/workflows/meetmekit-product-ui-once.yml").read_text()
+        for token in ("branches: [codex/meetkit-native-visual-qualification]","refs/heads/codex/meetkit-native-visual-qualification","github.event.before == 'f65cdc96002608b2cb2ca49851f6ccb94abb8a3f'","MEETKIT_APPROVED_PARENT: f65cdc96002608b2cb2ca49851f6ccb94abb8a3f","group: meetmekit-native-visual-one-shot","cancel-in-progress: false","contents: read","persist-credentials: false","run: bash experiments/product-ui-smoke/ci-product-ui-once.sh visual-only","actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02","retention-days: 1","if-no-files-found: error","include-hidden-files: false"):
+            self.assertIn(token,active)
+        self.assertNotIn("workflow_dispatch",active);self.assertNotIn("schedule:",active)
+        paths=re.findall(r"(?m)^ +\$\{\{ runner.temp \}\}/meetmekit-synthetic-visual/([^\n]+)$",active)
+        self.assertEqual(paths,["idle-capture.png","history-list.png","history-detail.png","settings.png"])
+        outer=(ROOT/"ci-product-ui-once.sh").read_text();inner=(ROOT/"run-in-namespace.sh").read_text()
+        self.assertIn('[[ $# == 1 && "$mode" == visual-only ]]',outer)
+        self.assertIn('refs/heads/codex/meetkit-native-visual-qualification',outer)
+        self.assertIn('visual_artifact_receipt.py',outer);self.assertIn('visual_artifact_receipt.py',inner)
+        self.assertLess(outer.index('sudo ip netns del'),outer.index('--destination "$RUNNER_TEMP/meetmekit-synthetic-visual"'))
+        self.assertLess(inner.index('if [[ "$mode" == visual-only ]]'),inner.index('observer_touched=1'))
+
 if __name__=="__main__":unittest.main()
