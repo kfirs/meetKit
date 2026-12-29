@@ -19,9 +19,6 @@ android/tests/product_stock_camera_smoke.py
 android/tests/test_product_stock_camera_contract.py
 experiments/product-stock-camera-smoke/README.md
 experiments/product-stock-camera-smoke/ci-product-capture-once.sh
-experiments/product-stock-camera-smoke/receipt_filter.py
-experiments/product-stock-camera-smoke/run-in-namespace.sh
-experiments/product-stock-camera-smoke/workflow.template.yml
 MEETKIT_CAMERA_PATHS
 )
 actual_paths=$(git diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)

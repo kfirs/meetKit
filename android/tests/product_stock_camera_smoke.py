@@ -1095,7 +1095,7 @@ def main():
             time.sleep(.3)
         raise Hold("STOCK_CAMERA_NOT_VISIBLE")
     def stock_control(action):
-        deadline=time.monotonic()+20;refused_location=False
+        deadline=time.monotonic()+20;refused_location=False;last_diagnostic="NO_OBSERVATION"
         def selector(tree,safe):return S.stock_target(tree,safe,action,DPI)
         while time.monotonic()<deadline:
             raw=sh("dumpsys","window",timeout=5)
@@ -1106,8 +1106,9 @@ def main():
                 refused_location=True;time.sleep(.4);continue
             if selector(*initial) is not None:
                 real_native_touch(S.STOCK,S.STOCK_COMPONENT,selector,48,initial=initial);return
+            last_diagnostic=S.stock_control_diagnostic(*initial,action,DPI)
             time.sleep(.3)
-        raise Hold("STOCK_CAMERA_"+action+"_MISSING")
+        raise Hold("STOCK_"+action+"_"+last_diagnostic)
     def camera_result(accepted,meeting):
         assert_offline();assert_op(True);notice(True)
         expected=stock_camera_component();product_camera_action("Take photo","capture_photo")

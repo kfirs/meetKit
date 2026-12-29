@@ -57,20 +57,48 @@ def native_dialog_nodes(tree):
     # false visibility excludes a node. Never select a control behind a modal.
     return [n for n in tree.iter("node") if n.get("resource-id") in NATIVE_DIALOG_IDS and n.get("visible-to-user")!="false"]
 
+# Official Camera2 resources/descriptions; no text-only or arbitrary icon fallback.
+STOCK_CONTROLS={"SHUTTER":("shutter_button","Shutter",{"android.widget.ImageButton","com.android.camera.ShutterButton"}),
+                "DONE":("done_button","Review done",{"android.widget.ImageButton"}),
+                "CANCEL":("cancel_button","Review cancel",{"android.widget.ImageButton"})}
 def stock_target(tree,safe,action,dpi=320):
-    # Official Camera2 resources/descriptions; no text-only or arbitrary icon fallback.
-    specs={"SHUTTER":("shutter_button","Shutter",{"android.widget.ImageButton","com.android.camera.ShutterButton"}),
-           "DONE":("done_button","Review done",{"android.widget.ImageButton"}),
-           "CANCEL":("cancel_button","Review cancel",{"android.widget.ImageButton"})}
-    need(action in specs,"STOCK_CONTROL_SCOPE")
+    need(action in STOCK_CONTROLS,"STOCK_CONTROL_SCOPE")
     need(not native_dialog_nodes(tree),"STOCK_NATIVE_DIALOG_BLOCKS_CONTROL")
-    ident,desc,classes=specs[action]
+    ident,desc,classes=STOCK_CONTROLS[action]
     nodes=[n for n in tree.iter("node") if n.get("package")==STOCK and n.get("resource-id")==STOCK+":id/"+ident and n.get("visible-to-user")!="false"]
     need(len(nodes)<=1,"STOCK_CONTROL_AMBIGUOUS")
     if not nodes:return None
     n=nodes[0];b=C.bounds(n,48*dpi//160)
     if n.get("class") not in classes or n.get("content-desc")!=desc or n.get("enabled")!="true" or n.get("clickable")!="true" or not U.inside(b,safe):return None
     return b
+
+def stock_control_diagnostic(tree,safe,action,dpi=320):
+    """Read-only finite reasons, NEVER selecting an alternate camera control."""
+    need(action in STOCK_CONTROLS,"STOCK_CONTROL_SCOPE")
+    if native_dialog_nodes(tree):return "NATIVE_DIALOG"
+    ident,desc,classes=STOCK_CONTROLS[action]
+    owned=[n for n in tree.iter("node") if n.get("package")==STOCK]
+    visible=[n for n in owned if n.get("visible-to-user")!="false"]
+    found=[n for n in owned if n.get("resource-id")==STOCK+":id/"+ident]
+    rows=[n for n in found if n.get("visible-to-user")!="false"]
+    if len(rows)>1:return "ID_AMBIGUOUS"
+    if not rows:
+        if found:return "ID_HIDDEN"
+        if any(n.get("content-desc")==desc for n in visible):return "DESCRIPTION_ONLY"
+        stock_ids={n.get("resource-id") for n in visible}
+        if STOCK+":id/bottombar_capture" in stock_ids:return "CAPTURE_BAR_ONLY"
+        if STOCK+":id/shutter_cancel_button" in stock_ids:return "CANCEL_BAR_ONLY"
+        return "ID_ABSENT"
+    n=rows[0]
+    if n.get("class") not in classes:return "CLASS_MISMATCH"
+    if n.get("content-desc")!=desc:return "DESCRIPTION_MISMATCH"
+    if n.get("enabled")!="true":return "DISABLED"
+    if n.get("clickable")!="true":return "NOT_CLICKABLE"
+    b=C.bounds(n,1)
+    if b is None:return "BOUNDS_INVALID"
+    if min(b[2]-b[0],b[3]-b[1])<48*dpi//160:return "TARGET_SMALL"
+    if not U.inside(b,safe):return "UNSAFE_INSETS"
+    return "READY"
 
 def location_decline(tree,safe):
     # Known first-run Camera2 prompt: explicitly refuse location tagging only.

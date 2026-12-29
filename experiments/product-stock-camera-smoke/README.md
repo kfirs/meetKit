@@ -57,3 +57,15 @@ upload or agent. Confirm no microphone/notice at end and destroy fresh guest/net
 This stock journey DOES NOT prove adversarial late file descriptor writes,
 new URI read-open denial, or OS stale callback routing. Those remain separately
 testable with explicit test-only fixture variant / host contract regression.
+
+Run 52637028701 reached ACTIVE then STOCK_CAMERA_SHUTTER_MISSING; cleanup
+INACTIVE and teardown complete. This confirms neither a visible eligible shutter
+nor a completed photo. AOSP bottom_bar_contents defines the shutter and capture
+bar; the earlier failure combined many distinct causes into one HOLD. The next
+candidate keeps the existing touch policy unchanged and emits only a fixed
+read-only category at timeout, based on the exact already-owned current tree:
+ID_ABSENT, ID_HIDDEN, DESCRIPTION_ONLY, CAPTURE_BAR_ONLY, CANCEL_BAR_ONLY,
+CLASS_MISMATCH, DESCRIPTION_MISMATCH, DISABLED, NOT_CLICKABLE, BOUNDS_INVALID,
+TARGET_SMALL, UNSAFE_INSETS, ID_AMBIGUOUS, NATIVE_DIALOG or NO_OBSERVATION.
+No alternate selector or screenshots, hierarchy, arbitrary text, class or
+bounds are exported. A missing or clipped target still does not get touched.
