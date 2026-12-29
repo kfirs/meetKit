@@ -11,7 +11,7 @@ if [[ "$mode" == local-export-only ]];then expected_ref=refs/heads/codex/meetkit
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == "$expected_ref" && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
 [[ "${MEETKIT_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
 if [[ "$mode" == settings-export ]];then [[ "$MEETKIT_APPROVED_PARENT" == 7f7ebf03ab52b85793911acd12ece3414c829c9c ]] || { echo "PRODUCT_UI:HOLD_REVISION";exit 1; };fi
-if [[ "$mode" == local-export-only ]];then [[ "$MEETKIT_APPROVED_PARENT" == ed54a42e8c68335c47b87fde2fb03572cdb9829e ]] || { echo "PRODUCT_UI:HOLD_REVISION";exit 1; };fi
+if [[ "$mode" == local-export-only ]];then [[ "$MEETKIT_APPROVED_PARENT" == 33c96ef6210bbc01f145ff8778d7d08279bba7ff ]] || { echo "PRODUCT_UI:HOLD_REVISION";exit 1; };fi
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
 e=json.load(open(sys.argv[1]));assert e.get("before")==sys.argv[2] and e.get("after")==sys.argv[3] and not e.get("forced") and not e.get("deleted")

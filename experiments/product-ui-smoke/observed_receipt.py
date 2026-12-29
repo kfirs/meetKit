@@ -71,9 +71,24 @@ def settings_export_receipts(raw):
     verify_export_dialog_phases(lines)
     return SETTINGS_EXPORT_STAGES
 
+LOCAL_EXPORT_ISOLATION_STAGES=("before launch","after launch","after unconsented Start","before synthetic fixture","after local export","final cleanup")
+LOCAL_EXPORT_TOPOLOGY=frozenset({"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_VIRTUAL_ROUTES_RETAINED","GUEST_TOPOLOGY_UNAVAILABLE"})
+LOCAL_EXPORT_RADIO=frozenset({"RADIO_OFF_VERIFIED","RADIO_UNAVAILABLE","RADIO_OTHER"})
+
+def local_export_isolation_receipts(lines):
+    rows=[x for x in lines if x.startswith("OFFLINE verified:")]
+    if len(rows)!=len(LOCAL_EXPORT_ISOLATION_STAGES):raise ValueError("ISOLATION_COUNT")
+    for row,stage in zip(rows,LOCAL_EXPORT_ISOLATION_STAGES):
+        prefix="OFFLINE verified: "+stage+" "
+        if not row.startswith(prefix):raise ValueError("ISOLATION_STAGE")
+        evidence=row[len(prefix):].split(" ")
+        if len(evidence)!=2 or evidence[0] not in LOCAL_EXPORT_TOPOLOGY or evidence[1] not in LOCAL_EXPORT_RADIO:raise ValueError("ISOLATION_EVIDENCE")
+    return LOCAL_EXPORT_ISOLATION_STAGES
+
 def local_export_only_receipts(raw):
     if not isinstance(raw,str) or len(raw.encode())>MAX:raise ValueError("BOUNDED")
     lines=raw.splitlines();stages=SETTINGS_EXPORT_STAGES[9:]
+    local_export_isolation_receipts(lines)
     steps=[x for x in lines if x.startswith("PRODUCT_UI_LOCAL_EXPORT:")]
     if steps!=["PRODUCT_UI_LOCAL_EXPORT:"+stage+":"+state for stage in stages for state in ("BEGIN","PASS")]:raise ValueError("EXPORT_ONLY_STAGES")
     if [x for x in lines if x.startswith("PRODUCT_UI_SCOPE:")]!=["PRODUCT_UI_SCOPE:LOCAL_EXPORT_ONLY_PASS"]:raise ValueError("SCOPE")

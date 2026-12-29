@@ -1471,7 +1471,7 @@ def main():
         if export_only:
             advance("HISTORY_EMPTY");tap("Meetings");reveal("No finished meetings in the loaded local list.","contains")
             tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains");no_capture()
-            advance("FIXTURE")
+            advance("FIXTURE");offline("before synthetic fixture")
         else:
             with step("SETTINGS_OPEN"):
                 tap("Settings");reveal("No verified agent connection is available here yet.","contains");no_capture()
