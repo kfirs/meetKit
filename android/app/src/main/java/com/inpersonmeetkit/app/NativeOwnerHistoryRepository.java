@@ -200,7 +200,12 @@ final class NativeOwnerHistoryRepository implements Repository {
         FileSelected(CanonicalMeetingStore store){this.store=Objects.requireNonNull(store);}
         public Selected read(Identity identity,String meeting,long after,int limit)throws Exception{
             check(after>=0&&limit>=0&&limit<=TEXT_PAGE_SIZE+1,"invalid_limit");
-            JSONObject view=store.readView(id(meeting));check("SEALED".equals(view.getString("status")),"local_capture_not_sealed");
+            return fromSealedView(identity,meeting,store.readView(id(meeting)),after,limit);
+        }
+        // Reused by the opt-in transactional store: caller supplies a replay-validated sealed journal view.
+        static Selected fromSealedView(Identity identity,String meeting,JSONObject view,long after,int limit)throws Exception{
+            check(after>=0&&limit>=0&&limit<=TEXT_PAGE_SIZE+1,"invalid_limit");
+            check("SEALED".equals(view.getString("status")),"local_capture_not_sealed");
             JSONArray events=view.getJSONArray("events");int revision=view.getInt("revision");
             check(revision==events.length()&&revision>=4&&revision<=NativeTimeline.MAX_EVENTS,"invalid_native_revision");
             JSONObject initial=events.getJSONObject(0);

@@ -11,7 +11,7 @@ This separate reference application is disabled unless the test harness explicit
 # Interfaces and data
 
 - Owner and agent credentials are separately injected synthetic bearer tokens bound to immutable roles. Local-only middleware verifies the real loopback peer and Host, rejects forwarded/origin headers, query strings, oversized and malformed JSON, and specifies no-store.
-- Owner can obtain the ID-only doorbell/status metadata, list recent confirmed history, read one exact stored result revision, and explicitly confirm review. The agent can resolve an already-known correlation, acknowledge and claim the immutable seal, fetch the scoped manifest and read selected originals in explicit chunks up to 1 MiB, then return structured bounded partial/complete/failure updates. Status and callback receipt never echo insight text. Existing owner review remains necessary.
+- Owner can obtain the ID-only doorbell/status metadata, list recent confirmed history, read one exact stored result revision, and explicitly confirm review. The agent can resolve an already-known correlation, including an additive versioned ID-only selection digest (no item IDs or content), acknowledge and claim the immutable seal, fetch the scoped manifest and read selected originals in explicit chunks up to 1 MiB, then return structured bounded partial/complete/failure updates. Status and callback receipt never echo insight text. Existing owner review remains necessary.
 - Preparation, route/consent, recovery, expiration, revocation, deletion and durable result confirmation are handled by the existing coordinator / canonical journal. The transport offers no agent-wide discovery, no new grant, no remote recovery attestations and no automatic delivery.
 
 # Invariants

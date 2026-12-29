@@ -113,6 +113,22 @@ class CaptureHandshake:
     doorbell: Doorbell
     sealed_digest: str
     scopes: tuple[str, ...]
+    selection_digest: str
+
+
+def capture_selection_digest(doorbell: Doorbell, sealed_digest: str, scopes: tuple[str, ...],
+                             item_ids: tuple[str, ...]) -> str:
+    """Versioned ID-only commitment to the exact immutable approved selection.
+
+    Correlation is already bound to the full canonical CaptureGrant job key.
+    This additional digest lets a client with an independently selected
+    UUID allowlist verify it before acknowledgment or any content response.
+    No title, text, artifact IDs, URLs or media bytes appear in the handshake.
+    """
+    return journal.digest({"contract":"capture-selection-v1",
+                           "event":doorbell.event,"correlation_id":doorbell.correlation_id,
+                           "meeting_id":doorbell.meeting_id,"sealed_revision":doorbell.sealed_revision,
+                           "sealed_digest":sealed_digest,"scopes":scopes,"item_ids":item_ids})
 
 
 @dataclass(frozen=True)
@@ -747,7 +763,8 @@ class CaptureHandoffCoordinator:
                     type(sealed_revision) is not int or sealed_revision != s.grant.sealed_revision):
                 reject("capture_correlation_denied")
             self._agent_session(agent,correlation_id,sealed_revision,s.grant.sealed_digest)
-            return CaptureHandshake(s.doorbell,s.grant.sealed_digest,s.grant.scopes)
+            return CaptureHandshake(s.doorbell,s.grant.sealed_digest,s.grant.scopes,
+                                    capture_selection_digest(s.doorbell,s.grant.sealed_digest,s.grant.scopes,s.grant.item_ids))
 
     def acknowledge(self, agent: Actor, correlation_id: str, *, sealed_revision: int, sealed_digest: str):
         with self._lock:

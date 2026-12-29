@@ -10,7 +10,7 @@ This isolated test factory uses an actual MCP SDK Server and ClientSession in me
 
 # Interfaces and data
 
-- Explicit opt-in, exact meeting/correlation/revision proof from `resolve_capture` before any other tool call. Ack and claim separate; `read_capture_manifest` and `read_capture_original` only for selected claimed originals. Each original response contains explicit offset/length and up to 256 KiB base64-encoded bytes.
+- Explicit opt-in, exact meeting/correlation/revision proof from `resolve_capture` before any other tool call. Additive ID-only selection digest lets a selected client compare its allowlist before mutating or reading; existing tool inputs unchanged. Ack and claim separate; `read_capture_manifest` and `read_capture_original` only for selected claimed originals. Each original response contains explicit offset/length and up to 256 KiB base64-encoded bytes.
 - `return_capture_insights` carries the exact selected artifact IDs, immutable result ID/digest, revision and structured partial/complete/failure payload. Redacted receipt and identical-update retry follow the existing coordinator; conflicting and stale requests are rejected. Review-only insights remain owner history, not agent-readable through this MCP surface.
 - No broad discovery, owner operation, new credential, implicit authorization, tool-triggered workflow or action execution. No resources or prompts registered. The test credential is locally injected, absent from tool inputs and outputs.
 

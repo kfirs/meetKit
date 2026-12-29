@@ -11,7 +11,7 @@ The configured personal agent, not MeetKit, is expected to analyze a capture. Th
 # Interfaces and data
 
 - Explicit capture capability and preseal auto consent or separate postseal manual transfer, exact original item selection, frozen configured recipient and current pairing for agent-origin capture; no silent default fallback. `prepare_auto_capture` and `prepare_manual_capture` expose an ID-only disabled doorbell.
-- `resolve_doorbell`, `acknowledge`, `claim`, `read_manifest`, and scoped `read_media` recheck identity, seal, scope and current receipt. Return state allows partial progress, complete actual payload, bounded safe failure and monotonic timeout.
+- `resolve_doorbell`, `acknowledge`, `claim`, `read_manifest`, and scoped `read_media` recheck identity, seal, scope and current receipt. Authorized resolution now includes a versioned selection digest binding exact selected IDs to the correlation/seal/scopes; no selected IDs, content or URLs in this additional metadata. Return state allows partial progress, complete actual payload, bounded safe failure and monotonic timeout.
 - `initialize_capture_returns` is an explicit local SQLite setup. `return_update` commits bounded structured untrusted-agent insights then confirms the row after a fresh check. `history` and `owner_results` read confirmed owner-local results; old meetings stay independent of new captures or default changes. `review_complete` and `followup_binding` require the exact reviewed revision and never execute actions.
 
 # Invariants
