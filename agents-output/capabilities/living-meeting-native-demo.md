@@ -12,8 +12,8 @@ A separate, non-exported Activity reachable via a clearly labelled demo-only but
 
 - Native dark waveform, active/break counters, photo/note/highlight chronology, exact-fixture silent replay and evidence-linked draft.
 - Settings → Agents maintains fictional configured sample choices and default in memory, separately from a meeting. Owner-started meeting shows selected existing/default agent, transfer opt-in off; verified fictional agent request fixes initiating sample agent as return destination. Both require deliberate sample consent.
-- Report preparing/ready, sample request/acceptance/reviewing/insights-ready, **Send to agent** or **Send back to agent** with explicit scope confirmation, local draft review. No actual notification, agent call, recording, media or external action.
-- New demo reset preserves fictional configuration within process; no persisted credentials or meeting data.
+- Capture sealed locally with immediate replay, sample request/acceptance/agent reviewing/insights returned, **Send to agent** or **Send back to agent** with explicit scope confirmation, local draft review. No actual notification, agent call, recording, media or external action.
+- Meetings list starts with two distinct fictional records, retains newly created samples and their evidence/returned insights/drafts independently in memory. Agent settings shared; pinned origins and chosen recipients remain per meeting. No persisted credentials or meeting data. Cold process resets the demo library.
 
 # Boundaries and evidence
 

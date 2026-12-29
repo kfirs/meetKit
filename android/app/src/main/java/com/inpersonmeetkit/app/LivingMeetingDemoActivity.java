@@ -52,11 +52,11 @@ public final class LivingMeetingDemoActivity extends Activity {
     private final Runnable tick=new Runnable(){public void run(){if(!resumed)return;boolean changed=state.advance(now());state.tickPreview(now());if(changed&&(state.screen()==Screen.REPLAY||state.screen()==Screen.HOME||state.screen()==Screen.ACTION)){View focused=getCurrentFocus();Object tag=focused==null?null:focused.getTag();render(tag instanceof String?(String)tag:null,false);if(state.screen()==Screen.REPLAY)page.announceForAccessibility(sampleProgressAnnouncement());}else updateClock();handler.postDelayed(this,250);}};
     private String sampleProgressAnnouncement(){
         switch(state.handoff()){
-            case REQUESTED:return "Fictional report ready. Simulating selected agent request.";
+            case REQUESTED:return "Capture sealed. Simulating handoff to the selected agent.";
             case ACCEPTED:return "Fictional agent receipt.";
             case REVIEWING:return "Sample agent reviewing fictional evidence.";
             case INSIGHTS_READY:return "Sample agent insights ready.";
-            default:return state.report()==Report.READY?"Fictional report ready. Nothing sent.":"Preparing fictional report.";
+            default:return "Sample capture sealed locally. Nothing sent.";
         }
     }
     private void updateClock(){
@@ -103,9 +103,9 @@ public final class LivingMeetingDemoActivity extends Activity {
     private void mast(){
         LinearLayout top=column();TextView brand=text("◉ MeetKit",24,AMBER,true);brand.setLetterSpacing(-.05f);add(top,brand,2);add(top,text("LIVING MEETING · DEMO ONLY",12,LILAC,true),6);
         paragraph(top,"No microphone, camera or real agent is used.");
-        if(state.screen()!=Screen.HOME)buttonTo(top,"Home","home",false,true,()->go(Screen.HOME));if(state.screen()==Screen.HOME)buttonTo(top,"Settings","settings",false,true,()->go(Screen.SETTINGS));
+        if(state.screen()!=Screen.HOME)buttonTo(top,"Meetings","home",false,true,()->go(Screen.HOME));if(state.screen()==Screen.HOME)buttonTo(top,"Settings","settings",false,true,()->go(Screen.SETTINGS));
         add(page,top,4);
-        if(state.live()||state.phase()==Phase.SEALED){
+        if((state.live()||state.phase()==Phase.SEALED)&&(state.screen()==Screen.CAPTURE||state.screen()==Screen.REPLAY||state.screen()==Screen.ACTION)){
             row(page,button("01 Capture","stage-capture",state.screen()==Screen.CAPTURE,state.live(),()->go(Screen.CAPTURE)),
                 button("02 Replay","stage-replay",state.screen()==Screen.REPLAY,state.phase()==Phase.SEALED,()->go(Screen.REPLAY)),
                 button("03 Agent","stage-agent",state.screen()==Screen.ACTION,state.handoff()==Handoff.INSIGHTS_READY,()->go(Screen.ACTION)));
@@ -113,15 +113,20 @@ public final class LivingMeetingDemoActivity extends Activity {
     }
     private void go(Screen s){if(state.navigate(s))render("heading",true);}
     private void home(){
-        section("Your meeting, in motion","The conversation\ncomes alive.",true);
-        FrameLayout orb=new FrameLayout(this);LivingMeetingDemoGraphics.WaveRing visual=new LivingMeetingDemoGraphics.WaveRing(this);visual.configure(false,false);orb.addView(visual,new FrameLayout.LayoutParams(-1,-1));
-        TextView slogan=text("Make it\nmatter.",28,AMBER,true);slogan.setTypeface(Typeface.create("serif",Typeface.BOLD));slogan.setGravity(Gravity.CENTER);FrameLayout.LayoutParams center=new FrameLayout.LayoutParams(-1,-1);orb.addView(slogan,center);
-        LinearLayout.LayoutParams op=new LinearLayout.LayoutParams(dp(compact()?210:246),dp(compact()?210:246));op.gravity=Gravity.CENTER_HORIZONTAL;op.bottomMargin=dp(12);page.addView(orb,op);
-        paragraph(page,"Capture fictional moments, replay evidence, and see how a selected sample agent returns useful work. All actions stay in this demo.");
-        if(state.live())buttonTo(page,"Continue simulated meeting","continue",true,true,()->go(Screen.CAPTURE));
-        else if(state.phase()==Phase.SEALED){buttonTo(page,"Open sample report","open-report",true,true,()->go(Screen.REPLAY));buttonTo(page,"Reset demo meeting","reset",false,true,()->{state=state.resetMeeting();render("heading",true);});}
-        else {buttonTo(page,"Try a sample meeting","start-owner",true,true,()->{state.openConsent();render("heading",true);});buttonTo(page,"Open sample agent request","start-agent",false,true,this::agentRequest);}
-        LinearLayout c=card(page);add(c,eyebrow("One meeting · three experiences"),8);add(c,text("Capture moments",17,INK,true),7);add(c,text("Replay the evidence",17,INK,true),7);add(c,text("Review insights returned by your selected agent",17,INK,true),0);
+        section("Your local meeting library","Meetings",true);
+        paragraph(page,"Revisit recordings, notes, photos and insights returned by your chosen sample agent. This library is fictional and kept only in demo memory.");
+        row(page,button("＋ New meeting","start-owner",true,state.canNewMeeting(),()->{state=state.resetMeeting();if(state.openConsent())render("heading",true);}),
+                 button("Sample agent request","start-agent",false,state.canNewMeeting(),()->{state=state.resetMeeting();agentRequest();}));
+        List<MeetingCard> meetings=state.history(now());add(page,eyebrow("Recent meetings · "+meetings.size()),8);
+        for(MeetingCard item:meetings){
+            LinearLayout c=card(page);
+            add(c,eyebrow(item.label),4);add(c,text(item.title,23,INK,true),5);
+            add(c,text(format(item.active)+" active  ·  "+item.notes+" notes  ·  "+item.photos+" photos",14,MUTED,true),7);
+            boolean returned=item.handoff==Handoff.INSIGHTS_READY;
+            notice(c,item.status(),returned);
+            buttonTo(c,item.phase==Phase.SEALED?"Open meeting":"Continue simulated meeting","meeting-"+item.id,returned||item.phase!=Phase.SEALED,true,()->{state=state.openMeeting(item.id);render("heading",true);});
+        }
+        if(!state.canNewMeeting())paragraph(page,"Finish the active sample or restart the demo app when the sample library is full.");
     }
     private void settings(){
         section("Demo account settings","Settings",true);
@@ -158,8 +163,8 @@ public final class LivingMeetingDemoActivity extends Activity {
         e.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int n,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){state.setTitle(s.toString());}public void afterTextChanged(Editable s){}});
         add(c,eyebrow("Agent for the optional handoff"),6);add(c,text(state.agent().label,20,INK,true),6);paragraph(c,state.origin()==Origin.AGENT_REQUESTED?"Fixed to the initiating configured agent. No silent transfer.":"Selected from Settings → Agents. No configuration during this meeting.");
         if(state.origin()==Origin.OWNER)buttonTo(c,"Choose existing agent","choose-agent",false,true,()->chooseConfigured("Select an existing sample agent",state.agent(),true,selected->{state.chooseAgent(selected);render("heading",false);}));
-        CheckBox auto=new CheckBox(this);auto.setText("Automatically hand off the fictional report when ready");auto.setTextSize(16);auto.setTextColor(INK);auto.setMinHeight(dp(52));auto.setChecked(state.autoHandoff());auto.setEnabled(state.agent()!=Agent.LOCAL);auto.setOnCheckedChangeListener((b,checked)->state.setAutoHandoff(checked));add(c,auto,8);
-        paragraph(c,"Off by default. If selected, the scope is fictional summary and selected evidence references only. No files are sent.");
+        CheckBox auto=new CheckBox(this);auto.setText("Automatically send the sample capture after Finish");auto.setTextSize(16);auto.setTextColor(INK);auto.setMinHeight(dp(52));auto.setChecked(state.autoHandoff());auto.setEnabled(state.agent()!=Agent.LOCAL);auto.setOnCheckedChangeListener((b,checked)->state.setAutoHandoff(checked));add(c,auto,8);
+        paragraph(c,"Off by default. If selected, the scope is the fictional recording, notes and photos. No files are sent.");
         CheckBox confirm=new CheckBox(this);confirm.setText("I understand this is fictional and no recording will begin.");confirm.setTextSize(16);confirm.setTextColor(INK);confirm.setMinHeight(dp(52));confirm.setChecked(state.consent());add(page,confirm,10);
         Button start=button("Start demo meeting","start-demo",true,state.consent(),()->{if(state.start(now()))render("heading",true);});add(page,start,10);
         confirm.setOnCheckedChangeListener((b,checked)->{state.setConsent(checked);start.setEnabled(checked);start.setAlpha(checked?1f:.45f);});
@@ -195,8 +200,7 @@ public final class LivingMeetingDemoActivity extends Activity {
     private void momentButton(LinearLayout parent,Moment m,boolean replay){Button b=button(format(m.activeMs)+"  ·  "+m.kindText()+"\n"+m.label+" · "+m.timingText(),"moment-"+m.id,false,true,()->{if(replay){if(state.select(m.id))render("heading",true);}else peek(m);});b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);if(replay&&state.selected()!=null&&m.id.equals(state.selected().id))b.setSelected(true);add(parent,b,7);}
     private void peek(Moment m){new AlertDialog.Builder(this).setTitle(m.label).setMessage(m.kindText()+" · "+format(m.activeMs)+" active time\n"+m.timingText()+(m.quote==null?"\nNo verified linked audio.":"\n“"+m.quote+"” · fictional quote")).setPositiveButton("Close",null).show();}
     private void replay(){
-        section("Sample sealed · fictional report","Replay the moment.",true);handoffCard();
-        if(state.report()!=Report.READY){paragraph(page,"Preparing a fictional sample report. No real transcription or analysis is running.");return;}
+        section("Sample sealed · recorded evidence",state.title(),true);paragraph(page,"Replay fictional audio references, view notes and photos, or hand the capture to your chosen agent.");handoffCard();
         Clock c=state.clock(now());clockLine=text("Active "+format(c.active)+" · Breaks "+format(c.breaks),14,MUTED,true);add(page,clockLine,10);
         Moment item=state.selected();if(item!=null){LinearLayout card=card(page);add(card,eyebrow(item.kindText()+" · "+format(item.activeMs)),7);add(card,text(item.label,22,INK,true),9);
             if(item.kind==Kind.PHOTO){LivingMeetingDemoGraphics.Whiteboard whiteboard=new LivingMeetingDemoGraphics.Whiteboard(this);int height=Math.round(Math.max(190,getResources().getConfiguration().screenWidthDp-70)*.50f);card.addView(whiteboard,new LinearLayout.LayoutParams(-1,dp(height)));paragraph(card,"Fictional whiteboard: sign-up → onboarding → activation. No camera capture.");}
@@ -216,11 +220,11 @@ public final class LivingMeetingDemoActivity extends Activity {
     private void handoffCard(){
         LinearLayout box=card(page);box.setTag("handoff");add(box,eyebrow("The agent handoff"),6);
         add(box,text("1 · Local sample sealed ✓",16,GREEN,true),5);
-        add(box,text(state.report()==Report.READY?"2 · Fictional report ready ✓":"2 · Preparing fictional report…",16,state.report()==Report.READY?GREEN:AMBER,true),7);
+        add(box,text("2 · Capture ready to send ✓",16,GREEN,true),7);
         switch(state.handoff()){
             case IDLE:
                 paragraph(box,"3 · No agent request. Nothing is sent.");
-                if(state.report()==Report.READY)buttonTo(box,state.origin()==Origin.AGENT_REQUESTED?"Send back to agent":"Send to agent","send-agent",true,true,this::manualSend);
+                buttonTo(box,state.origin()==Origin.AGENT_REQUESTED?"Send back to agent":"Send to agent","send-agent",true,true,this::manualSend);
                 break;
             case REQUESTED:add(box,text("3 · Simulating request to "+state.handoffAgent().label,16,AMBER,true),8);break;
             case ACCEPTED:add(box,text("3 · Fictional receipt from "+state.handoffAgent().label+" ✓",16,GREEN,true),8);break;
@@ -228,7 +232,7 @@ public final class LivingMeetingDemoActivity extends Activity {
             case INSIGHTS_READY:
                 add(box,text("3 · Sample agent insights ready ✓",17,GREEN,true),8);paragraph(box,state.handoffAgent().label+" · evidence-backed fictional response. No actual agent received anything.");buttonTo(box,"Review sample insights","review-insights",true,true,()->go(Screen.ACTION));break;
         }
-        notice(box,"DEMO scope: fictional summary + selected evidence references. No media files, external connection or real notification.",false);
+        notice(box,"DEMO scope: sample capture, notes and photos. The selected agent alone would analyze the evidence. No files, real connection or notification.",false);
     }
     private void manualSend(){
         if(state.origin()==Origin.AGENT_REQUESTED){confirmSend(state.initiatingAgent());return;}
@@ -236,13 +240,13 @@ public final class LivingMeetingDemoActivity extends Activity {
     }
     private void confirmSend(Agent target){
         new AlertDialog.Builder(this).setTitle(state.origin()==Origin.AGENT_REQUESTED?"Send back to agent":"Send to agent")
-            .setMessage("Fictional recipient: "+target.label+"\nScope: sample summary and selected evidence references. No recording, photo file, actual connection, or notification. This only advances the demonstration.")
+            .setMessage("Fictional recipient: "+target.label+"\nScope: fictional capture, notes and photos. The selected agent would analyze them, not MeetKit. No actual file, connection, or notification. This only advances the demonstration.")
             .setNegativeButton("Cancel",null).setPositiveButton("Confirm sample handoff",(d,w)->{if(state.send(target,true,now()))render("handoff",false);}).show();
     }
     private void action(){
-        section("Returned by "+state.handoffAgent().label,"The meeting is over.\nThe work begins.",true);
+        section("Returned by "+state.handoffAgent().label,"Agent insights",true);add(page,text(state.title(),19,LILAC,true),8);
         paragraph(page,"Fictional insights returned after the simulated handoff. Evidence below links to seeded sample moments. Nothing has been created or sent.");
-        LinearLayout summary=card(page);add(summary,eyebrow("Sample agent insights"),6);add(summary,text("Decision · validate onboarding first",21,INK,true),8);paragraph(summary,"The sample whiteboard and the fictional decision both support reviewing onboarding before adding features.");
+        LinearLayout summary=card(page);add(summary,eyebrow("Sample agent insights"),6);add(summary,text(state.insightHeading(),21,INK,true),8);paragraph(summary,state.insightBody());
         row(page,button("▧ Whiteboard · 19:02","source-photo",false,true,()->{state.select("photo-1");render("heading",true);}),button("✓ Decision · 21:32","source-decision",false,true,()->{state.select("note-2");render("heading",true);}));
         LivingMeetingDemoGraphics.Bridge bridge=new LivingMeetingDemoGraphics.Bridge(this);page.addView(bridge,new LinearLayout.LayoutParams(-1,dp(42)));
         LinearLayout draft=card(page);add(draft,eyebrow("Fictional draft · not created"),7);TextView h=text(state.draftTitle(),28,INK,false);h.setTypeface(Typeface.create("serif",Typeface.NORMAL));add(draft,h,9);
