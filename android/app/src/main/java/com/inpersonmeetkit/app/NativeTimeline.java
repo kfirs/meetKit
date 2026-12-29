@@ -148,15 +148,21 @@ final class NativeTimeline {
         require(released,"microphone_not_released");return append("capture_paused",obj("microphone_released",true),releasedElapsed,releasedElapsed,consent);
     }
     synchronized JSONObject resume(boolean foregroundConfirmed)throws Exception{require(foregroundConfirmed,"foreground_confirmation_required");return point("capture_resumed",obj("foreground_confirmed",true),consent);}
-    synchronized JSONObject openPhoto(String photo,String media)throws Exception{return point("photo_requested",obj("photo_id",uuid(photo),"media_id",uuid(media)),consent);}
+    synchronized JSONObject openPhoto(String photo,String media)throws Exception{return openPhotoAt(photo,media,clock.elapsedMs());}
+    synchronized JSONObject openPhotoAt(String photo,String media,long observed)throws Exception{return append("photo_requested",obj("photo_id",uuid(photo),"media_id",uuid(media)),observed,observed,consent);}
     synchronized JSONObject savePhoto(String photo,JSONObject validatedMedia,long requestedElapsed,long callbackElapsed)throws Exception{
         validateMedia(validatedMedia,false);return append("photo_saved",obj("photo_id",uuid(photo),"media",copy(validatedMedia)),requestedElapsed,callbackElapsed,consent);
     }
     synchronized JSONObject cancelPhoto(String photo,boolean knownEmpty)throws Exception{
-        require(knownEmpty,"uncertain_photo_requires_interruption");return point("photo_canceled",obj("photo_id",uuid(photo)),consent);
+        return cancelPhotoAt(photo,knownEmpty,clock.elapsedMs());
     }
-    synchronized JSONObject note(String item,String content)throws Exception{return point("note_added",obj("item_id",uuid(item),"text",text(content,4000)),consent);}
-    synchronized JSONObject bookmark(String item,String label)throws Exception{return point("bookmark_added",obj("item_id",uuid(item),"label",text(label,240)),consent);}
+    synchronized JSONObject cancelPhotoAt(String photo,boolean knownEmpty,long observed)throws Exception{
+        require(knownEmpty,"uncertain_photo_requires_interruption");return append("photo_canceled",obj("photo_id",uuid(photo)),observed,observed,consent);
+    }
+    synchronized JSONObject note(String item,String content)throws Exception{return noteAt(item,content,clock.elapsedMs());}
+    synchronized JSONObject noteAt(String item,String content,long observed)throws Exception{return append("note_added",obj("item_id",uuid(item),"text",text(content,4000)),observed,observed,consent);}
+    synchronized JSONObject bookmark(String item,String label)throws Exception{return bookmarkAt(item,label,clock.elapsedMs());}
+    synchronized JSONObject bookmarkAt(String item,String label,long observed)throws Exception{return append("bookmark_added",obj("item_id",uuid(item),"label",text(label,240)),observed,observed,consent);}
     // Must run after actual release or upon cold restart where no service owns mic.
     synchronized JSONObject interrupt(String reason,boolean noMic)throws Exception{require(noMic,"microphone_not_released");return point("interrupted",obj("reason",reason),consent);}
     synchronized JSONObject recover(Collection<String> discarded,boolean ownerConfirmed)throws Exception{require(ownerConfirmed,"explicit_confirmation_required");return point("recovery_accepted",obj("discarded_media_ids",new JSONArray(discarded),"acknowledge_incomplete",true),consent);}

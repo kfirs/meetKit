@@ -20,7 +20,7 @@ final class CaptureOwnership {
     static boolean anyFile(File f){return f.exists()||new File(f.getPath()+".bak").exists()||new File(f.getPath()+".new").exists();}
     static boolean provisionedOrRequired(Context c){
         // A canonical root without this owner record is not safe to downgrade.
-        return anyFile(file(c))||new File(c.getFilesDir(),"canonical-meetings-v1").exists();
+        return anyFile(file(c))||new File(c.getFilesDir(),"canonical-meetings-v1").exists()||new File(c.getFilesDir(),"canonical-media-v1").exists();
     }
     private static void require(boolean condition,String message)throws IOException{if(!condition)throw new IOException(message);}
     private static String uuid(String value){if(!MeetingStore.validId(value)||"00000000-0000-0000-0000-000000000000".equals(value))throw new IllegalArgumentException("invalid_meeting");return value;}
@@ -49,7 +49,7 @@ final class CaptureOwnership {
         synchronized(MeetingStore.class){
             require(approved,"ownership_provisioning_not_approved");
             if(anyFile(file(c))){current(c);return;}
-            require(!new File(c.getFilesDir(),"canonical-meetings-v1").exists(),"canonical_store_requires_explicit_migration");
+            require(!new File(c.getFilesDir(),"canonical-meetings-v1").exists()&&!new File(c.getFilesDir(),"canonical-media-v1").exists(),"canonical_store_requires_explicit_migration");
             require(MeetingStore.legacyPreference(c).isEmpty(),"legacy_capture_active");
             // Refuse orphan old sessions rather than infer ownership or repair history.
             File oldRoot=new File(c.getFilesDir(),"meetings");if(oldRoot.exists()){
@@ -81,7 +81,8 @@ final class CaptureOwnership {
             require(ownerConfirmed&&microphoneStopped,"explicit_stopped_recovery_required");Owner old=current(c);require(old.matches(mode,id),"capture_owner_conflict");
             if(mode==Mode.LEGACY){File d=new File(new File(c.getFilesDir(),"meetings"),id);if(d.exists()){String[] entries=d.list();require(entries!=null&&entries.length==0,"reservation_has_local_data");}}
             else if(mode==Mode.CANONICAL){File d=new File(c.getFilesDir(),"canonical-meetings-v1");File[] entries=d.listFiles();require(entries!=null,"canonical_store_unknown");
-                for(File e:entries)require(!e.getName().startsWith(id),"reservation_has_local_data");}
+                for(File e:entries)require(!e.getName().startsWith(id),"reservation_has_local_data");
+                File raw=new File(new File(c.getFilesDir(),"canonical-media-v1"),id);if(raw.exists()){String[] content=raw.list();require(raw.getCanonicalFile().equals(raw.getAbsoluteFile())&&content!=null&&content.length==0,"reservation_has_local_data");}}
             else throw new IOException("invalid_owner_mode");
             require(old.abandoned.size()<MAX_ABANDONED,"abandoned_reservation_limit");Set<String> abandoned=new TreeSet<>(old.abandoned);abandoned.add(id);
             write(c,new Owner(Mode.NONE,"",abandoned)); // never reuse an abandoned ID

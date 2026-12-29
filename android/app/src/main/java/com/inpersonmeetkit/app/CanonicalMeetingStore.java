@@ -28,6 +28,8 @@ final class CanonicalMeetingStore {
         return value;
     }
     private File root(){return new File(context.getFilesDir(),"canonical-meetings-v1");}
+    // Fixed app-private media namespace, never caller-selected; not created by startup.
+    File lifecycleMediaRoot(){return new File(context.getFilesDir(),"canonical-media-v1");}
     private File marker(){return new File(root(),"schema");}
     private File path(String meeting){return new File(root(),id(meeting)+".json");}
     private static void require(boolean test,String reason)throws IOException{if(!test)throw new IOException(reason);}
@@ -147,6 +149,10 @@ final class CanonicalMeetingStore {
     JSONObject emptyPhotoCanceled(String meeting,int rev,String photo,boolean knownEmpty)throws Exception{return change(meeting,rev,t->t.cancelPhoto(photo,knownEmpty));}
     JSONObject note(String meeting,int rev,String item,String text)throws Exception{return change(meeting,rev,t->t.note(item,text));}
     JSONObject bookmark(String meeting,int rev,String item,String label)throws Exception{return change(meeting,rev,t->t.bookmark(item,label));}
+    JSONObject beforePhotoAt(String meeting,int rev,String photo,String media,long observed)throws Exception{return change(meeting,rev,t->t.openPhotoAt(photo,media,observed));}
+    JSONObject emptyPhotoCanceledAt(String meeting,int rev,String photo,boolean knownEmpty,long observed)throws Exception{return change(meeting,rev,t->t.cancelPhotoAt(photo,knownEmpty,observed));}
+    JSONObject noteAt(String meeting,int rev,String item,String text,long observed)throws Exception{return change(meeting,rev,t->t.noteAt(item,text,observed));}
+    JSONObject bookmarkAt(String meeting,int rev,String item,String label,long observed)throws Exception{return change(meeting,rev,t->t.bookmarkAt(item,label,observed));}
     JSONObject interrupted(String meeting,int rev,String reason,boolean noMic)throws Exception{return change(meeting,rev,t->t.interrupt(reason,noMic));}
     JSONObject recovered(String meeting,int rev,Collection<String> excluded,boolean confirmed)throws Exception{return change(meeting,rev,t->t.recover(excluded,confirmed));}
     JSONObject seal(String meeting,int rev,boolean stopped)throws Exception{
