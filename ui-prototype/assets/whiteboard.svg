@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 310" role="img" aria-label="Fictional whiteboard showing sign-up, onboarding and activation">
+  <defs><linearGradient id="board" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff6db"/><stop offset="1" stop-color="#deb9ac"/></linearGradient></defs>
+  <rect width="500" height="310" fill="#2d2733"/>
+  <rect x="18" y="17" width="464" height="276" rx="5" fill="url(#board)" stroke="#837269" stroke-width="5"/>
+  <g stroke="#331f33" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M48 63l227 -6" stroke="#dd7d3c" stroke-width="5"/>
+    <rect x="47" y="88" width="99" height="73" rx="5"/><rect x="200" y="88" width="104" height="73" rx="5"/><rect x="358" y="88" width="90" height="73" rx="5"/>
+    <path d="M152 124h38m-10-8 10 8-10 8m128-8h40m-10-8 10 8-10 8M75 143c5-21 39-21 44 0M95 119a11 11 0 1 0 0-22a11 11 0 0 0 0 22M217 106l5 6 10-12m-15 28 5 6 10-12m8-13h47m-47 22h35m57-99m47 101 10 12 23-27"/>
+    <ellipse cx="254" cy="178" rx="65" ry="17" stroke="#dc7645" stroke-width="3"/>
+    <path d="M51 215l8 8 14-19m-22 43h13v13H51z" stroke="#a75239" stroke-width="4"/>
+  </g>
+  <g font-family="sans-serif" fill="#331f33">
+    <text x="47" y="54" font-family="cursive" font-size="27">Product flow</text>
+    <text x="56" y="182" font-size="16">Sign-up</text><text x="214" y="182" font-size="16" font-weight="bold">Onboarding</text><text x="368" y="182" font-size="16">Activate</text>
+    <text x="82" y="222" font-size="19" font-style="italic">Validate onboarding first.</text>
+    <text x="82" y="260" font-size="16" font-style="italic">Measure activation</text>
+  </g>
+  <text x="31" y="286" font-family="sans-serif" font-size="12" font-weight="bold" fill="#68485b">DEMO ILLUSTRATION — NOT A REAL PHOTO</text>
+</svg>
