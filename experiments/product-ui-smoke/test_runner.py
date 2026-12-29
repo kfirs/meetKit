@@ -192,6 +192,30 @@ guest_rootless_setup
                 else:
                     self.assertNotEqual(result.returncode,0);self.assertIn("HOLD_",result.stderr);self.assertNotIn("SETUP_DATA",result.stdout)
 
+    def test_exact_ui_navigation_setup_stage(self):
+        runner=(ROOT/"run-in-namespace.sh").read_text()
+        self.assertIn("setup_step NAVIGATION adb_local shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton",runner)
+        self.assertIn('[[ "$(read_receipt adb_local shell settings get secure navigation_mode)" == 0 ]]',runner)
+        script=r"""
+set -euo pipefail
+source "$1"
+command_fixture(){
+  [[ "$*" == 'shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton' ]] || return 9
+  [[ "$2" == cmd && "$scenario" == good ]]
+}
+scenario=$2
+setup_step NAVIGATION command_fixture shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
+printf 'completed'
+"""
+        for scenario in ("good","failed"):
+            r=subprocess.run(["bash","-c",script,"_",str(ROOT/"guest_setup.sh"),scenario],capture_output=True,text=True,timeout=5)
+            self.assertIn("PRODUCT_UI_CHILD:SETUP_NAVIGATION",r.stdout)
+            self.assertEqual(r.returncode==0,scenario=="good")
+            self.assertEqual("completed" in r.stdout,scenario=="good")
+            self.assertEqual("PRODUCT_UI_CHILD:HOLD_NAVIGATION" in r.stderr,scenario=="failed")
+        capture=subprocess.run(["bash","-c",'source "$1"; MEETKIT_SETUP_MARKER_PREFIX=PRODUCT_VIRTUAL_CAPTURE_CHILD setup_marker NAVIGATION',"_",str(ROOT/"guest_setup.sh")],capture_output=True,text=True,timeout=5)
+        self.assertNotEqual(capture.returncode,0);self.assertEqual(capture.stdout,"")
+
     def test_failed_setup_command_has_marker_and_stops(self):
         script=r"""
 set -euo pipefail

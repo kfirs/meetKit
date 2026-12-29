@@ -13,6 +13,10 @@ setup_marker(){
   case "$1" in
     SHELL_UID|HOST_BOUNDARY|AIRPLANE|WIFI|DATA|PROOF_LINK|PROOF_ADDR4|PROOF_ADDR6|PROOF_ROUTE4|PROOF_ROUTE6|PROOF_AIRPLANE|PROOF_WIFI|PROOF_MOBILE|PROOF_SETTINGS|PROOF_NETWORK|INSTALL_VERIFY|REVOKE_MIC|REVOKE_NOTIFICATION|FONT|SCREEN_TIMEOUT|KEYGUARD|FINISH_STOP)
       printf '%s:SETUP_%s\n' "$prefix" "$1";;
+    NAVIGATION)
+      # Three-button profile applies only to the no-mic product UI journey.
+      [[ "$prefix" == PRODUCT_UI_CHILD ]] || return 1
+      printf '%s:SETUP_%s\n' "$prefix" "$1";;
     *) return 1;;
   esac
 }
