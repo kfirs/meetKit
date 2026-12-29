@@ -1,0 +1,55 @@
+package com.inpersonmeetkit.app;
+import android.content.Context;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.zip.*;
+import org.json.*;
+/** Executes real production MeetingStore with local test doubles and synthetic bytes. */
+public final class MeetingStoreContractTest {
+    private static int checks;
+    private static void check(boolean b,String name){checks++;if(!b)throw new AssertionError(name);}
+    private interface Work {void run()throws Exception;}
+    private static void fails(Work w,String name)throws Exception{
+        try{w.run();throw new AssertionError(name);}catch(IOException expected){checks++;}
+    }
+    public static void main(String[] args)throws Exception{
+        Path dir=Files.createTempDirectory("meetkit-foundation-contract-");
+        try{
+            Context c=new Context(dir.toFile());JSONObject m=MeetingStore.create(c,"Synthetic","https://example.invalid","private-token-reference",true);
+            String mid=m.getString("meeting_id"),part=MeetingStore.id(),when=MeetingStore.now();check(mid.equals(MeetingStore.active(c)),"active meeting saved");
+            fails(()->MeetingStore.create(c,"Second","","",false),"no overlapping meeting");
+            MeetingStore.openSegment(c,mid,part,when);JSONObject opened=MeetingStore.load(c,mid);
+            check(part.equals(opened.getJSONObject("open_segment").getString("id")),"journal precedes raw bytes");
+            File audio=MeetingStore.asset(c,mid,part+".m4a");Files.write(audio.toPath(),new byte[]{1,2,3,4});
+            fails(()->MeetingStore.finish(c,mid),"cannot seal with unknown tail");
+            JSONObject item=MeetingStore.media(part,"audio",audio,when);
+            check("9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a".equals(item.getString("sha256")),"exact checksum");
+            MeetingStore.closeSegment(c,mid,item);JSONObject closed=MeetingStore.load(c,mid);
+            check(!closed.has("open_segment")&&closed.getJSONArray("items").length()==1,"atomic commit and journal clear");
+            MeetingStore.state(c,mid,"paused");String tail=MeetingStore.id();MeetingStore.openSegment(c,mid,tail,MeetingStore.now());
+            File partial=MeetingStore.asset(c,mid,tail+".m4a");Files.write(partial.toPath(),new byte[]{9,8,7});
+            MeetingStore.interrupt(c,mid);JSONObject interrupted=MeetingStore.load(c,mid);check(!interrupted.getBoolean("automatic_upload"),"auto delivery disabled immediately");
+            MeetingStore.finishInterrupted(c,mid);JSONObject kept=MeetingStore.load(c,mid);
+            check(kept.getBoolean("recovery_required")&&kept.has("open_segment"),"raw tail remains visible");
+            check(kept.getJSONArray("items").length()==1,"unknown raw tail not promoted");
+            check(MeetingStore.active(c).isEmpty(),"reviewed session cleared");
+            check(MeetingStore.localMedia(c,mid).size()==2,"both complete and raw media retained");
+            ByteArrayOutputStream output=new ByteArrayOutputStream();MeetingStore.exportLocal(c,mid,output);
+            Map<String,byte[]> entries=new HashMap<>();try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(output.toByteArray()))){ZipEntry entry;while((entry=zip.getNextEntry())!=null){ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] buf=new byte[128];int n;while((n=zip.read(buf))!=-1)data.write(buf,0,n);entries.put(entry.getName(),data.toByteArray());}}
+            check(entries.size()==3&&Arrays.equals(new byte[]{9,8,7},entries.get(tail+".m4a")),"ZIP contains exact raw tail");
+            String json=new String(entries.get("meeting.json"),StandardCharsets.UTF_8);check(!json.contains("private-token-reference")&&!json.contains("example.invalid"),"no server or credential reference exported");
+            JSONObject exported=new JSONObject(json);check(exported.getJSONArray("unverified_local_media").length()==1,"raw tail explicitly unverified");
+            JSONObject next=MeetingStore.create(c,"Next","https://example.invalid","private-token-reference",true);String nid=next.getString("meeting_id");
+            String rid=MeetingStore.id();String nextWhen=MeetingStore.now();MeetingStore.openSegment(c,nid,rid,nextWhen);File nextAudio=MeetingStore.asset(c,nid,rid+".m4a");Files.write(nextAudio.toPath(),new byte[]{5,6});MeetingStore.closeSegment(c,nid,MeetingStore.media(rid,"audio",nextAudio,nextWhen));
+            MeetingStore.state(c,nid,"paused");MeetingStore.finish(c,nid);check("pending".equals(MeetingStore.load(c,nid).getString("delivery")),"consented clean seal pending");
+            fails(()->MeetingStore.markItemAccepted(c,nid,rid),"no item receipt without manifest ack");
+            MeetingStore.markManifestAccepted(c,nid);fails(()->MeetingStore.markItemAccepted(c,nid,MeetingStore.id()),"unknown item receipt rejected");MeetingStore.markItemAccepted(c,nid,rid);MeetingStore.markItemAccepted(c,nid,rid);
+            check(MeetingStore.manifestAccepted(c,nid)&&MeetingStore.acknowledgedItems(c,nid).size()==1,"durable idempotent local receipts");
+            JSONObject manifest=MeetingStore.manifest(MeetingStore.load(c,nid));check(!manifest.has("acknowledged_items")&&!manifest.has("manifest_accepted"),"receipt state never sent as manifest");
+            check(MeetingStore.recent(c,1).size()==1,"bounded history");
+            System.out.println("MeetingStoreContract: "+checks+" checks passed (host doubles, no Android/media execution).");
+        }finally{try(java.util.stream.Stream<Path> paths=Files.walk(dir)){paths.sorted(Comparator.reverseOrder()).forEach(p->{try{Files.delete(p);}catch(IOException e){throw new UncheckedIOException(e);}});}}
+    }
+}

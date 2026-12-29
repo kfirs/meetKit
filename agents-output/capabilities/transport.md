@@ -6,7 +6,7 @@ description: "Transfer explicitly selected meeting artifacts through a private i
 
 # Overview
 
-The Android persistent network job uploads a manifest, individual binary objects, and a completion request. The local reference backend stores private files and metadata and grants approved scope separately from upload.
+An Android persistent network job per finished consented meeting uploads the manifest, separate binary objects, and completion; local receipts suppress acknowledged repeat uploads. The local reference backend stores private files and metadata and grants approved scope separately from upload.
 
 # Interfaces and data
 
@@ -18,7 +18,7 @@ The Android persistent network job uploads a manifest, individual binary objects
 # Invariants
 
 - No automatic upload without per-meeting opt-in; no public object URLs.
-- Idempotent identical manifest/object/completion; distinguish integrity conflicts from retryable transport failures.
+- Idempotent identical manifest/object/completion; durable local acceptance receipts avoid repeated confirmed PUTs (uncertain requests can retry). Separate per-meeting scheduling and per-run cancellation; pending jobs reconcile on app opening or explicit retry. Permanent rejections block; partially interrupted capture never uploads automatically.
 - Writer cannot read protected meeting content; reader cannot write; no cross-meeting reads.
 - Successful client upload means server queued or accepted, not report/agent delivery.
 - The synthetic local HTTP + MCP handoff passed; hosted TLS, remote connector, resumable transfer, explicit retention/audit, quotas and secure multi-user storage are separate and not qualified.
@@ -28,6 +28,8 @@ The Android persistent network job uploads a manifest, individual binary objects
 - `android/app/src/main/java/com/inpersonmeetkit/app/UploadJob.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/ServerOrigin.java`
 - `android/tests/ServerOriginTest.java`
+- `android/tests/FoundationPolicyTest.java`
+- `android/tests/MeetingStoreContractTest.java`
 - `backend/api.py`
 - `tests/test_handoff.py`
 - `docs/VALIDATION.md`
