@@ -764,6 +764,47 @@ def emit(stage,status):
     require(stage in STAGES and status in {"BEGIN","PASS","HOLD"},"MARKER")
     print("PRODUCT_CAPTURE:"+stage+":"+status,flush=True)
 
+def read_install_sample(serial,attempt,runner=subprocess.run):
+    """Exact fresh startup snapshot via adb shell_v2, with remote status."""
+    require(serial=="emulator-5554" and type(attempt) is int and 0<=attempt<3,"INSTALL_UI_READ_SCOPE")
+    path="/data/local/tmp/meetkit-install-observation-"+str(attempt)+".xml"
+    def checked(*arguments,timeout=5,limit=4096):
+        try:
+            result=runner(["adb","-s",serial,*arguments],input=b"",stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=timeout)
+        except (OSError,subprocess.SubprocessError):raise Hold("INSTALL_UI_READ_COMMAND") from None
+        require(result.returncode==0 and result.stderr==b"" and type(result.stdout) is bytes,"INSTALL_UI_READ_COMMAND")
+        require(len(result.stdout)<=limit,"INSTALL_UI_DUMP_LIMIT")
+        return result.stdout
+    features=checked("features").splitlines()
+    require(all(re.fullmatch(rb"[A-Za-z0-9_]+",x) for x in features) and features.count(b"shell_v2")==1,"INSTALL_UI_SHELL_V2")
+    def shell(*args,**opts):return checked("shell","-T",*args,**opts)
+    require(shell(f"test ! -e {path} && test ! -L {path}")==b"","INSTALL_UI_FRESH_PATH")
+    result=shell("uiautomator","dump",path,timeout=8)
+    # AOSP's emitted success receipt is historically misspelled.
+    require(result.strip() in {("UI hierchary dumped to: "+path).encode(),("UI hierarchy dumped to: "+path).encode()},"INSTALL_UI_DUMP_COMMAND")
+    require(shell(f"test -f {path} && test ! -L {path}")==b"","INSTALL_UI_REGULAR_PATH")
+    size=shell("stat","-c","%s",path).strip()
+    require(re.fullmatch(rb"[0-9]{1,7}",size) is not None and int(size)<=2*1024*1024,"INSTALL_UI_DUMP_LIMIT")
+    data=shell("head","-c",str(int(size)+1),path,limit=2*1024*1024+1)
+    require(len(data)==int(size),"INSTALL_UI_READ_SIZE_MISMATCH")
+    return data
+
+def initial_owned_ui(read_sample, prove_idle, sleep=time.sleep):
+    """Only install-time malformed/truncated XML gets a bounded read-only retry."""
+    for attempt in range(3):
+        require(prove_idle() is True,"INSTALL_UI_OWNER_OR_IDLE_UNCONFIRMED")
+        data=read_sample(attempt)
+        require(prove_idle() is True,"INSTALL_UI_OWNER_OR_IDLE_UNCONFIRMED")
+        require(type(data) is bytes and len(data)<=2*1024*1024,"INSTALL_UI_DUMP_LIMIT")
+        try:
+            tree=ET.fromstring(data)
+        except ET.ParseError:
+            if attempt==2:raise Hold("INSTALL_UI_DUMP_INVALID_EXHAUSTED") from None
+            sleep(.35);continue
+        require(tree.tag=="hierarchy" and any(n.get("package")==PACKAGE for n in tree.iter("node")),"INSTALL_UI_TREE_OWNER")
+        return tree
+    raise Hold("INSTALL_UI_DUMP_INVALID_EXHAUSTED")
+
 def run_cmd(args,timeout=8,input_data=None):
     try:return subprocess.run(args,input=input_data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=True).stdout
     except (OSError,subprocess.SubprocessError):raise Hold("COMMAND_HOLD")
@@ -934,6 +975,17 @@ def main():
             try:return accepted_capture_ui(evidence,label)
             except Hold:
                 diagnose_status(evidence);raise
+        if stage=="INSTALL" and label=="Microphone not observed":
+            def prove_idle():
+                assert_offline()
+                require(current_component()==C.PRODUCT_COMPONENT,"INSTALL_UI_OWNER_OR_IDLE_UNCONFIRMED")
+                grants=permissions(sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=True)
+                return grants=={RECORD:False,NOTIFY:False} and op() is not True and no_service(sh("dumpsys","activity","services",PACKAGE,timeout=4)) and notification_present(sh("cmd","notification","list",timeout=4)) is False and current_component()==C.PRODUCT_COMPONENT
+            def read_sample(attempt):
+                return read_install_sample(a.serial,attempt)
+            tree=initial_owned_ui(read_sample,prove_idle)
+            require(inspect(tree),"INSTALL_UI_INITIAL_STATUS_UNCONFIRMED")
+            return
         tree=get_tree()
         if inspect(tree):return
         top()

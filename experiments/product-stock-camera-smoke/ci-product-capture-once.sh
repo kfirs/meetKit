@@ -14,7 +14,6 @@ PY
 # Guard the complete exact independently reviewed candidate path set, not just the workflow.
 expected_paths=$(cat <<'MEETKIT_CAMERA_PATHS'
 .github/workflows/meetmekit-stock-camera-once.yml
-android/tests/product_stock_camera_contract.py
 android/tests/product_stock_camera_smoke.py
 android/tests/test_product_stock_camera_contract.py
 experiments/product-stock-camera-smoke/README.md

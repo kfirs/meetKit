@@ -100,6 +100,99 @@ class StockContract(unittest.TestCase):
         r.append(ET.fromstring(ET.tostring(row)));check("ID_AMBIGUOUS");r.remove(r[-1])
         r.append(node(S.STOCK,"android:id/button2","android.widget.Button",text="Unknown")) ;check("NATIVE_DIALOG")
         with self.assertRaises(S.Hold):S.stock_target(r,safe,"SHUTTER")
+    def test_initial_malformed_snapshot_retries_only_with_exact_idle_owner(self):
+        good=b'<hierarchy><node package="com.inpersonmeetkit.app"/></hierarchy>'
+        calls=[];states=[]
+        def proof():states.append(1);return True
+        def sample(attempt):calls.append(attempt);return [b'<hierarchy',b'',good][attempt]
+        self.assertEqual(H.initial_owned_ui(sample,proof,sleep=lambda _:None).tag,"hierarchy")
+        self.assertEqual(calls,[0,1,2]);self.assertEqual(len(states),6)
+        calls.clear()
+        with self.assertRaisesRegex(H.Hold,"INSTALL_UI_DUMP_INVALID_EXHAUSTED"):
+            H.initial_owned_ui(lambda i:calls.append(i) or b"<",proof,sleep=lambda _:None)
+        self.assertEqual(calls,[0,1,2])
+        calls.clear()
+        with self.assertRaisesRegex(H.Hold,"INSTALL_UI_TREE_OWNER"):
+            H.initial_owned_ui(lambda i:calls.append(i) or b'<hierarchy><node package="other"/></hierarchy>',proof,sleep=lambda _:None)
+        self.assertEqual(calls,[0])
+        sequence=iter([True,False]);calls.clear()
+        with self.assertRaisesRegex(H.Hold,"INSTALL_UI_OWNER_OR_IDLE_UNCONFIRMED"):
+            H.initial_owned_ui(lambda i:calls.append(i) or b"<",lambda:next(sequence),sleep=lambda _:None)
+        self.assertEqual(calls,[0])
+        calls.clear()
+        with self.assertRaisesRegex(H.Hold,"INSTALL_UI_OWNER_OR_IDLE_UNCONFIRMED"):
+            H.initial_owned_ui(lambda i:calls.append(i) or good,lambda:False,sleep=lambda _:None)
+        self.assertEqual(calls,[])
+    def test_startup_shell_v2_remote_failure_never_retries_as_xml(self):
+        import subprocess
+        path="/data/local/tmp/meetkit-install-observation-0.xml"
+        data=b"<hierarchy"
+        def scenario(mode):
+            calls=[]
+            def runner(args,**kw):
+                calls.append(args)
+                self.assertEqual(args[:3],["adb","-s","emulator-5554"])
+                self.assertTrue(kw["check"])
+                cmd=args[3:]
+                if cmd==["features"]: out=b"cmd\nshell_v2\n" if mode!="no_v2" else b"cmd\n"
+                else:
+                    self.assertEqual(cmd[:2],["shell","-T"]);cmd=cmd[2:]
+                    if cmd[0].startswith("test "):
+                        self.assertEqual(len(cmd),1)
+                        self.assertIn(cmd[0],{f"test ! -e {path} && test ! -L {path}",f"test -f {path} && test ! -L {path}"})
+                        if mode=="missing" and "test -f" in cmd[0]:raise subprocess.CalledProcessError(1,args)
+                        out=b""
+                    elif cmd[0]=="uiautomator":
+                        out=("UI hierchary dumped to: "+path+"\n").encode() if mode!="dump_error" else b"error"
+                    elif cmd[0]=="stat":out=str(len(data)).encode()+b"\n"
+                    elif cmd[0]=="head":
+                        if mode=="read_failed":raise subprocess.CalledProcessError(1,args)
+                        if mode=="stderr":return subprocess.CompletedProcess(args,0,data,b"stderr")
+                        out=data if mode!="truncated_transport" else data[:-1]
+                    else:self.fail("unexpected command")
+                return subprocess.CompletedProcess(args,0,out,b"")
+            if mode=="ok":self.assertEqual(H.read_install_sample("emulator-5554",0,runner),data)
+            else:
+                with self.assertRaises(H.Hold):H.read_install_sample("emulator-5554",0,runner)
+            return calls
+        for mode in ("ok","no_v2","missing","dump_error","read_failed","stderr","truncated_transport"):scenario(mode)
+        calls=[]
+        def fail(_attempt):calls.append(1);raise H.Hold("INSTALL_UI_READ_COMMAND")
+        with self.assertRaisesRegex(H.Hold,"INSTALL_UI_READ_COMMAND"):
+            H.initial_owned_ui(fail,lambda:True,sleep=lambda _:None)
+        self.assertEqual(calls,[1])
+    def test_startup_remote_command_join_executes_complete_fixed_predicates(self):
+        import subprocess,tempfile
+        path="/data/local/tmp/meetkit-install-observation-0.xml"
+        data=b"<hierarchy"
+        with tempfile.TemporaryDirectory(prefix="meetkit-stock-check-") as d:
+            local=Path(d)/"fresh.xml"
+            def runner(args,**kw):
+                cmd=args[3:]
+                if cmd==["features"]:out=b"shell_v2\n"
+                else:
+                    self.assertEqual(cmd[:2],["shell","-T"])
+                    rem=cmd[2:]
+                    if rem[0].startswith("test "):
+                        self.assertEqual(len(rem),1)
+                        # Recreate adb remote argv-join semantics against an
+                        # ephemeral local fixture, not any guest or real data.
+                        command=" ".join(rem).replace(path,str(local))
+                        subprocess.run(["/bin/sh","-c",command],check=True,capture_output=True,timeout=2)
+                        out=b""
+                    elif rem[0]=="uiautomator":
+                        local.write_bytes(data)
+                        out=("UI hierchary dumped to: "+path).encode()
+                    elif rem[0]=="stat":out=str(local.stat().st_size).encode()
+                    elif rem[0]=="head":out=local.read_bytes()
+                    else:self.fail("unexpected command")
+                return subprocess.CompletedProcess(args,0,out,b"")
+            self.assertEqual(H.read_install_sample("emulator-5554",0,runner),data)
+            with self.assertRaisesRegex(H.Hold,"INSTALL_UI_READ_COMMAND"):
+                H.read_install_sample("emulator-5554",0,runner)
+            local.unlink();local.symlink_to(Path(d)/"absent.xml")
+            with self.assertRaisesRegex(H.Hold,"INSTALL_UI_READ_COMMAND"):
+                H.read_install_sample("emulator-5554",0,runner)
     def test_stock_exact_jpeg_decode_and_retained_manifest(self):
         j=record();req=[(P,0x4000),(Q,0x4001)];photo=S.snapshot(enc(j),M,req,"finished")
         self.assertEqual(S.validate_jpeg(JPEG,photo),(160,120))

@@ -69,3 +69,21 @@ CLASS_MISMATCH, DESCRIPTION_MISMATCH, DISABLED, NOT_CLICKABLE, BOUNDS_INVALID,
 TARGET_SMALL, UNSAFE_INSETS, ID_AMBIGUOUS, NATIVE_DIALOG or NO_OBSERVATION.
 No alternate selector or screenshots, hierarchy, arbitrary text, class or
 bounds are exported. A missing or clipped target still does not get touched.
+
+Run 52639101629 stopped at INSTALL:UI_DUMP_INVALID before the camera diagnostic.
+The original shared dump helper parsed once. This scoped startup-only change
+allows at most three read-only fresh uniquely named snapshots, each bracketed
+by exact host/guest identity, focused product Activity, denied mic/notification
+permissions, absent service/notice, no affirmative active AppOps. Invalid XML
+only can retry; foreign or unknown owner, unexpected capture/permission state,
+valid foreign tree, command or size failure remain HOLD. No input or action
+is taken to obtain a snapshot and normal shutter selectors remain unchanged.
+This is a handling improvement for the observed invalid XML, not a verified
+cause of its production or evidence of actual stock capture.
+
+Startup snapshots specifically require negotiated ADB shell_v2, non-PTY shell
+with checked remote exit and empty stderr. Unique fixed path must be absent
+(including symlink), the dump command must produce its known exact receipt, and
+the resulting file must be regular and non-symlink; checked stat and bounded
+read lengths must agree. Remote command/read or transport failure is not XML
+and never retries. Only a successfully read malformed XML file may retry.
