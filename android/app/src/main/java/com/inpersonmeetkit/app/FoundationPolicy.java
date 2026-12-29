@@ -13,6 +13,13 @@ final class FoundationPolicy {
         return consent&&!recorderPresent&&(("start".equals(action)&&"starting".equals(state)&&!hasMeeting)||
             ("resume".equals(action)&&"paused".equals(state)&&ownsMeeting));
     }
+    /** Independent from camera/UI busy state: exact live microphone can always be paused. */
+    static boolean pauseAvailable(String activeMeeting,String microphoneMeeting){
+        return validId(activeMeeting)&&activeMeeting.equals(microphoneMeeting);
+    }
+    static boolean canPause(String state,boolean ownsMeeting,boolean microphoneActive){
+        return "recording".equals(state)&&ownsMeeting&&microphoneActive;
+    }
     static boolean abandoned(String state,boolean serviceRunning,boolean launchPending){
         return !serviceRunning&&!launchPending&&!"finished".equals(state)&&!"interrupted".equals(state);
     }

@@ -60,12 +60,16 @@ public class MainActivity extends Activity {
     private void toast(String s){if(!isDestroyed())Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void controls(boolean active,boolean live,String state,boolean ready){
         start.setEnabled(!active&&ready);title.setEnabled(!active&&ready);consent.setEnabled(!active&&ready);share.setEnabled(!active&&ready);endpoint.setEnabled(!active&&ready);token.setEnabled(!active&&ready);saveConfig.setEnabled(!active&&ready);
-        pause.setEnabled(active&&live&&ready&&(state.equals("recording")||state.equals("paused"))&&pendingPhoto==null&&activePhotoId.isEmpty());pause.setText(state.equals("paused")?"Resume recording":"Pause for break");
+        boolean microphoneActive=active&&live&&FoundationPolicy.pauseAvailable(activeId,CaptureService.microphoneMeeting);
+        // Pause is a safety control, not a normal edit action: photo/UI operations
+        // never gate stopping an actual microphone. Resume remains gated.
+        pause.setEnabled(microphoneActive||(active&&live&&ready&&state.equals("paused")&&pendingPhoto==null&&activePhotoId.isEmpty()));
+        pause.setText(microphoneActive?"Pause microphone":state.equals("paused")?"Resume recording":"Pause microphone");
         boolean capture=active&&live&&ready&&state.equals("recording")&&pendingPhoto==null&&activePhotoId.isEmpty();photo.setEnabled(capture);mark.setEnabled(capture);saveNote.setEnabled(capture);note.setEnabled(capture);
         finish.setEnabled(active&&ready&&(state.equals("interrupted")||(pendingPhoto==null&&activePhotoId.isEmpty()&&(state.equals("recording")||state.equals("paused")))));
         finish.setText(state.equals("interrupted")?"Review & keep interrupted meeting locally":"Finish meeting");
         review.setEnabled(active&&ready&&!live&&state.equals("interrupted"));
-        resolvePhoto.setEnabled(active&&ready&&live&&!activePhotoId.isEmpty());
+        resolvePhoto.setEnabled(active&&ready&&live&&state.equals("paused")&&!microphoneActive&&!activePhotoId.isEmpty());
         history.setEnabled(ready&&!live);retry.setEnabled(ready);
     }
     /** Never parse history or block on the metadata lock on the UI thread. At most one refresh outstanding. */
@@ -83,7 +87,7 @@ public class MainActivity extends Activity {
                             MeetingStore.interrupt(this,id);m=MeetingStore.load(this,id);state="interrupted";
                         }
                         JSONObject openPhoto=m.optJSONObject("open_photo");photoId=openPhoto==null?"":openPhoto.optString("id");
-                        display=state.toUpperCase(Locale.ROOT)+" • "+m.optString("title")+" • "+m.getJSONArray("items").length()+" saved items"+(photoId.isEmpty()?"":"\nPhoto pending — return from the camera or resolve locally.");
+                        display=state.toUpperCase(Locale.ROOT)+" • "+m.optString("title")+" • "+m.getJSONArray("items").length()+" saved items"+(photoId.isEmpty()?"":"\nPhoto pending — pause microphone any time; return from camera or resolve locally after pausing.");
                     }
                 }
                 if(readHistory)latest=MeetingStore.recent(this,limit);
@@ -153,7 +157,10 @@ public class MainActivity extends Activity {
         catch(Exception e){CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
         refresh();
     }
-    private void toggle(){if(!CaptureService.running||CaptureService.busy)return;command(activeState.equals("paused")?"resume":"pause");}
+    private void toggle(){
+        if(FoundationPolicy.pauseAvailable(activeId,CaptureService.microphoneMeeting)){command("pause");return;}
+        if(CaptureService.running&&!CaptureService.busy&&"paused".equals(activeState)&&activePhotoId.isEmpty()&&pendingPhoto==null)command("resume");
+    }
     private void add(String kind,String text){String id=activeId;perform(()->{JSONObject m=MeetingStore.load(this,id);if(!"recording".equals(m.optString("state")))throw new IOException();MeetingStore.addText(this,id,kind,text);},()->{if(kind.equals("note")&&note.getText().toString().trim().equals(text))note.setText("");},"Could not save note.");}
     private void finishMeeting(){if(activeId.isEmpty())return;if(!CaptureService.running){reviewMeeting(activeId,true);return;}command("finish");}
     private void retryDeliveries(){perform(()->{for(JSONObject m:MeetingStore.list(this))if(m.optString("delivery").startsWith("blocked")&&m.optBoolean("automatic_upload")&&"finished".equals(m.optString("state"))&&!m.optBoolean("recovery_required")){String id=m.getString("meeting_id");UploadJob.retryBlocked(this,id);}UploadJob.reconcile(this);},()->toast("Retry scheduled when connected."),"Could not schedule retries.");}
@@ -171,12 +178,13 @@ public class MainActivity extends Activity {
     private static Uri photoUri(String meeting,String photo){return Uri.parse("content://com.inpersonmeetkit.app.photos/"+meeting+"/"+photo);}
     private void resolvePendingPhoto(){
         final String meeting=activeId,id=activePhotoId;if(!MeetingStore.validId(meeting)||!MeetingStore.validId(id))return;
+        if(FoundationPolicy.pauseAvailable(meeting,CaptureService.microphoneMeeting)||!"paused".equals(activeState)){toast("Pause microphone before resolving the pending photo.");return;}
         new AlertDialog.Builder(this).setTitle("Recover unfinished photo locally?")
             .setMessage("Close the camera first. If its result was lost, keep any raw bytes locally. This meeting will not be automatically uploaded. A late camera result cannot attach after recovery.")
             .setNegativeButton("Cancel",null).setPositiveButton("Keep local only",(d,w)->{
                 revokeUriPermission(photoUri(meeting,id),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 if(id.equals(pendingPhoto)){pendingPhoto=null;pendingMeeting=null;}
-                perform(()->MeetingStore.cancelPhoto(this,meeting,id,true),()->toast("Unverified photo retained locally. Automatic upload disabled."),"Photo changed; refresh the meeting.");
+                perform(()->MeetingStore.resolvePhotoAfterPause(this,meeting,id),()->toast("Unverified photo retained locally. Automatic upload disabled."),"Photo changed; refresh the meeting.");
             }).show();
     }
     @Override protected void onActivityResult(int r,int result,Intent data){super.onActivityResult(r,result,data);if(r==10&&pendingPhoto!=null){

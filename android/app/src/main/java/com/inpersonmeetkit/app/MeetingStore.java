@@ -81,6 +81,10 @@ final class MeetingStore {
         else if(file.isFile())file.delete();
         j.remove("open_photo");save(c,j);
     }
+    static synchronized void resolvePhotoAfterPause(Context c,String meeting,String photo)throws Exception{
+        JSONObject j=load(c,meeting);if(!"paused".equals(j.optString("state")))throw new IOException("Pause microphone before resolving photo");
+        cancelPhoto(c,meeting,photo,true);
+    }
     /** Atomically reserve sealing; camera can no longer open after this decision. */
     static synchronized boolean beginFinishing(Context c,String id)throws Exception{
         JSONObject j=load(c,id);String state=j.optString("state");if(!("recording".equals(state)||"paused".equals(state))||j.has("open_photo"))return false;

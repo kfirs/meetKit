@@ -12,6 +12,13 @@ public final class FoundationPolicyTest {
         check(FoundationPolicy.canBegin("resume","paused",true,true,false,true),"resume same active session");
         check(!FoundationPolicy.canBegin("resume","paused",true,false,false,true),"wrong session");
         check(!FoundationPolicy.canBegin("resume","paused",true,true,true,true),"duplicate recorder");
+        String activeMic="6ad17cf3-ef8f-43c5-98ed-02469ab7c89d";
+        check(FoundationPolicy.pauseAvailable(activeMic,activeMic),"live microphone Pause ignores camera/UI readiness");
+        check(!FoundationPolicy.pauseAvailable(activeMic,""),"no active microphone");
+        check(!FoundationPolicy.pauseAvailable(activeMic,"6ad17cf3-ef8f-43c5-98ed-02469ab7c89e"),"no cross-meeting pause");
+        check(FoundationPolicy.canPause("recording",true,true),"same live capture can always pause");
+        check(!FoundationPolicy.canPause("paused",true,false),"already paused");
+        check(!FoundationPolicy.canPause("recording",false,true),"wrong meeting pause denied");
         check(FoundationPolicy.abandoned("recording",false,false),"stale active capture");
         check(FoundationPolicy.abandoned("pausing",false,false),"crash during seal");
         check(FoundationPolicy.abandoned("starting",false,false),"crash before recorder");

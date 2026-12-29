@@ -10,7 +10,7 @@ import java.io.File;
 /** Native microphone foreground service; recorder and disk work confined to one worker. */
 public class CaptureService extends Service {
     static volatile boolean running=false, busy=false, launchPending=false;
-    static volatile String failure="";
+    static volatile String failure="", microphoneMeeting="";
     private HandlerThread workerThread;private Handler worker;
     private volatile boolean shuttingDown;
     private String meeting,segment,when;private MediaRecorder recorder;private File file;
@@ -22,7 +22,17 @@ public class CaptureService extends Service {
     private Notification notification(String status){
         Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         PendingIntent p=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this,"record").setContentTitle("inPersonMeetKit").setContentText(status).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentIntent(p).setOngoing(true).build();
+        Notification.Builder builder=new Notification.Builder(this,"record").setContentTitle("inPersonMeetKit").setContentText(status).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentIntent(p).setOngoing(true);
+        // User can release the actual microphone from the notification even while a
+        // separate camera Activity owns the screen. There is never a Start/Resume action here.
+        String activeMic=microphoneMeeting;
+        if("Recording meeting".equals(status)&&MeetingStore.validId(activeMic)){
+            Intent requestPause=new Intent(this,CaptureService.class).setAction("pause").putExtra("meeting",activeMic)
+                .setData(android.net.Uri.parse("meetkit://capture/"+activeMic+"/pause"));
+            PendingIntent stopMic=PendingIntent.getService(this,51,requestPause,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+            builder.addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Pause microphone",stopMic).build());
+        }
+        return builder.build();
     }
     private void notice(String text){getSystemService(NotificationManager.class).notify(50,notification(text));}
     @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -41,20 +51,26 @@ public class CaptureService extends Service {
             if(shuttingDown)return;
             if(!MeetingStore.validId(id)||!id.equals(MeetingStore.active(this))){if(meeting==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}return;}
             JSONObject m=MeetingStore.load(this,id);String state=m.optString("state");failure="";
+            if(!"start".equals(action)&&!"resume".equals(action)&&meeting==null){interrupt(id);return;}
             if("start".equals(action)||"resume".equals(action)){
                 boolean resuming="resume".equals(action);
                 if(!FoundationPolicy.canBegin(action,state,meeting!=null,id.equals(meeting),recorder!=null,m.optBoolean("consent"))){
                     if(recorder!=null)notice("Recording meeting");else if(meeting==null)interrupt(id);return;
                 }
+                if(resuming&&m.has("open_photo")){failure="Resolve the pending photo before resuming.";notice("Paused — microphone stopped");return;}
                 meeting=id;failedId=id;failure="";begin();
                 if(shuttingDown)throw new IllegalStateException("Service stopped");
                 if(resuming)MeetingStore.addText(this,id,"break","Resume");
                 MeetingStore.state(this,id,"recording");notice("Recording meeting");
-            }else if("pause".equals(action)&&id.equals(meeting)&&"recording".equals(state)){
-                MeetingStore.state(this,id,"pausing");end("Paused — microphone stopped; saving segment");
-                MeetingStore.addText(this,id,"break","Pause");MeetingStore.state(this,id,"paused");notice("Paused — microphone stopped");
+            }else if("pause".equals(action)&&FoundationPolicy.canPause(state,id.equals(meeting),id.equals(microphoneMeeting))){
+                pauseCapture(id);
             }else if("finish".equals(action)&&id.equals(meeting)&&("recording".equals(state)||"paused".equals(state))){
-                if(!MeetingStore.beginFinishing(this,id)){failure="Photo still pending. Return from camera or resolve it locally before finishing.";return;}
+                if(!MeetingStore.beginFinishing(this,id)){
+                    // A stale Finish click is still an explicit stop request: stop the
+                    // live microphone, but never seal/upload before the photo resolves.
+                    if(FoundationPolicy.canPause(state,id.equals(meeting),id.equals(microphoneMeeting)))pauseCapture(id);
+                    failure="Microphone stopped. Return from camera or resolve the pending photo locally before finishing.";return;
+                }
                 end("Microphone stopped; saving meeting");
                 if(shuttingDown)throw new IllegalStateException("Capture service stopped before seal");
                 // Arm a persistent job before publishing the pending sealed manifest.
@@ -67,6 +83,10 @@ public class CaptureService extends Service {
         }catch(Exception e){interrupt(failedId!=null?failedId:id);}
         finally{busy=false;}
     }
+    private void pauseCapture(String id)throws Exception{
+        MeetingStore.state(this,id,"pausing");end("Paused — microphone stopped; saving segment");
+        MeetingStore.addText(this,id,"break","Pause");MeetingStore.state(this,id,"paused");notice("Paused — microphone stopped");
+    }
     private void begin()throws Exception{
         segment=MeetingStore.id();when=MeetingStore.now();file=MeetingStore.asset(this,meeting,segment+".m4a");
         MeetingStore.openSegment(this,meeting,segment,when); // durable before recorder opens output
@@ -74,6 +94,7 @@ public class CaptureService extends Service {
         recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);recorder.setAudioEncodingBitRate(64000);recorder.setAudioSamplingRate(44100);recorder.setOutputFile(file.getAbsolutePath());
         final MediaRecorder current=recorder;recorder.setOnErrorListener((r,what,extra)->worker.post(()->{if(recorder==current)interrupt(meeting);}));
         recorder.prepare();if(shuttingDown)throw new IllegalStateException("Service stopped");recorder.start();
+        microphoneMeeting=meeting;notice("Recording meeting");
     }
     private void end(String stoppedNotice)throws Exception{
         if(recorder==null)return;
@@ -83,7 +104,7 @@ public class CaptureService extends Service {
         JSONObject item=MeetingStore.media(segment,"audio",file,when);
         MeetingStore.closeSegment(this,meeting,item);file=null;
     }
-    private void release(){if(recorder!=null){try{recorder.release();}finally{recorder=null;}}}
+    private void release(){try{if(recorder!=null)recorder.release();}finally{recorder=null;microphoneMeeting="";}}
     private void interrupt(String id){
         failure="Capture interrupted. Review the retained local files; no automatic upload.";
         try{release();}catch(RuntimeException ignored){}try{if(MeetingStore.validId(id))MeetingStore.interrupt(this,id);}catch(Exception ignored){}

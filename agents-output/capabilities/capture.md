@@ -12,7 +12,7 @@ A native Android foreground service captures segmented AAC audio. The meeting UI
 
 - MainActivity buttons and service commands update timestamped meeting state.
 - Private files and atomic JSON metadata include an open-segment journal before recorder output. Successful stop and hash atomically append the media and clear that journal. Interrupted/recovered media stays separate and local.
-- Full camera output requires a durable exact open-photo reservation and scoped content URI; no gallery scanning. Atomic finish reservation rejects any outstanding camera result, even across Activity instances. Matching result or confirmed empty cancel clears the journal; lost/uncertain photo requires local-only resolution and cannot silently disappear from an automatic upload.
+- Full camera output requires a durable exact open-photo reservation and scoped content URI; no gallery scanning. Atomic finish reservation rejects any outstanding camera result, even across Activity instances. Actual live microphone Pause is independent of pending camera/UI work and available on the foreground notification; a stale Finish pauses without sealing. Explicit lost-photo recovery requires paused capture. Matching result or confirmed empty cancel clears the journal; lost/uncertain photo requires local-only resolution and cannot silently disappear from an automatic upload.
 - Server setup is saved separately; its token is encrypted with Android Keystore and not part of the meeting manifest.
 
 # Invariants
