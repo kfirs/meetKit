@@ -1,0 +1,28 @@
+# INERT TEMPLATE: keep outside .github/workflows until separately authorized.
+# Replace the exact approved prior commit only after final product safety review.
+name: One-shot MeetMeKit V5.1 settings and local ZIP export
+on:
+  push:
+    branches: [codex/meetkit-settings-export-v5-qualification]
+    paths: ['.github/workflows/meetmekit-settings-export-v5-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-settings-export-v5-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-settings-export:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-settings-export-v5-qualification' && github.event.before == '7f7ebf03ab52b85793911acd12ece3414c829c9c'
+    env:
+      MEETKIT_APPROVED_PARENT: 7f7ebf03ab52b85793911acd12ece3414c829c9c
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Actual product isolated local settings and export
+        shell: bash
+        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh settings-export

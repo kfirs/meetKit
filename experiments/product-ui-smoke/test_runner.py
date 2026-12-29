@@ -277,4 +277,32 @@ printf 'unexpected continuation'
         self.assertNotIn("schedule:",s)
         self.assertNotIn("upload-artifact",s)
 
+    def test_settings_export_receipt_spinner_scope(self):
+        from observed_receipt import settings_export_receipts,SETTINGS_EXPORT_STAGES
+        rows=["PRODUCT_UI_SETTINGS_EXPORT:"+name+":"+state for name in SETTINGS_EXPORT_STAGES for state in ("BEGIN","PASS")]
+        rows += ["PRODUCT_UI_SCOPE:SETTINGS_EXPORT_PASS"]
+        rows += ["PRODUCT_UI_STAGE:"+name+":PASS" for name in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN","FINAL","CLEANUP")]
+        rows += ["PRODUCT_UI_FIELD:AGENT_NAME:"+name+":"+state for name in ("TAP","FOCUS","INPUT","READBACK","IME_DISMISS") for state in ("BEGIN","PASS")]
+        rows += ["PRODUCT_UI_SETTINGS:"+name+":"+state for name in ("AGENT_SPINNER","AGENT_SELECT","LANGUAGE_SPINNER","LANGUAGE_SELECT") for state in ("BEGIN","PASS")]
+        self.assertEqual(settings_export_receipts("\n".join(rows)),SETTINGS_EXPORT_STAGES)
+        for bad in (rows[:-1],rows+[rows[-1]],rows+["PRODUCT_UI_POPUP_HOLD:AGENT_SELECT:ROW_CHANGED"]):
+            with self.assertRaises(ValueError):settings_export_receipts("\n".join(bad))
+
+    def test_settings_export_dedicated_one_shot(self):
+        active=ROOT.parent.parent/".github/workflows/meetmekit-settings-export-v5-once.yml"
+        s=active.read_text();outer=(ROOT/"ci-product-ui-once.sh").read_text()
+        branch="codex/meetkit-settings-export-v5-qualification";parent="7f7ebf03ab52b85793911acd12ece3414c829c9c"
+        self.assertIn("branches: ["+branch+"]",s)
+        self.assertIn("paths: ['.github/workflows/meetmekit-settings-export-v5-once.yml']",s)
+        self.assertIn("github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/"+branch+"' && github.event.before == '"+parent+"'",s)
+        self.assertEqual(s.count(parent),2)
+        self.assertIn("MEETKIT_APPROVED_PARENT: "+parent,s)
+        self.assertIn("group: meetmekit-settings-export-v5-one-shot",s)
+        self.assertIn("ci-product-ui-once.sh settings-export",s)
+        for term in ("contents: read","cancel-in-progress: false","timeout-minutes: 20","persist-credentials: false","fetch-depth: 2","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"):
+            self.assertIn(term,s)
+        for term in ("workflow_dispatch","schedule:","upload-artifact","codex/meetkit-wave2-3-adapters"):
+            self.assertNotIn(term,s)
+        self.assertIn('if [[ "$mode" == settings-export ]];then expected_ref=refs/heads/'+branch+';fi',outer)
+        self.assertIn('if [[ "$mode" == settings-export ]];then [[ "$MEETKIT_APPROVED_PARENT" == '+parent,outer)
 if __name__=="__main__":unittest.main()

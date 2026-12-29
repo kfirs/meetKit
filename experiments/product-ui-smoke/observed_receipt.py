@@ -45,10 +45,32 @@ def receipts(raw,*,media_only=False):
         if any(raw.splitlines().count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1 for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","HISTORY_EMPTY","FIXTURE","HISTORY_DETAIL","FINAL")):raise ValueError("PREFLIGHT_SCOPE")
     return tuple(rows)
 
+SETTINGS_EXPORT_STAGES=("SETTINGS_OPEN","AGENT_NAME_FOCUS","AGENT_NAME_READBACK","AGENT_ADD","AGENT_SELECT","LANGUAGE_SELECT","PREF_CONFIRM","PREF_READBACK","PREF_COLD_REOPEN","EXPORT_OPEN","EXPORT_CONFIRM_CANCEL","EXPORT_OPEN_AGAIN","PICKER_CANCEL","EXPORT_OPEN_FINAL","PICKER_LOCAL_SAVE","ZIP_VERIFIED","HISTORY_UNCHANGED")
+def settings_export_receipts(raw):
+    if not isinstance(raw,str) or len(raw.encode())>MAX:raise ValueError("BOUNDED")
+    lines=raw.splitlines()
+    steps=[x for x in lines if x.startswith("PRODUCT_UI_SETTINGS_EXPORT:")]
+    expected=["PRODUCT_UI_SETTINGS_EXPORT:"+stage+":"+state for stage in SETTINGS_EXPORT_STAGES for state in ("BEGIN","PASS")]
+    if steps!=expected:raise ValueError("SETTINGS_EXPORT_STAGES")
+    if [x for x in lines if x.startswith("PRODUCT_UI_SCOPE:")]!=["PRODUCT_UI_SCOPE:SETTINGS_EXPORT_PASS"]:raise ValueError("SCOPE")
+    if lines.count("PRODUCT_UI_STAGE:CLEANUP:PASS")!=1 or any(x.endswith(":HOLD") for x in lines if x.startswith("PRODUCT_UI_")):raise ValueError("HOLD")
+    for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN","FINAL"):
+        if lines.count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1:raise ValueError("PREFLIGHT")
+    fields=[x for x in lines if x.startswith("PRODUCT_UI_FIELD:")]
+    expected_fields=["PRODUCT_UI_FIELD:AGENT_NAME:"+stage+":"+state for stage in ("TAP","FOCUS","INPUT","READBACK","IME_DISMISS") for state in ("BEGIN","PASS")]
+    if fields!=expected_fields:raise ValueError("FIELD_SCOPE")
+    details=[x for x in lines if x.startswith("PRODUCT_UI_SETTINGS:")]
+    expected_details=["PRODUCT_UI_SETTINGS:"+stage+":"+state for stage in ("AGENT_SPINNER","AGENT_SELECT","LANGUAGE_SPINNER","LANGUAGE_SELECT") for state in ("BEGIN","PASS")]
+    if details!=expected_details or any(x.startswith("PRODUCT_UI_POPUP_HOLD:") for x in lines):raise ValueError("SPINNER_SCOPE")
+    return SETTINGS_EXPORT_STAGES
+
 if __name__=='__main__':
     try:
         with Path(sys.argv[1]).open('rb') as f:data=f.read(MAX+1)
-        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2]!='--media-only':raise ValueError('MODE')
-        receipts(data.decode('utf-8'),media_only=len(sys.argv)==3)
-        print('PRODUCT_UI_OBSERVED_RECEIPT:'+('MEDIA_ONLY_PASS' if len(sys.argv)==3 else 'PASS'))
+        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2] not in ('--media-only','--settings-export'):raise ValueError('MODE')
+        if len(sys.argv)==3 and sys.argv[2]=='--settings-export':
+            settings_export_receipts(data.decode('utf-8'));print('PRODUCT_UI_OBSERVED_RECEIPT:SETTINGS_EXPORT_PASS')
+        else:
+            receipts(data.decode('utf-8'),media_only=len(sys.argv)==3)
+            print('PRODUCT_UI_OBSERVED_RECEIPT:'+('MEDIA_ONLY_PASS' if len(sys.argv)==3 else 'PASS'))
     except (ValueError,OSError,UnicodeError,TypeError,KeyError):raise SystemExit(1)
