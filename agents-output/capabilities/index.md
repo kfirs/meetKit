@@ -16,6 +16,7 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Canonical event journal reference](event-journal.md) | isolated local recovery, immutable seal and explicit transfer intent |
 | [Structured evidence validation reference](evidence-validation.md) | scoped citations, literal support, human review requirement |
 | [Capture-ready handoff and returned insights reference](capture-handoff.md) | disabled ID-only handoff, exact returned revisions and owner history |
+| [Synthetic agent-side capture MCP](local-capture-mcp.md) | local SDK memory protocol, one exact agent-bound command, disabled by default |
 | [Synthetic local capture HTTP transport](local-capture-transport.md) | exact seal, scoped reads, returned receipts, owner history; disabled by default |
 | [Native owner history read seam](native-owner-history.md) | disabled owner/room-scoped metadata and selected transcript/insights |
 | [Canonical capture lifecycle](canonical-capture-lifecycle.md) | disabled hardware-port binding; exact consent, pause/recovery/media contracts |
