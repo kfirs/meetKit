@@ -1111,8 +1111,17 @@ def main():
     def observe_local_history(media_only=False):
         from dataclasses import asdict
         from product_usability_observer import observed_touch,app_semantic_node,box,Hold,OBSERVED_STAGES
+        from playback_snapshot import snapshot,SnapshotHold
         stages=[]
-        def read(*cmd):return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=5).strip()
+        phase="BEFORE";active_stage=None
+        def command_failure(kind,exc):
+            if active_stage is not None:
+                reason="TIMEOUT" if isinstance(exc,subprocess.TimeoutExpired) else "EXIT" if isinstance(exc,subprocess.CalledProcessError) else "READ"
+                print("PRODUCT_UI_OBSERVED_COMMAND_HOLD:"+active_stage+":"+phase+":"+kind+":"+reason,flush=True)
+        def read(*cmd):
+            kind="WINDOW" if cmd[:2]==("dumpsys","window") and len(cmd)==2 else "INSETS" if cmd[:3]==("dumpsys","window","displays") else "DUMP" if cmd and cmd[0]=="uiautomator" else "TREE_READ" if cmd and cmd[0]=="cat" else "TREE_CLEAN" if cmd and cmd[0]=="rm" else "TAP" if cmd[:2]==("input","tap") else "OTHER"
+            try:return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=5).strip()
+            except (subprocess.SubprocessError,OSError) as exc:command_failure(kind,exc);raise
         def own():return settings_window_evidence(read("dumpsys","window"))==OWN_SETTINGS_WINDOW
         def tree():
             require(own(),"Observed window not owned");result=raw_tree(read);require(own(),"Observed window changed");return result
@@ -1120,24 +1129,46 @@ def main():
             offline("observed touch",emit=False)
             require(permissions()==initial,"Permission state changed")
             require("ServiceRecord{" not in read("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
-        def shot():return subprocess.check_output(["adb","-s",args.serial,"exec-out","screencap","-p"],stderr=subprocess.PIPE,timeout=5)
+        def shot():
+            try:return subprocess.check_output(["adb","-s",args.serial,"exec-out","screencap","-p"],stderr=subprocess.PIPE,timeout=5)
+            except (subprocess.SubprocessError,OSError) as exc:command_failure("SCREENSHOT",exc);raise
+        def playback_tree():
+            require(own(),"Observed playback window not owned")
+            try:result=snapshot(args.serial)
+            except SnapshotHold as exc:
+                print("PRODUCT_UI_PLAYBACK_SNAPSHOT_HOLD:"+(active_stage or "PROGRESS")+":"+phase+":"+exc.code,flush=True);raise
+            require(own(),"Observed playback window changed")
+            print("PRODUCT_UI_PLAYBACK_SNAPSHOT:"+(active_stage or "PROGRESS")+":PASS",flush=True)
+            return result
         def seen(root,rid,text,desc=False):return app_semantic_node(root,rid,text,description=desc) is not None
         def observe(stage,rid,label,post,desc=False,seek=False):
-            # Existing bounded scroll only positions the exact known label;
-            # the final actual action always uses stable resource identity.
-            try:reveal(label,action=True)
+            nonlocal phase,active_stage
+            phase="BEFORE";active_stage=stage
+            non_idle=stage in {"MEDIA_PLAY","MEDIA_PAUSE"}
+            # The active playback dialog is non-scrolling. Its positive
+            # snapshot has exact app-owned button identity/geometry; no idle
+            # dump or scroll while live progress is updating.
+            try:
+                if non_idle:
+                    require(app_semantic_node(playback_tree(),rid,label,action=True,description=desc) is not None,"Exact playback target not visible")
+                else:reveal(label,action=True)
             except Exception as exc:
                 print("PRODUCT_UI_OBSERVED_PHASE_HOLD:"+stage+":REVEAL:"+media_error(exc),flush=True);raise
             def target(root):
                 n=app_semantic_node(root,rid,label,action=True,description=desc)
                 return (box(n.get('bounds','')),(rid,label)) if n is not None else None
+            def one_touch(x,y):
+                nonlocal phase
+                phase="TAP";read("input","tap",str(x),str(y));phase="AFTER"
+                print("PRODUCT_UI_OBSERVED_ACTION:"+stage+":TAP_SENT",flush=True)
             try:
-                item=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:read("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:read("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary,seek=seek)
+                item=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:read("dumpsys","window","displays"),read_own_tree=playback_tree if non_idle else tree,own_window=own,screenshot=shot,exact_target=target,touch=one_touch,postcondition=post,check_boundary=boundary,seek=seek)
             except Hold as exc:
                 print("PRODUCT_UI_OBSERVED_HOLD:"+stage+":"+str(exc),flush=True);raise
             except Exception as exc:
                 print("PRODUCT_UI_OBSERVED_PHASE_HOLD:"+stage+":OBSERVATION:"+media_error(exc),flush=True);raise
             stages.append(stage);print("PRODUCT_UI_OBSERVATION:"+json.dumps(asdict(item),separators=(',',':')),flush=True);print("PRODUCT_UI_OBSERVED:"+stage+":PASS",flush=True)
+            active_stage=None;phase="AFTER"
         with media_step("IMPORT"):
             from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID,player_time,progress_proof,paused_proof,seek_proof,photo_orientation_oracle
             from product_usability_observer import source_safe,inside,screenshot_hash
@@ -1193,11 +1224,11 @@ def main():
         observe("MEDIA_AUDIO","audio_play",audio_desc,ready,True)
         observe("MEDIA_PLAY","playback_play","Play",lambda t:state(t,"Playing"))
         with media_step("PLAY_PROGRESS"):
-            first=player_label(tree());started=time.monotonic();time.sleep(2.2);second=player_label(tree());progress_proof(first,second,time.monotonic()-started)
+            first=player_label(playback_tree());started=time.monotonic();time.sleep(2.2);second=player_label(playback_tree());progress_proof(first,second,time.monotonic()-started)
         print("PRODUCT_UI_MEDIA_PROOF:PLAY_PROGRESS",flush=True)
         observe("MEDIA_PAUSE","playback_pause","Pause",ready)
         with media_step("PAUSED_STABLE"):
-            first=player_label(tree());started=time.monotonic();time.sleep(2.2);second=player_label(tree());paused_proof(first,second,time.monotonic()-started)
+            first=player_label(playback_tree());started=time.monotonic();time.sleep(2.2);second=player_label(playback_tree());paused_proof(first,second,time.monotonic()-started)
         print("PRODUCT_UI_MEDIA_PROOF:PAUSED_STABLE",flush=True)
         def seek_done(t):
             try:return ready(t) and seek_proof(second,player_label(t),18)

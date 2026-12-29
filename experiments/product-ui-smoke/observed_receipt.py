@@ -21,7 +21,7 @@ def receipts(raw,*,media_only=False):
             if not all(type(value[k]) is str and re.fullmatch(r'[0-9a-f]{64}',value[k]) for k in ('before_png','after_png')) or value['before_png']==value['after_png']:raise ValueError('HASH')
             rows.append(value['stage'])
         elif line.startswith('PRODUCT_UI_MEDIA_PROOF:'):proofs.append(line.removeprefix('PRODUCT_UI_MEDIA_PROOF:'))
-        elif line.startswith(("PRODUCT_UI_OBSERVED_HOLD:","PRODUCT_UI_OBSERVED_PHASE_HOLD:","PRODUCT_UI_MEDIA_STEP_HOLD:")):raise ValueError("HOLD")
+        elif line.startswith(("PRODUCT_UI_OBSERVED_HOLD:","PRODUCT_UI_OBSERVED_PHASE_HOLD:","PRODUCT_UI_MEDIA_STEP_HOLD:","PRODUCT_UI_OBSERVED_COMMAND_HOLD:","PRODUCT_UI_PLAYBACK_SNAPSHOT_HOLD:")):raise ValueError("HOLD")
     expected=MEDIA_ONLY_STAGES if media_only else STAGES
     if tuple(rows)!=expected or tuple(proofs)!=PROOFS:raise ValueError("STAGES")
     scope="PRODUCT_UI_SCOPE:"+("OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS")
@@ -31,6 +31,11 @@ def receipts(raw,*,media_only=False):
         steps=[line for line in raw.splitlines() if line.startswith("PRODUCT_UI_MEDIA_STEP:") and line.split(":")[1] in TRANSFER_STEPS]
         expected_steps=["PRODUCT_UI_MEDIA_STEP:"+step+":"+state for step in TRANSFER_STEPS for state in ("BEGIN","PASS")]
         if steps!=expected_steps:raise ValueError("TRANSFER")
+        taps=[line for line in raw.splitlines() if line.startswith("PRODUCT_UI_OBSERVED_ACTION:")]
+        if taps!=["PRODUCT_UI_OBSERVED_ACTION:"+stage+":TAP_SENT" for stage in expected]:raise ValueError("TAPS")
+        snapshots=[line for line in raw.splitlines() if line.startswith("PRODUCT_UI_PLAYBACK_SNAPSHOT:")]
+        if any(line not in {"PRODUCT_UI_PLAYBACK_SNAPSHOT:MEDIA_PLAY:PASS","PRODUCT_UI_PLAYBACK_SNAPSHOT:MEDIA_PAUSE:PASS","PRODUCT_UI_PLAYBACK_SNAPSHOT:PROGRESS:PASS"} for line in snapshots):raise ValueError("SNAPSHOT_SCOPE")
+        if any(snapshots.count("PRODUCT_UI_PLAYBACK_SNAPSHOT:"+stage+":PASS")<n for stage,n in (("MEDIA_PLAY",1),("MEDIA_PAUSE",1),("PROGRESS",4))):raise ValueError("SNAPSHOTS")
         if any(raw.splitlines().count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1 for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","HISTORY_EMPTY","FIXTURE","HISTORY_DETAIL","FINAL")):raise ValueError("PREFLIGHT_SCOPE")
     return tuple(rows)
 
