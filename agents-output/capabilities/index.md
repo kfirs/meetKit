@@ -27,6 +27,7 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Post-seal local transcript lab](local-transcript-lab.md) | isolated selected synthetic fixture, immutable version, cancellation and recovery; disabled |
 | [Offline ASR Lab experiment](offline-asr-lab.md) | permissionless standalone Hebrew synthetic speech benchmark; no application integration |
 | [Speaker alignment reference](speaker-alignment.md) | synthetic deterministic token/anonymous-speaker timing alignment; no model or app wiring |
+| [Optional local speaker roster experiment](local-speaker-roster-experiment.md) | optional names, exact manual mapping and local sample planner; source-only disabled |
 
 | [Native canonical timeline adapter](native-canonical-timeline-adapter.md) | prospective event mapping and exact receipts; not wired |
 | [Sealed AAC PCM adapter](sealed-aac-pcm.md) | disabled MediaCodec, bounded post-seal conversion contract |
