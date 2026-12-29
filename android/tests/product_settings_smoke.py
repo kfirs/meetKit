@@ -110,7 +110,7 @@ def emit_ui_stage(stage,status):
     print('PRODUCT_UI_STAGE:'+stage+':'+status,flush=True)
 
 
-def exact_editable(tree,label,width,height,dpi):
+def exact_editable(tree,label,width,height,dpi,min_dp=32):
     """Functional native input target only, not a 48dp action qualification."""
     require(label in EDITABLE_FIELDS,"Unknown editable field")
     found=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('visible-to-user')!='false' and label in {n.get('text',''),n.get('content-desc','')}]
@@ -118,14 +118,14 @@ def exact_editable(tree,label,width,height,dpi):
     if not found:return None
     node=found[0]
     if node.get('enabled')!='true' or node.get('clickable')!='true' or node.get('focusable')!='true':return None
-    return node if visible_rect(node,width,height,round(dpi*32/160)) is not None else None
+    return node if visible_rect(node,width,height,max(1,round(dpi*min_dp/160))) is not None else None
 
 
-def verify_editable_focus(tree,label,expected,width,height,dpi):
-    node=exact_editable(tree,label,width,height,dpi)
-    require(node is not None and node.get('focused')=='true',"Editable focus unconfirmed")
+def verify_editable_focus(tree,label,expected,width,height,dpi,min_dp=32,focused_required=True):
+    node=exact_editable(tree,label,width,height,dpi,min_dp)
+    require(node is not None and (not focused_required or node.get('focused')=='true'),"Editable focus unconfirmed")
     focused=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('focused')=='true']
-    require(len(focused)==1 and focused[0] is node,"Ambiguous editable focus")
+    require((len(focused)==1 and focused[0] is node) if focused_required else (not focused or (len(focused)==1 and focused[0] is node)),"Ambiguous editable focus")
     text=node.get('text','')
     if label=='Writer token (never displayed or sent except to this server)':
         require(node.get('password')=='true',"Password field not protected")
@@ -136,28 +136,85 @@ def verify_editable_focus(tree,label,expected,width,height,dpi):
 
 
 
-# Only observation retries. The caller's xml() enforces exact owned Activity
-# focus and rejects permission overlays on every snapshot. Never re-tap/type.
-def wait_editable_confirmation(read_tree,label,expected,width,height,dpi,sleep=time.sleep):
-    require(label in EDITABLE_FIELDS,"Unknown editable field")
-    for attempt in range(4):
-        tree=read_tree()
-        focused=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('focused')=='true']
-        require(len(focused)<=1,"Ambiguous editable focus")
-        if focused:
-            require(label in {focused[0].get('text',''),focused[0].get('content-desc','')},"Wrong editable focus")
-            if label.startswith('Writer token'):
-                require(focused[0].get('password')=='true',"Password field not protected")
-        node=exact_editable(tree,label,width,height,dpi)  # ambiguity must fail, no retry
-        if node is not None and node.get('focused')=='true':
-            if expected is None:
-                return verify_editable_focus(tree,label,None,width,height,dpi)
-            # A single input action may not yet have appeared in the snapshot.
-            # Retry observation only, never send text again or accept partial data.
-            try:return verify_editable_focus(tree,label,expected,width,height,dpi)
-            except AssertionError:pass
-        if attempt<3:sleep(.35)
-    raise AssertionError("Exact editable confirmation unavailable")
+# Separate touch geometry from read-only focus evidence. The target must be
+# fully inside the app's visible scroll region and at least 48dp before tap.
+def editable_action_target(tree,label,width,height,dpi):
+    node=exact_editable(tree,label,width,height,dpi,48)
+    region=scroll_region(tree,width,height,dpi)
+    if node is None or region is None:return None
+    x1,y1,x2,y2=rect(node);a,b,c,d=region
+    return node if a<=x1<x2<=c and b<=y1<y2<=d else None
+
+FIELD_HOLD_CODES=frozenset({'TARGET_48DP','DUMP_UNAVAILABLE','PERMISSION_OVERLAY','WINDOW_UNKNOWN','WINDOW_FOREIGN','IME_UNKNOWN','IME_RELATION','FIELD_AMBIGUOUS','FIELD_WRONG_FOCUS','FIELD_NOT_PROTECTED','FIELD_EXISTING_VALUE','FIELD_NO_VISIBLE','FIELD_NOT_FOCUSED','FIELD_UNCONFIRMED_VALUE','FOCUS_TIMEOUT','IME_NOT_HIDDEN'})
+class FieldHold(AssertionError):
+    def __init__(self,code):
+        require(code in FIELD_HOLD_CODES,'Unknown field HOLD code');self.code=code;super().__init__(code)
+
+# Reuse exact reviewed capture parser; no guesses about unfamiliar keyboards.
+def settings_ime_evidence(raw,field):
+    require(field in EDITABLE_FIELDS,"Unknown settings editor")
+    from product_capture_smoke import note_ime_evidence
+    return note_ime_evidence(raw,expected_hint=field)
+
+def settings_window_evidence(raw):
+    from product_capture_smoke import note_window_evidence,KNOWN_NOTE_IMES
+    top,activity=note_window_evidence(raw)
+    owner=None
+    if top=='IME_COMPONENT':
+        matches=re.findall(r"(?m)^[ \t]*mCurrentFocus=Window\{[0-9a-fA-F]+ u0 ([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+\}[ \t]*$",raw)
+        if len(matches)!=1 or matches[0] not in KNOWN_NOTE_IMES:return 'UNKNOWN',activity,None
+        owner=matches[0]
+    return top,activity,owner
+
+OWN_SETTINGS_WINDOW=('OWN','OWN',None)
+
+def wait_settings_own_focus(read_window,read_ime,read_tree,label,expected,width,height,dpi,*,focused_required=True,sleep=time.sleep,clock=time.monotonic):
+    from product_capture_smoke import KNOWN_NOTE_IMES
+    deadline=clock()+12
+    reason='FOCUS_TIMEOUT'
+    def check_window(window,evidence):
+        top,activity,component=window;state,owner=evidence
+        if activity!='OWN' or top not in {'OWN','IME_WINDOW','IME_COMPONENT'}:
+            raise FieldHold('WINDOW_UNKNOWN' if top in {'UNKNOWN','NONE','OTHER_WINDOW'} or activity in {'UNKNOWN','NONE'} else 'WINDOW_FOREIGN')
+        if state not in {'HIDDEN','OWN_SHOWN'}:raise FieldHold('IME_UNKNOWN')
+        if state=='OWN_SHOWN' and owner not in KNOWN_NOTE_IMES:raise FieldHold('IME_RELATION')
+        if top!='OWN':
+            if state!='OWN_SHOWN' or (top=='IME_COMPONENT' and owner!=component):raise FieldHold('IME_RELATION')
+            return False # owned visible IME permits waiting only, not hierarchy or input
+        if window!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_UNKNOWN')
+        return True
+    for attempt in range(5):
+        if clock()>=deadline:raise FieldHold(reason)
+        window=read_window();evidence=read_ime()
+        if not check_window(window,evidence):reason='FOCUS_TIMEOUT'
+        else:
+            try:tree=read_tree()
+            except (OSError,subprocess.SubprocessError,UnicodeError,ET.ParseError):reason='DUMP_UNAVAILABLE'
+            else:
+                if any(n.get('package','').endswith('permissioncontroller') for n in tree.iter('node')):raise FieldHold('PERMISSION_OVERLAY')
+                current=read_window();evidence2=read_ime()
+                if not check_window(current,evidence2) or evidence!=evidence2:reason='FOCUS_TIMEOUT'
+                else:
+                    candidates=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('visible-to-user')!='false' and label in {n.get('text',''),n.get('content-desc','')}]
+                    focused=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('focused')=='true']
+                    if len(candidates)>1 or len(focused)>1:raise FieldHold('FIELD_AMBIGUOUS')
+                    if focused and label not in {focused[0].get('text',''),focused[0].get('content-desc','')}:raise FieldHold('FIELD_WRONG_FOCUS')
+                    if label.startswith('Writer token') and candidates and candidates[0].get('password')!='true':raise FieldHold('FIELD_NOT_PROTECTED')
+                    # Only a read with same positively verified app-owned shown
+                    # keyboard on both sides can use nonzero clipped geometry.
+                    min_dp=0 if evidence[0]=='OWN_SHOWN' else 32
+                    node=exact_editable(tree,label,width,height,dpi,min_dp)
+                    if node is None:reason='FIELD_NO_VISIBLE'
+                    elif focused_required and node.get('focused')!='true':reason='FIELD_NOT_FOCUSED'
+                    elif expected is None and node.get('text','') not in {'',label}:raise FieldHold('FIELD_EXISTING_VALUE')
+                    else:
+                        try:verify_editable_focus(tree,label,expected,width,height,dpi,min_dp,focused_required)
+                        except AssertionError:reason='FIELD_UNCONFIRMED_VALUE'
+                        else:
+                            if clock()>=deadline:raise FieldHold('FOCUS_TIMEOUT')
+                            return True
+        if attempt<4 and clock()<deadline:sleep(.3)
+    raise FieldHold(reason)
 
 SETTINGS_DETAILS=('OPEN','AGENT_UNCONNECTED','AGENT_ADD','AGENT_SPINNER','AGENT_SELECT','LANGUAGE_SPINNER','LANGUAGE_SELECT','LANGUAGE_DISCLAIMER','PREFERENCE_SAVE','PREFERENCE_CONFIRM','PREFERENCE_READBACK','REOPEN_READBACK','SERVER_OPEN','SERVER_SAVE','SERVER_CONFIRM','SERVER_READBACK')
 FIELD_STEPS=('TAP','FOCUS','INPUT','READBACK','IME_DISMISS')
@@ -177,6 +234,9 @@ def field_step(field,step):
     prefix='PRODUCT_UI_FIELD:'+EDITABLE_FIELDS[field]+':'+step+':'
     print(prefix+'BEGIN',flush=True)
     try:yield
+    except FieldHold as exc:
+        print('PRODUCT_UI_FIELD_HOLD:'+EDITABLE_FIELDS[field]+':'+exc.code,flush=True)
+        print(prefix+'HOLD',flush=True);raise
     except Exception:
         print(prefix+'HOLD',flush=True);raise
     else:print(prefix+'PASS',flush=True)
@@ -690,9 +750,13 @@ def main():
 
     def focus():return focus_package(sh("dumpsys","window"))
 
+    def raw_tree(read=sh):
+        read("rm","-f",dump_path) # no stale previous dump accepted
+        read("uiautomator","dump",dump_path)
+        return ET.fromstring(read("cat",dump_path))
+
     def xml():
-        sh("uiautomator","dump",dump_path)
-        tree=ET.fromstring(sh("cat",dump_path))
+        tree=raw_tree()
         require(focus()==PACKAGE,"Product Activity not focused")
         require(not any(n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")),"Unexpected permission dialog")
         return tree
@@ -706,7 +770,7 @@ def main():
             for _ in range(6):
                 if time.monotonic()>deadline:break
                 tree=xml()
-                node=exact_editable(tree,text,width,height,dpi) if editable else find_control(tree,text,width,height,match,action,round(dpi*48/160))
+                node=editable_action_target(tree,text,width,height,dpi) if editable else find_control(tree,text,width,height,match,action,round(dpi*48/160))
                 if node is not None:return node
                 region=scroll_region(tree,width,height,dpi)
                 if region is None:break
@@ -716,6 +780,7 @@ def main():
                 x1,y1,x2,y2=region;first=y1+(y2-y1)//4;last=y2-(y2-y1)//4
                 if direction=='down':first,last=last,first
                 sh("input","swipe",str((x1+x2)//2),str(first),str((x1+x2)//2),str(last),"240")
+        if editable:raise FieldHold("TARGET_48DP")
         raise AssertionError("Missing or undersized exact control")
 
     def tap(text,editable=False):
@@ -724,10 +789,12 @@ def main():
         for _ in range(3):
             node=reveal(text,action=not editable,editable=editable)
             before=rect(node);fresh=xml()
-            target=exact_editable(fresh,text,width,height,dpi) if editable else find_control(fresh,text,width,height,'exact',True,round(dpi*48/160))
+            target=editable_action_target(fresh,text,width,height,dpi) if editable else find_control(fresh,text,width,height,'exact',True,round(dpi*48/160))
             if target is None or rect(target)!=before:continue
             x1,y1,x2,y2=before
-            if editable and min(x2-x1,y2-y1)<round(dpi*48/160):print("PRODUCT_UI_USABILITY:EDITABLE_TARGET_LT48DP:"+EDITABLE_FIELDS[text],flush=True)
+            if editable:
+                require(min(x2-x1,y2-y1)>=round(dpi*48/160),"Fully visible 48dp field required")
+                if settings_window_evidence(sh("dumpsys","window"))!=OWN_SETTINGS_WINDOW:raise FieldHold("WINDOW_FOREIGN")
             sh("input","tap",str((x1+x2)//2),str((y1+y2)//2));time.sleep(.5);return
         raise AssertionError("Visible control changed before action")
 
@@ -772,20 +839,29 @@ def main():
 
     def type_text(field,value):
         require((field,value) in {('Add agent display name','FixtureAgent'),('HTTPS server origin (optional)',FIXTURE_ORIGIN),('Writer token (never displayed or sent except to this server)','synthetic-fixture-only')},"Unexpected fixture field")
+        def field_read(*cmd):return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=4).strip()
+        field_window=lambda:settings_window_evidence(field_read("dumpsys","window"))
+        read_ime=lambda:settings_ime_evidence(field_read("dumpsys","input_method"),field)
+        def confirm(expected,focused=True):return wait_settings_own_focus(field_window,read_ime,lambda:raw_tree(field_read),field,expected,width,height,dpi,focused_required=focused)
         with field_step(field,"TAP"):tap(field,editable=True)
-        with field_step(field,"FOCUS"):wait_editable_confirmation(xml,field,None,width,height,dpi)
+        with field_step(field,"FOCUS"):confirm(None)
         with field_step(field,"INPUT"):
-            require(focus()==PACKAGE,"Product Activity not focused before input")
-            sh("input","text",value.replace(' ','%s'))
+            confirm(None)
+            if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
+            sh("input","text",value.replace(' ','%s')) # exactly one fixture input
         with field_step(field,"READBACK"):
-            if field=="Writer token (never displayed or sent except to this server)":time.sleep(2) # Native password last-character preview timeout.
-            wait_editable_confirmation(xml,field,value,width,height,dpi)
+            if field=="Writer token (never displayed or sent except to this server)":time.sleep(2)
+            confirm(value)
         with field_step(field,"IME_DISMISS"):
-            require(focus()==PACKAGE,"Product Activity not focused before IME dismissal")
-            if re.search(r"(?:mInputShown|mIsInputViewShown)=true",sh("dumpsys","input_method")):
-                require(focus()==PACKAGE,"Product Activity changed before IME dismissal")
-                sh("input","keyevent","4") # One dismissal only; never retry Back.
-            require(focus()==PACKAGE,"Product Activity not focused after input")
+            state,owner=read_ime()
+            if state=='OWN_SHOWN':
+                confirm(value)
+                if read_ime()!=('OWN_SHOWN',owner) or field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('IME_RELATION')
+                sh("input","keyevent","4") # positive owned keyboard, once only
+                confirm(value,focused=False)
+                if read_ime()[0]!='HIDDEN':raise FieldHold('IME_NOT_HIDDEN')
+            elif state!='HIDDEN':raise FieldHold('IME_UNKNOWN')
+            if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
 
     def capture_idle():
         require(permissions()==initial,"Permission state changed")

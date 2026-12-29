@@ -209,28 +209,76 @@ class ProductCaptureHostTests(unittest.TestCase):
   self.assertIn("try:return accepted_capture_ui(evidence,label)",source)
   self.assertNotIn("return status(tree,label)",source)
  def test_note_ime_owned_focus_and_exact_readback(self):
-  from product_capture_smoke import note_ime_evidence,wait_note_own_focus
-  name="com.google.android.inputmethod.latin"
-  receipt="  mCurMethodId="+name+"/com.android.inputmethod.latin.LatinIME\n  mCurAttribute:\n    inputType=1\n    packageName="+PACKAGE+" fieldId=1\n  mInputShown=true\n"
+  from product_capture_smoke import note_ime_evidence,note_ime_details,note_window_evidence,note_own_window,wait_note_own_focus
+  name="com.android.inputmethod.latin";cls=name+".LatinIME"
+  stock=" mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true"
+  receipt=("Current Input Method Manager state:\n mCurMethodId="+name+"/.LatinIME\n"+stock+"\n"
+   "Input method service state for "+cls+"@abc:\n"
+   " mInputStarted=true mInputViewStarted=true mCandidatesViewStarted=false\n"
+   " mInputEditorInfo:\n  inputType=0x1 imeOptions=0x0 privateImeOptions=null\n"
+   "  hintText=Quick note label=null\n  packageName="+PACKAGE+" autofillId=1 fieldId=-1 fieldName=null\n"
+   " mIsInputViewShown=true mStatusIcon=0\n")
+  self.assertEqual(note_ime_details(receipt),("OWN_SHOWN",name,"EDITOR_OWN"))
   self.assertEqual(note_ime_evidence(receipt),("OWN_SHOWN",name))
+  self.assertEqual(note_ime_evidence(stock.replace("mInputShown=true","mInputShown=false")),("HIDDEN",None))
   self.assertEqual(note_ime_evidence("mInputShown=false"),("HIDDEN",None))
-  for bad in (receipt.replace(PACKAGE,"foreign.app"),receipt.replace(name,"third.party.ime"),receipt.replace("mCurAttribute:","mOtherClient:"),receipt+"mInputShown=false\n",receipt.replace("packageName="+PACKAGE,"packageName="+PACKAGE+".other")):
+  for bad in (receipt.replace(PACKAGE,"foreign.app"),receipt.replace(name,"third.party.ime"),
+   receipt.replace("mInputEditorInfo:","mHistoricalEditor:"),receipt+"mInputShown=false\n",
+   receipt.replace("packageName="+PACKAGE,"packageName="+PACKAGE+".other"),
+   receipt.replace("Quick note","Meeting title (optional)"),receipt.replace("mInputViewStarted=true","mInputViewStarted=false"),
+   receipt.replace("mIsInputViewShown=true","mIsInputViewShown=false"),receipt.replace(cls+"@abc","other.Service@abc"),
+   receipt.replace("  packageName="+PACKAGE,"  packageName=other.app\n  packageName="+PACKAGE),
+   receipt.replace("Input method service state for","Historical service state for")):
    self.assertEqual(note_ime_evidence(bad),("UNKNOWN",None))
+  # The separate settings runner supplies its exact selected field. No
+  # other hint or cross-field current EditorInfo can satisfy this gate.
+  settings_fields=("Add agent display name","HTTPS server origin (optional)","Writer token (never displayed or sent except to this server)")
+  for label in settings_fields:
+   exact=receipt.replace("hintText=Quick note","hintText="+label)
+   self.assertEqual(note_ime_evidence(exact,label),("OWN_SHOWN",name))
+   self.assertEqual(note_ime_details(exact,label),("OWN_SHOWN",name,"EDITOR_OWN"))
+   self.assertEqual(note_ime_evidence(exact),("UNKNOWN",None))
+   self.assertEqual(note_ime_evidence(receipt,label),("UNKNOWN",None))
+   for other in settings_fields:
+    if other!=label:self.assertEqual(note_ime_evidence(exact,other),("UNKNOWN",None))
+  self.assertEqual(note_ime_evidence(receipt.replace("Quick note","Unknown editor"),"Unknown editor"),("UNKNOWN",None))
+  self.assertEqual(note_ime_evidence("mInputShown=false","Unknown editor"),("UNKNOWN",None))
+  app="mFocusedApp=ActivityRecord{def u0 "+PACKAGE+"/.MainActivity t15}"
+  own="mCurrentFocus=Window{abc u0 "+PACKAGE+"/.MainActivity}\n"+app
+  ime="mCurrentFocus=Window{abc u0 InputMethod}\n"+app
+  foreign="mCurrentFocus=Window{abc u0 other.app/.Activity}\n"+app
+  unknown="mCurrentFocus=null\n"+app
+  self.assertEqual(note_window_evidence(own),("OWN","OWN"));self.assertTrue(note_own_window(own))
+  self.assertEqual(note_window_evidence(ime),("IME_WINDOW","OWN"))
+  self.assertEqual(note_window_evidence(ime.replace("InputMethod",name+"/.LatinIME")),("IME_COMPONENT","OWN"))
+  self.assertEqual(note_window_evidence(foreign),("FOREIGN","OWN"))
+  self.assertEqual(note_window_evidence(unknown),("NONE","OWN"))
+  for bad in (own.replace(" u0 "," u10 "),own+"\nmCurrentFocus=null",own.replace(app,"mFocusedApp=null"),
+   own.replace(app,app.replace(PACKAGE,"other.app")),own.replace(".MainActivity",".OtherActivity")):
+   self.assertFalse(note_own_window(bad))
   tree=ET.Element("root");node=ET.SubElement(tree,"node",{"package":PACKAGE,"class":"android.widget.EditText","content-desc":"Quick note","text":NOTE,"visible-to-user":"true","enabled":"true","clickable":"true","focusable":"true","focused":"true","bounds":"[0,100][600,220]"})
-  sequence=iter((name,PACKAGE,PACKAGE))
-  wait_note_own_focus(lambda:next(sequence),lambda:("OWN_SHOWN",name),lambda:tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
-  for pkg,ime in (("foreign.app",("OWN_SHOWN",name)),(None,("OWN_SHOWN",name)),(name,("UNKNOWN",None)),(name,("OWN_SHOWN","other.ime"))):
-   with self.assertRaisesRegex(Hold,"NOTE_AFTER_TEXT_FOREIGN_FOCUS"):
-    wait_note_own_focus(lambda:pkg,lambda:ime,lambda:self.fail("foreign focus read"),NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
-  with self.assertRaisesRegex(Hold,"NOTE_AFTER_TEXT_TIMEOUT"):
-   wait_note_own_focus(lambda:name,lambda:("OWN_SHOWN",name),lambda:tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
+  sequence=iter((unknown,foreign,ime,own,own));reads=[]
+  wait_note_own_focus(lambda:next(sequence),lambda:note_ime_details(receipt),lambda:reads.append("own") or tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
+  self.assertEqual(reads,["own"])
+  for window in (foreign,unknown,ime,own.replace(app,"mFocusedApp=null")):
+   diagnostics=[]
+   with self.assertRaisesRegex(Hold,"NOTE_AFTER_TEXT_FOCUS_TIMEOUT"):
+    wait_note_own_focus(lambda:window,lambda:note_ime_details(receipt),lambda:self.fail("foreign focused hierarchy"),NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None,diagnose=lambda *v:diagnostics.append(v))
+   self.assertEqual(diagnostics,[(*note_window_evidence(window),"EDITOR_OWN")])
+  # Changing focus while reading the app hierarchy must not qualify.
+  seq=iter((own,foreign,own,own));reads=[]
+  wait_note_own_focus(lambda:next(seq),lambda:note_ime_details(receipt),lambda:reads.append("own") or tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
+  self.assertEqual(reads,["own","own"])
   node.set("focused","false")
-  wait_note_own_focus(lambda:PACKAGE,lambda:("HIDDEN",None),lambda:tree,NOTE,"AFTER_IME_DISMISS",focused=False,clock=lambda:0,sleep=lambda _:None)
+  wait_note_own_focus(lambda:own,lambda:("HIDDEN",None,"NOT_SHOWN"),lambda:tree,NOTE,"AFTER_IME_DISMISS",focused=False,clock=lambda:0,sleep=lambda _:None)
   with self.assertRaisesRegex(Hold,"EDITABLE_FOCUS_NOTE"):
-   wait_note_own_focus(lambda:PACKAGE,lambda:("HIDDEN",None),lambda:tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
+   wait_note_own_focus(lambda:own,lambda:("HIDDEN",None,"NOT_SHOWN"),lambda:tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
   node.set("text","other")
   with self.assertRaisesRegex(Hold,"NOTE_AFTER_IME_DISMISS_VALUE"):
-   wait_note_own_focus(lambda:PACKAGE,lambda:("HIDDEN",None),lambda:tree,NOTE,"AFTER_IME_DISMISS",focused=False,clock=lambda:0,sleep=lambda _:None)
+   wait_note_own_focus(lambda:own,lambda:("HIDDEN",None,"NOT_SHOWN"),lambda:tree,NOTE,"AFTER_IME_DISMISS",focused=False,clock=lambda:0,sleep=lambda _:None)
+  times=iter((0,0,13))
+  with self.assertRaisesRegex(Hold,"NOTE_AFTER_TEXT_FOCUS_TIMEOUT"):
+   wait_note_own_focus(lambda:foreign,lambda:("UNKNOWN",None,"UNKNOWN"),lambda:self.fail("foreign focused hierarchy"),NOTE,"AFTER_TEXT",clock=lambda:next(times,13),sleep=lambda _:None)
  def test_full_active_note_journal_exact_order(self):
   from product_capture_smoke import live_note_evidence,wait_live_note
   mid=ident(98);seg=ident(99)

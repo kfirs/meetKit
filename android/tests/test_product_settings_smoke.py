@@ -255,40 +255,92 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(AssertionError):smoke.emit_ui_stage('PRIVATE_TEXT','BEGIN')
 
     def test_field_confirmation_observation_only_and_private_markers(self):
-        import io,contextlib
-        label='Add agent display name';token='Writer token (never displayed or sent except to this server)';dims=(720,1280,320)
-        def tree(text,desc=label,focused=True,password=False):
-            root=ET.Element('hierarchy');ET.SubElement(root,'node',{'package':P,'class':'android.widget.EditText','content-desc':desc,'text':text,'visible-to-user':'true','enabled':'true','clickable':'true','focusable':'true','focused':str(focused).lower(),'bounds':'[20,80][700,176]','password':str(password).lower()});return root
+        import io,contextlib,re,subprocess
+        label='Add agent display name';token='Writer token (never displayed or sent except to this server)';dims=(720,1280,320);ime='com.android.inputmethod.latin'
+        hidden=lambda:('HIDDEN',None);shown=lambda:('OWN_SHOWN',ime);own=lambda:smoke.OWN_SETTINGS_WINDOW
+        app='mFocusedApp=ActivityRecord{def u0 '+P+'/.MainActivity t15}'
+        own_raw='mCurrentFocus=Window{abc u0 '+P+'/.MainActivity}\n'+app
+        bare_raw='mCurrentFocus=Window{abc u0 InputMethod}\n'+app
+        ime_raw='mCurrentFocus=Window{abc u0 '+ime+'/.LatinIME}\n'+app
+        bare=smoke.settings_window_evidence(bare_raw);component=smoke.settings_window_evidence(ime_raw)
+        self.assertEqual(smoke.settings_window_evidence(own_raw),own());self.assertEqual(bare,('IME_WINDOW','OWN',None));self.assertEqual(component,('IME_COMPONENT','OWN',ime))
+        def tree(text,desc=label,focused=True,password=False,bounds='[20,80][700,176]'):
+            root=ET.Element('hierarchy');panel=ET.SubElement(root,'node',{'package':P,'class':'android.widget.ScrollView','scrollable':'true','visible-to-user':'true','bounds':'[0,40][720,1200]'});ET.SubElement(panel,'node',{'package':P,'class':'android.widget.EditText','content-desc':desc,'text':text,'visible-to-user':'true','enabled':'true','clickable':'true','focusable':'true','focused':str(focused).lower(),'bounds':bounds,'password':str(password).lower()});return root
+        confirm=lambda read,target,expected,sleep,focus=own,read_ime=hidden:smoke.wait_settings_own_focus(focus,read_ime,read,target,expected,*dims,sleep=sleep)
+        full=tree(label);clipped=tree(label,bounds='[20,1199][700,1200]')
+        self.assertIsNotNone(smoke.editable_action_target(full,label,*dims));self.assertIsNone(smoke.editable_action_target(clipped,label,*dims));self.assertIsNone(smoke.editable_action_target(tree(label,bounds='[20,1170][700,1266]'),label,*dims))
+        self.assertTrue(confirm(lambda:clipped,label,None,lambda _:self.fail('should read'),read_ime=shown))
+        with self.assertRaises(smoke.FieldHold) as exc:confirm(lambda:clipped,label,None,lambda _:None)
+        self.assertEqual(exc.exception.code,'FIELD_NO_VISIBLE')
         calls=[];states=iter([tree(label,focused=False),tree(label),tree('FixtureAgent')])
-        self.assertTrue(smoke.wait_editable_confirmation(lambda:next(states),label,'FixtureAgent',*dims,sleep=lambda t:calls.append(t)))
-        self.assertEqual(calls,[.35,.35])
-        self.assertTrue(smoke.wait_editable_confirmation(lambda:tree(label),label,None,*dims,sleep=lambda _:self.fail('unexpected retry')))
-        for bad in [tree('x','HTTPS server origin (optional)'),tree('x'),tree(token,token,password=False)]:
-            target=token if bad.find('node').get('content-desc')==token else label
-            with self.assertRaises(AssertionError):smoke.wait_editable_confirmation(lambda:bad,target,None,*dims,sleep=lambda _:self.fail('must fail immediately'))
-        with self.assertRaises(AssertionError):smoke.wait_editable_confirmation(lambda:(_ for _ in ()).throw(AssertionError('wrong foreground')),label,None,*dims,sleep=lambda _:self.fail('foreign activity must not retry'))
+        self.assertTrue(confirm(lambda:next(states),label,'FixtureAgent',calls.append));self.assertEqual(calls,[.3,.3])
+        self.assertTrue(confirm(lambda:tree(label),label,None,lambda _:self.fail('unexpected retry')))
+        for bad,code,target in [(tree('x','HTTPS server origin (optional)'),'FIELD_WRONG_FOCUS',label),(tree('x'),'FIELD_EXISTING_VALUE',label),(tree(token,token,password=False),'FIELD_NOT_PROTECTED',token)]:
+            with self.assertRaises(smoke.FieldHold) as exc:confirm(lambda:bad,target,None,lambda _:self.fail('must fail immediately'))
+            self.assertEqual(exc.exception.code,code)
+        for pkg,keyboard,code in [(('FOREIGN','OWN',None),shown,'WINDOW_FOREIGN'),(('NONE','OWN',None),shown,'WINDOW_UNKNOWN'),(component,hidden,'IME_RELATION'),(own(),lambda:('UNKNOWN',None),'IME_UNKNOWN'),(smoke.settings_window_evidence(bare_raw.replace(app,'mFocusedApp=null')),shown,'WINDOW_UNKNOWN'),(smoke.settings_window_evidence(bare_raw.replace(P,'other.app')),shown,'WINDOW_FOREIGN'),(component,lambda:('OWN_SHOWN','com.google.android.inputmethod.latin'),'IME_RELATION')]:
+            with self.assertRaises(smoke.FieldHold) as exc:confirm(lambda:self.fail('unexpected dump'),label,None,lambda _:self.fail('unsafe retry'),focus=lambda:pkg,read_ime=keyboard)
+            self.assertEqual(exc.exception.code,code)
+        focus_values=iter([bare,component,own(),own()]);calls=[]
+        self.assertTrue(confirm(lambda:clipped,label,None,calls.append,focus=lambda:next(focus_values),read_ime=shown));self.assertEqual(calls,[.3,.3])
+        focus_values=iter([own(),('FOREIGN','OWN',None)])
+        with self.assertRaises(smoke.FieldHold) as exc:confirm(lambda:full,label,None,lambda _:self.fail('unsafe retry'),focus=lambda:next(focus_values),read_ime=shown)
+        self.assertEqual(exc.exception.code,'WINDOW_FOREIGN')
         pending=[]
-        with self.assertRaises(AssertionError):smoke.wait_editable_confirmation(lambda:tree('partial'),label,'FixtureAgent',*dims,sleep=lambda t:pending.append(t))
-        self.assertEqual(pending,[.35,.35,.35])
+        with self.assertRaises(smoke.FieldHold) as exc:confirm(lambda:tree('partial'),label,'FixtureAgent',pending.append)
+        self.assertEqual(exc.exception.code,'FIELD_UNCONFIRMED_VALUE');self.assertEqual(pending,[.3]*4)
         states=iter([tree('•••x',token,password=True),tree('••••',token,password=True)])
-        self.assertTrue(smoke.wait_editable_confirmation(lambda:next(states),token,'fake',*dims,sleep=lambda _:None))
+        self.assertTrue(confirm(lambda:next(states),token,'fake',lambda _:None))
+        bad=tree(label);ET.SubElement(bad,'node',{'package':'com.android.permissioncontroller'})
+        with self.assertRaises(smoke.FieldHold) as exc:confirm(lambda:bad,label,None,lambda _:self.fail('unsafe retry'))
+        self.assertEqual(exc.exception.code,'PERMISSION_OVERLAY')
+        failed=[]
+        def transient():
+            if not failed:failed.append(True);raise subprocess.TimeoutExpired('synthetic',1)
+            return full
+        self.assertTrue(confirm(transient,label,None,lambda _:None))
         output=io.StringIO()
         with contextlib.redirect_stdout(output):
             with smoke.field_step(token,'READBACK'):pass
+            with self.assertRaises(smoke.FieldHold):
+                with smoke.field_step(token,'FOCUS'):raise smoke.FieldHold('IME_RELATION')
             with self.assertRaises(ValueError):
                 with smoke.settings_detail_step('AGENT_SPINNER'):raise ValueError('private synthetic value')
-        self.assertEqual(output.getvalue().splitlines(),['PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:BEGIN','PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:PASS','PRODUCT_UI_SETTINGS:AGENT_SPINNER:BEGIN','PRODUCT_UI_SETTINGS:AGENT_SPINNER:HOLD'])
+        self.assertEqual(output.getvalue().splitlines(),['PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:BEGIN','PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:PASS','PRODUCT_UI_FIELD:SERVER_TOKEN:FOCUS:BEGIN','PRODUCT_UI_FIELD_HOLD:SERVER_TOKEN:IME_RELATION','PRODUCT_UI_FIELD:SERVER_TOKEN:FOCUS:HOLD','PRODUCT_UI_SETTINGS:AGENT_SPINNER:BEGIN','PRODUCT_UI_SETTINGS:AGENT_SPINNER:HOLD'])
         with self.assertRaises(AssertionError):
             with smoke.field_step('PRIVATE','TAP'):pass
         with self.assertRaises(AssertionError):
             with smoke.settings_detail_step('PRIVATE'):pass
         for name in ('ci-product-ui-once.sh','run-in-namespace.sh'):
-            import re
             runner=Path(__file__).resolve().parents[2]/'experiments/product-ui-smoke'/name
-            expr=next(line.split("'")[1] for line in runner.read_text().splitlines() if "grep -E '^PRODUCT_UI_(FIELD:" in line)
+            expr=next(line.split("'")[1] for line in runner.read_text().splitlines() if "grep -E '^PRODUCT_UI_(FIELD_HOLD:" in line)
             self.assertTrue(all(re.fullmatch(expr,line) for line in output.getvalue().splitlines()))
-            for bad in ('PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:PASS private','PRODUCT_UI_FIELD:OTHER:INPUT:PASS','PRODUCT_UI_SETTINGS:PRIVATE:PASS','prefix PRODUCT_UI_SETTINGS:OPEN:PASS'):
+            for reason in smoke.FIELD_HOLD_CODES:self.assertIsNotNone(re.fullmatch(expr,'PRODUCT_UI_FIELD_HOLD:AGENT_NAME:'+reason))
+            for bad in ('PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:PASS private','PRODUCT_UI_FIELD:OTHER:INPUT:PASS','PRODUCT_UI_FIELD_HOLD:SERVER_TOKEN:PRIVATE','PRODUCT_UI_SETTINGS:PRIVATE:PASS','prefix PRODUCT_UI_SETTINGS:OPEN:PASS'):
                 self.assertIsNone(re.fullmatch(expr,bad))
+
+    def test_exact_settings_current_editor_hint_parameter(self):
+        from product_capture_smoke import note_ime_evidence
+        name="com.android.inputmethod.latin";cls=name+".LatinIME"
+        stock=" mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true"
+        def receipt(field):return ("Current Input Method Manager state:\n mCurMethodId="+name+"/.LatinIME\n"+stock+"\n"
+            "Input method service state for "+cls+"@abc:\n"
+            " mInputStarted=true mInputViewStarted=true mCandidatesViewStarted=false\n"
+            " mInputEditorInfo:\n  inputType=0x1 imeOptions=0x0 privateImeOptions=null\n"
+            "  hintText="+field+" label=null\n  packageName="+P+" autofillId=1 fieldId=-1 fieldName=null\n"
+            " mIsInputViewShown=true mStatusIcon=0\n")
+        for field in smoke.EDITABLE_FIELDS:
+            with self.subTest(field=field):
+                correct=receipt(field)
+                self.assertEqual(smoke.settings_ime_evidence(correct,field),("OWN_SHOWN",name))
+                self.assertEqual(note_ime_evidence(correct),("UNKNOWN",None)) # default remains Quick note
+                for wrong in ("Quick note", *(x for x in smoke.EDITABLE_FIELDS if x!=field), "Unknown field"):
+                    self.assertEqual(smoke.settings_ime_evidence(receipt(wrong),field),("UNKNOWN",None))
+                for bad in (correct.replace(P,"foreign.app"),correct.replace("mInputEditorInfo:","mHistoricalEditor:"),correct.replace("mInputViewStarted=true","mInputViewStarted=false"),correct+"mInputShown=false\n",correct.replace("  hintText=", "  hintText=Other label=null\n  hintText=")):
+                    self.assertEqual(smoke.settings_ime_evidence(bad,field),("UNKNOWN",None))
+        self.assertEqual(note_ime_evidence(receipt("Quick note")),("OWN_SHOWN",name))
+        with self.assertRaises(AssertionError):smoke.settings_ime_evidence(receipt("Quick note"),"Quick note")
+        with self.assertRaises(AssertionError):smoke.settings_ime_evidence(receipt("Unknown field"),"Unknown field")
 
     def test_no_mic_permission_convergence_and_preflight_markers(self):
         import contextlib,io,subprocess

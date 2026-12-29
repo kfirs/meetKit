@@ -99,48 +99,127 @@ def verify_editable_focus(tree,label,expected):
     return True
 
 KNOWN_NOTE_IMES={"com.android.inputmethod.latin","com.google.android.inputmethod.latin"}
-def note_ime_evidence(raw):
-    """Only explicit known keyboard + current app editor relation; no guessing."""
-    shown=re.findall(r"(?m)^\s*mInputShown=(true|false)(?:\s|$)",raw)
-    if len(shown)!=1:return "UNKNOWN",None
-    if shown[0]=="false":return "HIDDEN",None
-    method=re.findall(r"(?m)^\s*mCurMethodId=([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+(?:\s|$)",raw)
-    if len(method)!=1 or method[0] not in KNOWN_NOTE_IMES:return "UNKNOWN",None
-    # AOSP EditorInfo.dump produces packageName under current mCurAttribute.
-    # Scope to that short block, never accept another client's packageName.
-    lines=raw.splitlines()
-    starts=[i for i,line in enumerate(lines) if re.match(r"^\s*mCurAttribute(?:=|:)",line)]
-    if len(starts)!=1:return "UNKNOWN",None
-    start=starts[0];block=[lines[start]]
-    base_indent=len(lines[start])-len(lines[start].lstrip())
-    for line in lines[start+1:start+25]:
-        if line.strip() and len(line)-len(line.lstrip())<=base_indent:break
-        block.append(line)
-    packages=re.findall(r"(?<![A-Za-z0-9_.])packageName=([A-Za-z0-9_.]+)(?=\s|$)","\n".join(block))
-    if packages!=[PACKAGE]:return "UNKNOWN",None
-    return "OWN_SHOWN",method[0]
+KNOWN_IME_HINTS=frozenset({"Quick note","Add agent display name","HTTPS server origin (optional)","Writer token (never displayed or sent except to this server)"})
+NOTE_PHASES={"AFTER_FIELD_TAP","BEFORE_TEXT","AFTER_TEXT","BEFORE_IME_DISMISS","AFTER_IME_DISMISS"}
+NOTE_APP_COMPONENT=re.escape(PACKAGE)+r"/(?:\.MainActivity|"+re.escape(PACKAGE)+r"\.MainActivity)"
+NOTE_IME_COMPONENTS={
+    pkg+"/"+cls for pkg in KNOWN_NOTE_IMES
+    for cls in (".LatinIME",pkg+".LatinIME","com.android.inputmethod.latin.LatinIME")
+}
+def note_window_evidence(raw):
+    """Current focused window and app independently; fixed enums only."""
+    current=re.findall(r"(?m)^[ \t]*mCurrentFocus=([^\r\n]+)$",raw)
+    app=re.findall(r"(?m)^[ \t]*mFocusedApp=([^\r\n]+)$",raw)
+    top="UNKNOWN";activity="UNKNOWN"
+    if len(current)==1:
+        value=current[0].strip()
+        if value=="null":top="NONE"
+        else:
+            match=re.fullmatch(r"Window\{[0-9a-fA-F]+ u0 ([^{}\r\n]+)\}",value)
+            if match:
+                name=match[1]
+                if re.fullmatch(NOTE_APP_COMPONENT,name):top="OWN"
+                elif name=="InputMethod":top="IME_WINDOW"
+                elif name in NOTE_IME_COMPONENTS:top="IME_COMPONENT"
+                elif re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+",name):
+                    pkg=name.split("/",1)[0]
+                    top="CONTROLLER" if pkg in PERMISSION_PACKAGES else "FOREIGN"
+                else:top="OTHER_WINDOW"
+    if len(app)==1:
+        value=app[0].strip()
+        if value=="null":activity="NONE"
+        else:
+            match=re.fullmatch(r"ActivityRecord\{[0-9a-fA-F]+ u0 ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+) t[0-9]+\}",value)
+            if match:activity="OWN" if re.fullmatch(NOTE_APP_COMPONENT,match[1]) else "FOREIGN"
+    return top,activity
 
-def wait_note_own_focus(read_focus,read_ime,read_field,expected,phase,*,focused=True,clock=time.monotonic,sleep=time.sleep):
-    """Only wait through a positively tied keyboard, never foreign/unknown."""
-    deadline=clock()+4
-    for attempt in range(5):
-        pkg=read_focus()
-        if pkg==PACKAGE:
+def note_own_window(raw):
+    # Positive exact current Activity AND focused app; never infer from the
+    # IME, a foreign overlay, a null window, or contradictory displays.
+    return note_window_evidence(raw)==("OWN","OWN")
+
+def note_ime_details(raw,expected_hint="Quick note"):
+    """Android manager current show state + current known service EditorInfo."""
+    if expected_hint not in KNOWN_IME_HINTS:return "UNKNOWN",None,"EDITOR_SCOPE"
+    # API35 manager emits mInputShown inline on one exact stock status line.
+    # Do not match similarly named history records or arbitrary substrings.
+    standalone=r"mInputShown=(true|false)"
+    stock=r"mShowRequested=(?:true|false) mShowExplicitlyRequested=(?:true|false) mShowForced=(?:true|false) mInputShown=(true|false)"
+    shown=[]
+    for line in raw.splitlines():
+        match=re.fullmatch(standalone,line.strip()) or re.fullmatch(stock,line.strip())
+        if match:shown.append(match[1])
+    if len(shown)!=1:return "UNKNOWN",None,"UNKNOWN"
+    if shown[0]=="false":return "HIDDEN",None,"NOT_SHOWN"
+    selected=re.findall(r"(?m)^[ \t]*mCurMethodId=([^\s\r\n]+)[ \t]*$",raw)
+    if len(selected)!=1:return "UNKNOWN",None,"METHOD_UNKNOWN"
+    method=selected[0]
+    if method not in NOTE_IME_COMPONENTS:return "UNKNOWN",None,"METHOD_OTHER"
+    owner=method.split("/",1)[0]
+    # AOSP current API35 InputMethodService dump includes current
+    # mInputEditorInfo; manager's old mCurAttribute is not a substitute.
+    headers=list(re.finditer(r"(?m)^Input method service state for ([A-Za-z0-9_.$]+)@[0-9a-fA-F]+:[ \t]*$",raw))
+    if len(headers)!=1:return "UNKNOWN",None,"SERVICE_UNKNOWN"
+    cls=method.split("/",1)[1];cls=owner+cls if cls.startswith(".") else cls
+    if headers[0][1]!=cls:return "UNKNOWN",None,"SERVICE_MISMATCH"
+    # The exact active input service block follows the known service header.
+    # End at the first subsequent non-indented section. Current input and
+    # visible input view must both be affirmative, not historical.
+    lines=raw[headers[0].end():].splitlines()
+    service=[]
+    for line in lines:
+        if not line:continue
+        if not line.startswith((" ","\t")):break
+        service.append(line)
+    block="\n".join(service)
+    if re.findall(r"(?m)^[ \t]*mInputStarted=(true|false) mInputViewStarted=(true|false) mCandidatesViewStarted=(?:true|false)[ \t]*$",block)!=[("true","true")]:
+        return "UNKNOWN",None,"INPUT_NOT_CURRENT"
+    if re.findall(r"(?m)^[ \t]*mIsInputViewShown=(true|false) mStatusIcon=[^\r\n]+$",block)!=["true"]:
+        return "UNKNOWN",None,"VIEW_UNCONFIRMED"
+    starts=[i for i,line in enumerate(service) if line.strip()=="mInputEditorInfo:"]
+    if len(starts)!=1:return "UNKNOWN",None,"EDITOR_UNKNOWN"
+    i=starts[0];indent=len(service[i])-len(service[i].lstrip());editor=[]
+    for line in service[i+1:i+25]:
+        if line.strip() and len(line)-len(line.lstrip())<=indent:break
+        editor.append(line)
+    current="\n".join(editor)
+    packages=re.findall(r"(?m)^[ \t]*packageName=([A-Za-z0-9_.]+)(?=[ \t]|$)",current)
+    if packages!=[PACKAGE]:return "UNKNOWN",None,"EDITOR_OTHER" if len(packages)==1 else "EDITOR_UNKNOWN"
+    hints=re.findall(r"(?m)^[ \t]*hintText=([^\r\n]*) label=[^\r\n]*$",current)
+    if hints!=[expected_hint]:return "UNKNOWN",None,"EDITOR_OTHER" if len(hints)==1 else "EDITOR_UNKNOWN"
+    return "OWN_SHOWN",owner,"EDITOR_OWN"
+
+def note_ime_evidence(raw,expected_hint="Quick note"):
+    state,owner,_=note_ime_details(raw,expected_hint)
+    return state,owner
+
+def wait_note_own_focus(read_window,read_ime,read_field,expected,phase,*,focused=True,clock=time.monotonic,sleep=time.sleep,diagnose=lambda *_:None):
+    """Bounded read-only recovery of focus; never act on non-own windows."""
+    require(phase in NOTE_PHASES,"NOTE_PHASE")
+    deadline=clock()+12
+    last=("UNKNOWN","UNKNOWN","UNKNOWN")
+    for attempt in range(8):
+        if clock()>=deadline:break
+        top,activity=note_window_evidence(read_window())
+        if (top,activity)==("OWN","OWN"):
             tree=read_field()
-            current=read_focus()
-            require(current==PACKAGE,"NOTE_"+phase+"_WINDOW")
-            if focused:
-                verify_editable_focus(tree,"Quick note",expected)
-            else:
-                node=exact_editable(tree,"Quick note")
-                require(node is not None and node.get("text","")==expected,"NOTE_"+phase+"_VALUE")
-            require(clock()<deadline,"NOTE_"+phase+"_TIMEOUT")
-            return
-        state,owner=read_ime()
-        require(pkg in KNOWN_NOTE_IMES and state=="OWN_SHOWN" and owner==pkg,"NOTE_"+phase+"_FOREIGN_FOCUS")
-        require(clock()<deadline and attempt<4,"NOTE_"+phase+"_TIMEOUT")
-        sleep(.3)
-    raise Hold("NOTE_"+phase+"_TIMEOUT")
+            current=note_window_evidence(read_window())
+            if current==("OWN","OWN"):
+                if focused:verify_editable_focus(tree,"Quick note",expected)
+                else:
+                    node=exact_editable(tree,"Quick note")
+                    require(node is not None and node.get("text","")==expected,"NOTE_"+phase+"_VALUE")
+                require(clock()<deadline,"NOTE_"+phase+"_TIMEOUT")
+                return
+            top,activity=current
+        # A foreign/null/unknown top window can be a temporary transition.
+        # Inspection only: never read a foreign UI hierarchy, tap, type,
+        # dismiss or invoke input while the exact own window is unconfirmed.
+        _,_,ime=read_ime()
+        last=top,activity,ime
+        if attempt<7 and clock()<deadline:sleep(.35)
+    diagnose(*last)
+    raise Hold("NOTE_"+phase+"_FOCUS_TIMEOUT")
 
 def focus_package(raw):
     lines=re.findall(r"(?m)^\s*mCurrentFocus=([^\n]+)",raw)
@@ -776,24 +855,34 @@ def main():
             except Hold as exc:
                 if str(exc)=="UI_FOCUS":raise Hold("NOTE_FIELD_TAP_FOCUS") from None
                 raise
-            read_ime=lambda:note_ime_evidence(sh("dumpsys","input_method",timeout=3))
-            wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),None,"AFTER_FIELD_TAP")
+            read_window=lambda:sh("dumpsys","window",timeout=3)
+            def read_ime_details():
+                try:return note_ime_details(sh("dumpsys","input_method",timeout=3))
+                except Hold:return "UNKNOWN",None,"UNAVAILABLE"
+            def note_diagnostic(top,activity,ime):
+                for key,value in (("WINDOW",top),("APP",activity),("IME",ime)):
+                    print("PRODUCT_CAPTURE_HOLD:NOTE:DIAG_"+key+"_"+value,flush=True)
+            def wait_note(expected,phase,focused=True):
+                wait_note_own_focus(read_window,read_ime_details,lambda:dump(timeout=3),expected,phase,focused=focused,diagnose=note_diagnostic)
+            wait_note(None,"AFTER_FIELD_TAP")
             assert_op(True);notice(True)
-            wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),None,"BEFORE_TEXT")
-            require(focus()==PACKAGE,"NOTE_BEFORE_TEXT_WINDOW")
+            wait_note(None,"BEFORE_TEXT")
+            require(note_own_window(read_window()),"NOTE_BEFORE_TEXT_WINDOW")
             sh("input","text",content.replace(" ","%s"),timeout=5)
-            wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),content,"AFTER_TEXT")
-            ime_state,owner=read_ime()
+            wait_note(content,"AFTER_TEXT")
+            ime_state,owner,detail=read_ime_details()
             if ime_state=="OWN_SHOWN":
-                # One ordinary Back only with affirmative own editor+visible
-                # known keyboard and app focus. Never dismiss unknown windows.
-                require(owner in KNOWN_NOTE_IMES and focus()==PACKAGE,"NOTE_IME_DISMISS_SCOPE")
-                wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),content,"BEFORE_IME_DISMISS")
-                require(read_ime()==("OWN_SHOWN",owner) and focus()==PACKAGE,"NOTE_IME_DISMISS_SCOPE")
+                # One ordinary Back only with affirmative exact app editor,
+                # known keyboard current EditorInfo and exact own app focus.
+                require(owner in KNOWN_NOTE_IMES and note_own_window(read_window()),"NOTE_IME_DISMISS_SCOPE")
+                wait_note(content,"BEFORE_IME_DISMISS")
+                require(read_ime_details()==("OWN_SHOWN",owner,"EDITOR_OWN") and note_own_window(read_window()),"NOTE_IME_DISMISS_SCOPE")
                 sh("input","keyevent","4",timeout=5)
-                wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),content,"AFTER_IME_DISMISS",focused=False)
-                require(read_ime()[0]=="HIDDEN","NOTE_IME_NOT_HIDDEN")
-            else:require(ime_state=="HIDDEN","NOTE_IME_EVIDENCE_UNKNOWN")
+                wait_note(content,"AFTER_IME_DISMISS",focused=False)
+                require(read_ime_details()[0]=="HIDDEN","NOTE_IME_NOT_HIDDEN")
+            else:
+                if ime_state!="HIDDEN":note_diagnostic(*note_window_evidence(read_window()),detail)
+                require(ime_state=="HIDDEN","NOTE_IME_EVIDENCE_UNKNOWN")
             assert_op(True);notice(True)
             return
         tap(field,editable=True)
