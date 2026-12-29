@@ -18,7 +18,7 @@ An Android persistent network job per finished consented meeting uploads the man
 # Invariants
 
 - No automatic upload without per-meeting opt-in; no public object URLs.
-- Idempotent identical manifest/object/completion; durable local acceptance receipts avoid repeated confirmed PUTs (uncertain requests can retry). Separate per-meeting scheduling and per-run cancellation; pending jobs reconcile on app opening or explicit retry. Permanent rejections block; partially interrupted capture never uploads automatically.
+- Idempotent identical manifest/object/completion; durable local acceptance receipts avoid repeated confirmed PUTs (uncertain requests can retry). Separate per-meeting scheduling, persisted attempt generation and commit fence order replacement/receipt updates; stale workers cannot mutate after replacement. Pending jobs reconcile on app opening or explicit retry. Permanent rejections block; partially interrupted capture never uploads automatically.
 - Writer cannot read protected meeting content; reader cannot write; no cross-meeting reads.
 - Successful client upload means server queued or accepted, not report/agent delivery.
 - The synthetic local HTTP + MCP handoff passed; hosted TLS, remote connector, resumable transfer, explicit retention/audit, quotas and secure multi-user storage are separate and not qualified.
@@ -26,6 +26,8 @@ An Android persistent network job per finished consented meeting uploads the man
 # Open these files
 
 - `android/app/src/main/java/com/inpersonmeetkit/app/UploadJob.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/UploadAttemptFence.java`
+- `android/tests/UploadAttemptFenceTest.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/ServerOrigin.java`
 - `android/tests/ServerOriginTest.java`
 - `android/tests/FoundationPolicyTest.java`

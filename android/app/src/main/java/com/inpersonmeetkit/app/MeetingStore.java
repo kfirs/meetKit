@@ -53,6 +53,39 @@ final class MeetingStore {
         if(!open.getString("id").equals(item.getString("id")))throw new IOException("Segment journal mismatch");
         appendUnique(j,item);j.remove("open_segment");save(c,j);
     }
+    /** Camera grant and seal exclusion are durable and keyed to one exact output. */
+    static synchronized void openPhoto(Context c,String meeting,String photo)throws Exception{
+        JSONObject j=load(c,meeting);if(!"recording".equals(j.optString("state"))||j.has("open_photo")||!validId(photo))throw new IOException("Photo unavailable");
+        j.put("open_photo",new JSONObject().put("id",photo).put("opened_at",now()).put("filename",photo+".jpg"));save(c,j);
+    }
+    static synchronized boolean photoOpen(Context c,String meeting,String photo)throws Exception{
+        JSONObject open=load(c,meeting).optJSONObject("open_photo");return open!=null&&photo.equals(open.optString("id"));
+    }
+    static synchronized String openPhotoId(Context c,String meeting)throws Exception{
+        JSONObject open=load(c,meeting).optJSONObject("open_photo");return open==null?"":open.getString("id");
+    }
+    private static JSONObject requirePhoto(JSONObject j,String photo)throws Exception{
+        JSONObject open=j.optJSONObject("open_photo");if(open==null||!photo.equals(open.optString("id")))throw new IOException("Stale photo result");return open;
+    }
+    static synchronized void closePhoto(Context c,String meeting,String photo,JSONObject item)throws Exception{
+        JSONObject j=load(c,meeting);requirePhoto(j,photo);
+        if("finished".equals(j.optString("state"))||!photo.equals(item.getString("id"))||!"photo".equals(item.getString("kind"))||!(photo+".jpg").equals(item.getString("filename")))throw new IOException("Photo result mismatch");
+        appendUnique(j,item);j.remove("open_photo");save(c,j);
+    }
+    static synchronized void cancelPhoto(Context c,String meeting,String photo,boolean uncertain)throws Exception{
+        JSONObject j=load(c,meeting);requirePhoto(j,photo);if("finished".equals(j.optString("state")))throw new IOException("Meeting sealed");
+        File file=asset(c,meeting,photo+".jpg");
+        // Nonempty uncommitted data or manual recovery is retained but cannot be
+        // silently omitted by an automatically uploaded manifest.
+        if(uncertain||file.length()>0){j.put("automatic_upload",false).put("recovery_required",true);j.put("delivery","local (photo recovery)");}
+        else if(file.isFile())file.delete();
+        j.remove("open_photo");save(c,j);
+    }
+    /** Atomically reserve sealing; camera can no longer open after this decision. */
+    static synchronized boolean beginFinishing(Context c,String id)throws Exception{
+        JSONObject j=load(c,id);String state=j.optString("state");if(!("recording".equals(state)||"paused".equals(state))||j.has("open_photo"))return false;
+        j.put("state","finishing");save(c,j);return true;
+    }
     static JSONObject media(String item,String kind,File f,String when)throws Exception{
         long size=f.length();if(size<=0)throw new IOException("Empty media");
         MessageDigest h=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(f)){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)h.update(b,0,n);}
@@ -78,8 +111,8 @@ final class MeetingStore {
         if(id.equals(active(c)))active(c,"");return j;
     }
     static synchronized JSONObject finish(Context c,String id)throws Exception{
-        JSONObject j=load(c,id);if(j.has("open_segment")||"interrupted".equals(j.optString("state")))throw new IOException("Unreviewed partial recording");
-        j.put("ended_at",now()).put("state","finished").put("delivery",j.getBoolean("automatic_upload")?"pending":"local");save(c,j);
+        JSONObject j=load(c,id);if(!"finishing".equals(j.optString("state"))||j.has("open_segment")||j.has("open_photo")||"interrupted".equals(j.optString("state")))throw new IOException("Unreviewed partial recording");
+        j.put("ended_at",now()).put("state","finished").put("delivery",j.getBoolean("automatic_upload")?"pending":j.optBoolean("recovery_required")?"local (recovery)":"local");save(c,j);
         if(id.equals(active(c)))active(c,"");return j;
     }
     static synchronized void delivery(Context c,String id,String status)throws Exception{JSONObject j=load(c,id);j.put("delivery",status);save(c,j);}
@@ -96,6 +129,10 @@ final class MeetingStore {
         boolean known=false;JSONArray items=j.getJSONArray("items");for(int i=0;i<items.length();i++){JSONObject value=items.getJSONObject(i);if(item.equals(value.optString("id"))&&value.has("filename")){known=true;break;}}
         if(!known)throw new IOException("Unknown media receipt");
         if(!itemReceipts(j).contains(item)){JSONArray receipts=j.optJSONArray("acknowledged_items");if(receipts==null)receipts=new JSONArray();receipts.put(item);j.put("acknowledged_items",receipts);save(c,j);}
+    }
+    static synchronized boolean retryBlocked(Context c,String id)throws Exception{
+        JSONObject j=load(c,id);if(!"finished".equals(j.optString("state"))||!j.optString("delivery").startsWith("blocked")||!j.optBoolean("automatic_upload")||j.optBoolean("recovery_required")||j.has("open_segment")||j.has("open_photo"))return false;
+        j.put("delivery","pending");save(c,j);return true;
     }
     static JSONObject manifest(JSONObject j)throws Exception{
         JSONObject m=new JSONObject();for(String key:new String[]{"meeting_id","title","started_at","ended_at","consent","items"})m.put(key,j.get(key));return m;

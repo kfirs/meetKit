@@ -16,13 +16,16 @@ public class UploadJob extends JobService {
     private static final int JOB_START=10000;
     private static final ExecutorService POOL=Executors.newFixedThreadPool(2);
     private static final ExecutorService CANCELLATION=Executors.newSingleThreadExecutor();
+    private static final ConcurrentMap<String,UploadAttemptFence> FENCES=new ConcurrentHashMap<>();
+    private static UploadAttemptFence fence(String id){return FENCES.computeIfAbsent(id,key->new UploadAttemptFence());}
     private final Handler main=new Handler(Looper.getMainLooper());
-    private final Map<Integer,Run> running=new HashMap<>(); // service main thread only
+    private final Map<String,Run> running=new HashMap<>(); // service main thread only
     private static final class Run {
-        final String attempt;volatile boolean cancelled;volatile HttpURLConnection connection;
-        Run(String attempt){this.attempt=attempt;}
-        void cancel(){cancelled=true;HttpURLConnection c=connection;if(c!=null)CANCELLATION.execute(c::disconnect);}
-        void check()throws IOException{if(cancelled)throw new IOException("Cancelled");}
+        final UploadAttemptFence fence;final UploadAttemptFence.Lease lease;volatile HttpURLConnection connection;
+        Run(String id,String attempt){this.fence=fence(id);this.lease=new UploadAttemptFence.Lease(attempt);}
+        void cancel(){lease.cancel();HttpURLConnection c=connection;if(c!=null)CANCELLATION.execute(c::disconnect);}
+        void check()throws IOException{lease.check();}
+        void commit(UploadAttemptFence.Action action)throws Exception{fence.commit(lease,action);}
     }
     static boolean scheduleMeeting(Context c,String id){return scheduleMeeting(c,id,false);}
     static synchronized boolean scheduleMeeting(Context c,String id,boolean replace){
@@ -34,32 +37,50 @@ public class UploadJob extends JobService {
                 if(!prefs.edit().putInt("id:"+id,jobId).putInt("next",jobId+1).commit())return false;}
             JobScheduler s=c.getSystemService(JobScheduler.class);JobInfo existing=s.getPendingJob(jobId);
             if(existing!=null&&!id.equals(existing.getExtras().getString("meeting")))return false;
-            if(existing!=null&&!replace)return true;
-            PersistableBundle extras=new PersistableBundle();extras.putString("meeting",id);extras.putString("attempt",MeetingStore.id());
-            return s.schedule(new JobInfo.Builder(jobId,new ComponentName(c,UploadJob.class)).setExtras(extras).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-              .setPersisted(true).setBackoffCriteria(30000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())==JobScheduler.RESULT_SUCCESS;
-        }catch(RuntimeException e){return false;}
+            String expected=prefs.getString("attempt:"+id,null);
+            if(existing!=null&&!replace&&Objects.equals(expected,existing.getExtras().getString("attempt"))&&MeetingStore.validId(expected))return true;
+            String attempt=MeetingStore.id();int assigned=jobId;boolean[] scheduled={false};
+            fence(id).replace(attempt,()->{
+                if(!prefs.edit().putString("attempt:"+id,attempt).commit())throw new IOException("Unable to persist upload generation");
+                PersistableBundle extras=new PersistableBundle();extras.putString("meeting",id);extras.putString("attempt",attempt);
+                scheduled[0]=s.schedule(new JobInfo.Builder(assigned,new ComponentName(c,UploadJob.class)).setExtras(extras).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPersisted(true).setBackoffCriteria(30000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())==JobScheduler.RESULT_SUCCESS;
+            });return scheduled[0];
+        }catch(Exception e){return false;}
+    }
+    static boolean retryBlocked(Context c,String id)throws Exception{
+        if(!MeetingStore.validId(id))return false;
+        boolean[] reset={false};SharedPreferences prefs=c.getSharedPreferences("upload-jobs",0);
+        fence(id).retire(()->{
+            // Fence old attempts even if their OS callbacks arrive after this explicit retry.
+            if(!prefs.edit().remove("attempt:"+id).commit())throw new IOException("Unable to retire generation");
+            reset[0]=MeetingStore.retryBlocked(c,id);
+        });
+        return reset[0]&&scheduleMeeting(c,id,true);
     }
     /** Recovery on app opening (off main thread); not a polling job. */
     static void reconcile(Context c){
         c.getSystemService(JobScheduler.class).cancel(LEGACY_JOB);
         for(JSONObject m:MeetingStore.list(c))if(eligible(m))scheduleMeeting(c,m.optString("meeting_id"));
     }
-    static boolean eligible(JSONObject m){return FoundationPolicy.uploadEligible(m.optString("state"),m.optBoolean("automatic_upload"),m.optBoolean("recovery_required"),m.has("open_segment"),m.optString("delivery"));}
+    static boolean eligible(JSONObject m){return FoundationPolicy.uploadEligible(m.optString("state"),m.optBoolean("automatic_upload"),m.optBoolean("recovery_required"),m.has("open_segment")||m.has("open_photo"),m.optString("delivery"));}
     static String endpoint(String url)throws Exception{return ServerOrigin.parse(url);}
     @Override public boolean onStartJob(JobParameters p){
         final String id=p.getExtras().getString("meeting");
         String attempt=p.getExtras().getString("attempt");
-        if(!MeetingStore.validId(id)||!MeetingStore.validId(attempt))return false;Run run=new Run(attempt);
-        Run old=running.put(p.getJobId(),run);if(old!=null)old.cancel();
+        if(!MeetingStore.validId(id)||!MeetingStore.validId(attempt)||!fence(id).mayActivate(attempt))return false;Run run=new Run(id,attempt);
+        final String callbackId=callbackId(p);Run old=running.put(callbackId,run);if(old!=null)old.cancel();
         POOL.execute(()->{boolean retry=transfer(id,run);main.post(()->{
-            if(running.get(p.getJobId())==run){running.remove(p.getJobId());if(!run.cancelled)jobFinished(p,retry);}
+            if(running.get(callbackId)==run){running.remove(callbackId);if(!run.lease.cancelled())jobFinished(p,retry);}
         });});return true;
     }
-    @Override public boolean onStopJob(JobParameters p){Run run=running.get(p.getJobId());if(run==null||!run.attempt.equals(p.getExtras().getString("attempt")))return false;running.remove(p.getJobId());run.cancel();return true;}
+    private static String callbackId(JobParameters p){return p.getJobId()+":"+p.getExtras().getString("attempt");}
+    @Override public boolean onStopJob(JobParameters p){Run run=running.remove(callbackId(p));if(run==null)return false;run.cancel();return true;}
     @Override public void onDestroy(){for(Run run:running.values())run.cancel();running.clear();super.onDestroy();}
     private boolean transfer(String id,Run run){
         try{
+            String expected=getSharedPreferences("upload-jobs",0).getString("attempt:"+id,null);
+            if(!run.fence.activate(run.lease,expected))return false;
             run.check();JSONObject m=MeetingStore.load(this,id);
             if(FoundationPolicy.waitForSeal(m.optString("state"),CaptureService.running,id.equals(MeetingStore.active(this))))return true;
             if(!eligible(m))return false;
@@ -70,7 +91,7 @@ public class UploadJob extends JobService {
                 JSONObject created=request(run,base+"/v1/meetings","POST",token,"application/json",body,null);
                 remote=remoteState(created,id);
                 if(!"uploading".equals(remote)&&!FoundationPolicy.acceptedServerState(remote))throw new LocalBlocked("invalid manifest receipt");
-                run.check();MeetingStore.markManifestAccepted(this,id);
+                run.commit(()->MeetingStore.markManifestAccepted(this,id));
             }
             if("uploading".equals(remote)){
                 Set<String> acknowledged=MeetingStore.acknowledgedItems(this,id);
@@ -79,17 +100,17 @@ public class UploadJob extends JobService {
                     File f=MeetingStore.asset(this,id,item.getString("filename"));if(!f.isFile()||f.length()!=item.getLong("size_bytes"))throw new LocalBlocked("missing/changed file");
                     JSONObject put=request(run,base+"/v1/meetings/"+id+"/items/"+item.getString("id"),"PUT",token,item.getString("mime"),null,f);
                     if(!put.optBoolean("stored"))throw new IOException("No item receipt");
-                    run.check();MeetingStore.markItemAccepted(this,id,item.getString("id"));
+                    run.commit(()->MeetingStore.markItemAccepted(this,id,item.getString("id")));
                 }}
                 JSONObject completed=request(run,base+"/v1/meetings/"+id+"/complete","POST",token,"application/json",new byte[0],null);remote=remoteState(completed,id);
             }
             if(!FoundationPolicy.acceptedServerState(remote))throw new IOException("Unexpected server acceptance state");
-            run.check();MeetingStore.delivery(this,id,"uploaded (server accepted: "+remote+")");return false;
+            final String receipt=remote;run.commit(()->MeetingStore.delivery(this,id,"uploaded (server accepted: "+receipt+")"));return false;
         }catch(Rejected e){return block(id,run,"HTTP "+e.status);}
         catch(LocalBlocked e){return block(id,run,e.getMessage());}
         catch(Exception e){return true;}
     }
-    private boolean block(String id,Run run,String reason){try{run.check();MeetingStore.delivery(this,id,"blocked ("+reason+")");return false;}catch(Exception e){return true;}}
+    private boolean block(String id,Run run,String reason){try{run.commit(()->MeetingStore.delivery(this,id,"blocked ("+reason+")"));return false;}catch(Exception e){return true;}}
     private static String remoteState(JSONObject response,String id)throws Exception{if(!id.equals(response.getString("meeting_id")))throw new IOException("Meeting receipt mismatch");return response.getString("state");}
     private static final class LocalBlocked extends IOException{private static final long serialVersionUID=1L;LocalBlocked(String s){super(s);}}
     private static final class Rejected extends IOException{private static final long serialVersionUID=1L;final int status;Rejected(int s){super("Request rejected");status=s;}}

@@ -25,9 +25,9 @@ public class MainActivity extends Activity {
     private static final AtomicBoolean operation=new AtomicBoolean();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout layout;private TextView status,recent;
-    private EditText title,endpoint,token,note;private CheckBox consent,share;private Button start,pause,photo,mark,saveNote,finish,saveConfig,retry,history,review;
+    private EditText title,endpoint,token,note;private CheckBox consent,share;private Button start,pause,photo,mark,saveNote,finish,saveConfig,retry,history,review,resolvePhoto;
     private String pendingMeeting,pendingPhoto,exportMeeting;
-    private boolean visible,refreshing;private String activeId="",activeState="";private long nextHistory=0,lastCommand=0;
+    private boolean visible,refreshing;private String activeId="",activeState="",activePhotoId="";private long nextHistory=0,lastCommand=0;
     private int historyLimit=20;private List<JSONObject> meetings=Collections.emptyList();
     private static final AtomicBoolean playbackActive=new AtomicBoolean();
     private static final AtomicInteger playbackGeneration=new AtomicInteger();private static MediaPlayer player; // playback worker only
@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
         pause=button("Pause / resume",this::toggle);photo=button("Take photo",this::camera);mark=button("Mark important moment",()->add("highlight","Important moment"));
         note=field("Quick note",false);note.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});saveNote=button("Save note",()->{String value=note.getText().toString().trim();if(!value.isEmpty())add("note",value);});
         finish=button("Finish meeting",this::finishMeeting);review=button("Review interrupted local media",()->reviewMeeting(activeId,true));
+        resolvePhoto=button("Resolve pending photo locally",this::resolvePendingPhoto);
         retry=button("Retry approved deliveries",this::retryDeliveries);
         label("Recent meetings");recent=label("");history=button("Open local meeting history",this::history);
         controls(false,false,"",false);
@@ -59,11 +60,12 @@ public class MainActivity extends Activity {
     private void toast(String s){if(!isDestroyed())Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void controls(boolean active,boolean live,String state,boolean ready){
         start.setEnabled(!active&&ready);title.setEnabled(!active&&ready);consent.setEnabled(!active&&ready);share.setEnabled(!active&&ready);endpoint.setEnabled(!active&&ready);token.setEnabled(!active&&ready);saveConfig.setEnabled(!active&&ready);
-        pause.setEnabled(active&&live&&ready&&(state.equals("recording")||state.equals("paused"))&&pendingPhoto==null);pause.setText(state.equals("paused")?"Resume recording":"Pause for break");
-        boolean capture=active&&live&&ready&&state.equals("recording")&&pendingPhoto==null;photo.setEnabled(capture);mark.setEnabled(capture);saveNote.setEnabled(capture);note.setEnabled(capture);
-        finish.setEnabled(active&&ready&&pendingPhoto==null&&(state.equals("recording")||state.equals("paused")||state.equals("interrupted")));
+        pause.setEnabled(active&&live&&ready&&(state.equals("recording")||state.equals("paused"))&&pendingPhoto==null&&activePhotoId.isEmpty());pause.setText(state.equals("paused")?"Resume recording":"Pause for break");
+        boolean capture=active&&live&&ready&&state.equals("recording")&&pendingPhoto==null&&activePhotoId.isEmpty();photo.setEnabled(capture);mark.setEnabled(capture);saveNote.setEnabled(capture);note.setEnabled(capture);
+        finish.setEnabled(active&&ready&&(state.equals("interrupted")||(pendingPhoto==null&&activePhotoId.isEmpty()&&(state.equals("recording")||state.equals("paused")))));
         finish.setText(state.equals("interrupted")?"Review & keep interrupted meeting locally":"Finish meeting");
-        review.setEnabled(active&&ready&&!live&&state.equals("interrupted")&&pendingPhoto==null);
+        review.setEnabled(active&&ready&&!live&&state.equals("interrupted"));
+        resolvePhoto.setEnabled(active&&ready&&live&&!activePhotoId.isEmpty());
         history.setEnabled(ready&&!live);retry.setEnabled(ready);
     }
     /** Never parse history or block on the metadata lock on the UI thread. At most one refresh outstanding. */
@@ -71,7 +73,7 @@ public class MainActivity extends Activity {
         if(!visible||refreshing||operation.get())return;refreshing=true;
         final boolean readHistory=SystemClock.elapsedRealtime()>=nextHistory;final int limit=historyLimit;
         IO.execute(()->{
-            String id="",state="",display="Ready";List<JSONObject> latest=null;boolean ok=true;
+            String id="",state="",photoId="",display="Ready";List<JSONObject> latest=null;boolean ok=true;
             try{
                 id=MeetingStore.active(this);if(!id.isEmpty()){
                     JSONObject m=MeetingStore.load(this,id);state=m.optString("state");
@@ -80,15 +82,18 @@ public class MainActivity extends Activity {
                         if(FoundationPolicy.abandoned(state,CaptureService.running,CaptureService.launchPending)){
                             MeetingStore.interrupt(this,id);m=MeetingStore.load(this,id);state="interrupted";
                         }
-                        display=state.toUpperCase(Locale.ROOT)+" • "+m.optString("title")+" • "+m.getJSONArray("items").length()+" saved items";
+                        JSONObject openPhoto=m.optJSONObject("open_photo");photoId=openPhoto==null?"":openPhoto.optString("id");
+                        display=state.toUpperCase(Locale.ROOT)+" • "+m.optString("title")+" • "+m.getJSONArray("items").length()+" saved items"+(photoId.isEmpty()?"":"\nPhoto pending — return from the camera or resolve locally.");
                     }
                 }
                 if(readHistory)latest=MeetingStore.recent(this,limit);
             }catch(Exception e){ok=false;display="Meeting data unavailable. Local files retained.";}
-            final String rid=id,rs=state,rd=display;final List<JSONObject> rl=latest;final boolean good=ok;
+            final String rid=id,rs=state,rp=photoId,rd=display;final List<JSONObject> rl=latest;final boolean good=ok;
             handler.post(()->{
                 refreshing=false;if(isDestroyed()||!visible)return;
-                activeId=rid;activeState=rs;status.setText(rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure));
+                activeId=rid;activeState=rs;activePhotoId=rp;
+                if(pendingPhoto!=null&&(!pendingPhoto.equals(rp)||!rid.equals(pendingMeeting))){pendingPhoto=null;pendingMeeting=null;}
+                status.setText(rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure));
                 boolean ready=good&&!operation.get()&&!CaptureService.busy&&!CaptureService.launchPending&&SystemClock.elapsedRealtime()-lastCommand>300;
                 controls(!rid.isEmpty(),CaptureService.running,rs,ready);
                 if(rl!=null){meetings=rl;nextHistory=SystemClock.elapsedRealtime()+5000;StringBuilder s=new StringBuilder();for(JSONObject m:rl){if(s.length()>2000)break;s.append(m.optString("title")).append(" • ").append(m.optString("delivery",m.optString("state"))).append("\n");}recent.setText(s.toString());}
@@ -151,19 +156,46 @@ public class MainActivity extends Activity {
     private void toggle(){if(!CaptureService.running||CaptureService.busy)return;command(activeState.equals("paused")?"resume":"pause");}
     private void add(String kind,String text){String id=activeId;perform(()->{JSONObject m=MeetingStore.load(this,id);if(!"recording".equals(m.optString("state")))throw new IOException();MeetingStore.addText(this,id,kind,text);},()->{if(kind.equals("note")&&note.getText().toString().trim().equals(text))note.setText("");},"Could not save note.");}
     private void finishMeeting(){if(activeId.isEmpty())return;if(!CaptureService.running){reviewMeeting(activeId,true);return;}command("finish");}
-    private void retryDeliveries(){perform(()->{for(JSONObject m:MeetingStore.list(this))if(m.optString("delivery").startsWith("blocked")&&m.optBoolean("automatic_upload")&&"finished".equals(m.optString("state"))&&!m.optBoolean("recovery_required")){String id=m.getString("meeting_id");MeetingStore.delivery(this,id,"pending");UploadJob.scheduleMeeting(this,id,true);}UploadJob.reconcile(this);},()->toast("Retry scheduled when connected."),"Could not schedule retries.");}
+    private void retryDeliveries(){perform(()->{for(JSONObject m:MeetingStore.list(this))if(m.optString("delivery").startsWith("blocked")&&m.optBoolean("automatic_upload")&&"finished".equals(m.optString("state"))&&!m.optBoolean("recovery_required")){String id=m.getString("meeting_id");UploadJob.retryBlocked(this,id);}UploadJob.reconcile(this);},()->toast("Retry scheduled when connected."),"Could not schedule retries.");}
     private void camera(){
-        final String meeting=activeId,id=MeetingStore.id();perform(()->{File f=MeetingStore.asset(this,meeting,id+".jpg");if(!f.createNewFile())throw new IOException();},()->{
-            try{pendingMeeting=meeting;pendingPhoto=id;Uri uri=Uri.parse("content://com.inpersonmeetkit.app.photos/"+meeting+"/"+id);
+        final String meeting=activeId,id=MeetingStore.id();perform(()->{
+            MeetingStore.openPhoto(this,meeting,id);
+            try{File f=MeetingStore.asset(this,meeting,id+".jpg");if(!f.createNewFile())throw new IOException();}
+            catch(Exception e){MeetingStore.cancelPhoto(this,meeting,id,false);throw e;}
+        },()->{
+            try{pendingMeeting=meeting;pendingPhoto=id;activePhotoId=id;Uri uri=photoUri(meeting,id);
                 Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,uri);i.setClipData(ClipData.newRawUri("Meeting photo",uri));i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(i,10);
-            }catch(Exception e){pendingMeeting=null;pendingPhoto=null;toast("Camera unavailable; audio continues.");}
+            }catch(Exception e){pendingMeeting=null;pendingPhoto=null;revokeUriPermission(photoUri(meeting,id),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);IO.execute(()->{try{MeetingStore.cancelPhoto(this,meeting,id,false);}catch(Exception ignored){}});toast("Camera unavailable; audio continues.");}
         },"Camera unavailable; audio continues.");
+    }
+    private static Uri photoUri(String meeting,String photo){return Uri.parse("content://com.inpersonmeetkit.app.photos/"+meeting+"/"+photo);}
+    private void resolvePendingPhoto(){
+        final String meeting=activeId,id=activePhotoId;if(!MeetingStore.validId(meeting)||!MeetingStore.validId(id))return;
+        new AlertDialog.Builder(this).setTitle("Recover unfinished photo locally?")
+            .setMessage("Close the camera first. If its result was lost, keep any raw bytes locally. This meeting will not be automatically uploaded. A late camera result cannot attach after recovery.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Keep local only",(d,w)->{
+                revokeUriPermission(photoUri(meeting,id),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                if(id.equals(pendingPhoto)){pendingPhoto=null;pendingMeeting=null;}
+                perform(()->MeetingStore.cancelPhoto(this,meeting,id,true),()->toast("Unverified photo retained locally. Automatic upload disabled."),"Photo changed; refresh the meeting.");
+            }).show();
     }
     @Override protected void onActivityResult(int r,int result,Intent data){super.onActivityResult(r,result,data);if(r==10&&pendingPhoto!=null){
         final String mid=pendingMeeting,pid=pendingPhoto;pendingMeeting=null;pendingPhoto=null;
-        Uri uri=Uri.parse("content://com.inpersonmeetkit.app.photos/"+mid+"/"+pid);revokeUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        // Result can arrive during a recreated Activity. Capture remains local if integrity/attachment fails.
-        perform(()->{File f=MeetingStore.asset(this,mid,pid+".jpg");if(result==RESULT_OK&&f.length()>0){BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getAbsolutePath(),bounds);if(!"image/jpeg".equals(bounds.outMimeType)||bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("Invalid photo");MeetingStore.add(this,mid,MeetingStore.media(pid,"photo",f,MeetingStore.now()));}else if(f.length()==0)f.delete();},null,"Photo could not be added; raw local file retained.");
+        Uri uri=photoUri(mid,pid);revokeUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        // A camera result is never dropped because an unrelated Activity operation is busy.
+        // The durable journal, not this Activity instance, controls attachment and sealing.
+        IO.execute(()->{
+            boolean ok=true;try{
+                if(!MeetingStore.photoOpen(this,mid,pid))throw new IOException("Stale result");
+                File f=MeetingStore.asset(this,mid,pid+".jpg");
+                if(result==RESULT_OK&&f.length()>0){
+                    BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getAbsolutePath(),bounds);
+                    if(!"image/jpeg".equals(bounds.outMimeType)||bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("Invalid photo");
+                    MeetingStore.closePhoto(this,mid,pid,MeetingStore.media(pid,"photo",f,MeetingStore.now()));
+                }else MeetingStore.cancelPhoto(this,mid,pid,result==RESULT_OK);
+            }catch(Exception e){ok=false;try{if(MeetingStore.photoOpen(this,mid,pid))MeetingStore.cancelPhoto(this,mid,pid,true);}catch(Exception ignored){}}
+            final boolean good=ok;handler.post(()->{nextHistory=0;if(!isDestroyed()&&visible){if(!good)toast("Photo could not be attached; any raw bytes stay local.");refresh();}});
+        });
     }else if(r==11){final String id=exportMeeting;exportMeeting=null;if(result!=RESULT_OK||data==null||data.getData()==null||!MeetingStore.validId(id))return;final Uri uri=data.getData();perform(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException();MeetingStore.exportLocal(this,id,out);}},()->toast("Local ZIP exported. It contains private meeting media."),"Export incomplete. Original files remain private.");}}
     private void history(){
         final List<JSONObject> snapshot=meetings;ArrayList<String> labels=new ArrayList<>(),ids=new ArrayList<>();

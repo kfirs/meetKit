@@ -3,7 +3,7 @@ import android.content.*;import android.database.*;import android.net.Uri;import
 public class PhotoProvider extends ContentProvider {
     @Override public boolean onCreate(){return true;}
     private File file(Uri uri)throws FileNotFoundException{
-        try{java.util.List<String> p=uri.getPathSegments();if(p.size()!=2||!MeetingStore.validId(p.get(0))||!MeetingStore.validId(p.get(1))||!p.get(0).equals(MeetingStore.active(getContext())))throw new Exception();
+        try{java.util.List<String> p=uri.getPathSegments();if(p.size()!=2||!MeetingStore.validId(p.get(0))||!MeetingStore.validId(p.get(1))||!p.get(0).equals(MeetingStore.active(getContext()))||!MeetingStore.photoOpen(getContext(),p.get(0),p.get(1)))throw new Exception();
             File f=MeetingStore.asset(getContext(),p.get(0),p.get(1)+".jpg");if(!f.exists())throw new Exception();return f;
         }catch(Exception e){throw new FileNotFoundException();}
     }

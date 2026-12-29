@@ -20,7 +20,7 @@ public class CaptureService extends Service {
         workerThread=new HandlerThread("meeting-capture",android.os.Process.THREAD_PRIORITY_BACKGROUND);workerThread.start();worker=new Handler(workerThread.getLooper());
     }
     private Notification notification(String status){
-        Intent open=new Intent(this,MainActivity.class);
+        Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         PendingIntent p=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this,"record").setContentTitle("inPersonMeetKit").setContentText(status).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentIntent(p).setOngoing(true).build();
     }
@@ -40,7 +40,7 @@ public class CaptureService extends Service {
         try{
             if(shuttingDown)return;
             if(!MeetingStore.validId(id)||!id.equals(MeetingStore.active(this))){if(meeting==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}return;}
-            JSONObject m=MeetingStore.load(this,id);String state=m.optString("state");
+            JSONObject m=MeetingStore.load(this,id);String state=m.optString("state");failure="";
             if("start".equals(action)||"resume".equals(action)){
                 boolean resuming="resume".equals(action);
                 if(!FoundationPolicy.canBegin(action,state,meeting!=null,id.equals(meeting),recorder!=null,m.optBoolean("consent"))){
@@ -54,11 +54,12 @@ public class CaptureService extends Service {
                 MeetingStore.state(this,id,"pausing");end("Paused — microphone stopped; saving segment");
                 MeetingStore.addText(this,id,"break","Pause");MeetingStore.state(this,id,"paused");notice("Paused — microphone stopped");
             }else if("finish".equals(action)&&id.equals(meeting)&&("recording".equals(state)||"paused".equals(state))){
-                MeetingStore.state(this,id,"finishing");end("Microphone stopped; saving meeting");
+                if(!MeetingStore.beginFinishing(this,id)){failure="Photo still pending. Return from camera or resolve it locally before finishing.";return;}
+                end("Microphone stopped; saving meeting");
                 if(shuttingDown)throw new IllegalStateException("Capture service stopped before seal");
                 // Arm a persistent job before publishing the pending sealed manifest.
                 // A job that starts early must wait while this service is finishing.
-                boolean auto=m.optBoolean("automatic_upload");boolean armed=!auto||UploadJob.scheduleMeeting(this,id);
+                boolean auto=MeetingStore.load(this,id).optBoolean("automatic_upload");boolean armed=!auto||UploadJob.scheduleMeeting(this,id);
                 MeetingStore.finish(this,id);meeting=null;
                 if(!armed)failure="Meeting saved. Upload scheduling failed; use Retry approved deliveries.";
                 stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
