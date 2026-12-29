@@ -16,6 +16,8 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Canonical event journal reference](event-journal.md) | isolated local recovery, immutable seal and explicit transfer intent |
 | [Structured evidence validation reference](evidence-validation.md) | scoped citations, literal support, human review requirement |
 
+| [Native canonical timeline adapter](native-canonical-timeline-adapter.md) | prospective event mapping and exact receipts; not wired |
+
 [Design decision: separate capture, processing and delivery](../decisions/0001-capture-processing-delivery.md).
 See the [architecture](../../docs/ARCHITECTURE.md) and [validation](../../docs/VALIDATION.md) for planned hosting and remaining gates. Structural validator: `python scripts/check_capabilities.py`.
 
