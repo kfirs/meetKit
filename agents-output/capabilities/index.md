@@ -7,6 +7,7 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Meeting capture](capture.md) | consent, audio, pause/resume, photo, offline state |
 | [Private transport and upload](transport.md) | upload, checksums, retries, storage, access and revocation |
 | [Report processing and agent delivery](processing-delivery.md) | speech, OCR, summary, agent authorization and selected artifacts |
+| [Synthetic Living Meeting UI](ui-prototype.md) | fictional capture, replay and action walkthrough; native port contract |
 
 [Design decision: separate capture, processing and delivery](../decisions/0001-capture-processing-delivery.md).
 See the [architecture](../../docs/ARCHITECTURE.md) and [validation](../../docs/VALIDATION.md) for planned hosting and remaining gates. Structural validator: `python scripts/check_capabilities.py`.
