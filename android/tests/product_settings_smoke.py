@@ -1360,7 +1360,7 @@ def main():
         """Fresh synthetic local UI only; no private server setup or agent transfer."""
         from contextlib import contextmanager
         from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID
-        from local_export_proof import exact_zip,picker_save_target,picker_window,picker_component,verify_stages,STAGES,PICKERS
+        from local_export_proof import exact_zip,picker_save_target,picker_window,picker_component,verify_stages,STAGES,PICKERS,export_dialog_target,DIALOG_TITLE,DIALOG_HOLDS,selected_cancel_snapshot,Hold as ExportHold
         from product_usability_observer import source_safe,screenshot_hash
         stages=[]
         expected=STAGES[9:] if export_only else STAGES
@@ -1374,6 +1374,16 @@ def main():
                 print(marker+name+":HOLD",flush=True);raise
             stages.append(name)
             print(marker+name+":PASS",flush=True)
+        @contextmanager
+        def dialog_phase(action,phase):
+            require(action in ("CANCEL","CHOOSE_CANCEL","CHOOSE_SAVE") and phase in ("TOUCH","RETURN","ABSENCE","RESOLVER","PICKER"),"Dialog diagnostic scope")
+            prefix="PRODUCT_UI_EXPORT_DIALOG:"+action+":"+phase+":"
+            print(prefix+"BEGIN",flush=True)
+            try:yield
+            except Exception as exc:
+                code=str(exc) if isinstance(exc,ExportHold) and str(exc) in DIALOG_HOLDS else "DIALOG_CONTRACT"
+                print(prefix+"HOLD_"+code,flush=True);raise
+            else:print(prefix+"PASS",flush=True)
         def no_capture():
             offline("settings/export boundary",emit=False)
             require(permissions()==initial,"Permission state changed")
@@ -1413,13 +1423,49 @@ def main():
                 time.sleep(.3)
             raise AssertionError("Product return timeout")
         def open_export():
-            no_capture();selected();absent();tap("Export local ZIP");reveal("Export private meeting media?")
+            no_capture();selected();absent();tap("Export local ZIP");reveal(DIALOG_TITLE)
             require(own(),"Export confirmation not own")
-        def choose():
-            resolved=read("cmd","package","resolve-activity","--brief","-a","android.intent.action.CREATE_DOCUMENT","-c","android.intent.category.OPENABLE","-t","application/zip")
-            parts=resolved.splitlines();require(bool(parts),"No native create-document resolver")
-            expected=picker_component(parts[-1]);require(expected in PICKERS,"Unexpected create-document resolver")
-            tap("Choose destination");actual=wait_picker();require(actual==expected,"Picker resolver changed");return actual
+        def touch_dialog(action):
+            no_capture()
+            if not own():raise ExportHold("DIALOG_OWNER")
+            safe=source_safe(read("dumpsys","window","displays"),width,height)
+            before=export_dialog_target(raw_tree(read),PACKAGE,action,safe,dpi)
+            if not own():raise ExportHold("DIALOG_OWNER")
+            safe2=source_safe(read("dumpsys","window","displays"),width,height)
+            if safe2!=safe or export_dialog_target(raw_tree(read),PACKAGE,action,safe2,dpi)!=before or not own():raise ExportHold("DIALOG_CHANGED")
+            read("input","tap",str(before[0][0]),str(before[0][1]))
+        def return_selected_after_cancel():
+            # Cancel must preserve the selected detail: no tab/open-meeting
+            # fallback. Read-only wait, at most three bounded safe upward
+            # content reveals if exact selected-detail markers prove scope.
+            deadline=time.monotonic()+20;scrolls=0
+            for _ in range(5):
+                if time.monotonic()>=deadline:break
+                if own():
+                    tree=raw_tree(read);safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    if any(n.get("package")==PACKAGE and n.get("resource-id")=="android:id/alertTitle" and n.get("visible-to-user")!="false" for n in tree.iter("node")):
+                        time.sleep(.3);continue
+                    proof=selected_cancel_snapshot(tree,PACKAGE,MEDIA_TITLE,safe)
+                    if proof[0]=="MATCH" and own():return
+                    if proof[0]=="DETAIL" and scrolls<3:
+                        region=scroll_region(tree,width,height,dpi)
+                        if region is not None:
+                            x1,y1,x2,y2=max(region[0],safe[0]),max(region[1],safe[1]),min(region[2],safe[2]),min(region[3],safe[3]);minimum=round(dpi*100/160)
+                            if x2-x1>=minimum and y2-y1>=minimum:
+                                fresh=raw_tree(read);safe2=source_safe(read("dumpsys","window","displays"),width,height)
+                                if safe2!=safe or selected_cancel_snapshot(fresh,PACKAGE,MEDIA_TITLE,safe2)!=proof or scroll_region(fresh,width,height,dpi)!=region or not own():raise ExportHold("DIALOG_CHANGED")
+                                read("input","swipe",str((x1+x2)//2),str(y1+(y2-y1)//4),str((x1+x2)//2),str(y1+(y2-y1)*3//4),"350");scrolls+=1
+                time.sleep(.3)
+            raise ExportHold("DIALOG_RETURN")
+        def choose(action):
+            with dialog_phase(action,"RESOLVER"):
+                resolved=read("cmd","package","resolve-activity","--brief","-a","android.intent.action.CREATE_DOCUMENT","-c","android.intent.category.OPENABLE","-t","application/zip")
+                parts=resolved.splitlines();require(bool(parts),"No native create-document resolver")
+                expected=picker_component(parts[-1]);require(expected in PICKERS,"Unexpected create-document resolver")
+            with dialog_phase(action,"TOUCH"):touch_dialog(action)
+            with dialog_phase(action,"PICKER"):
+                actual=wait_picker();require(actual==expected,"Picker resolver changed")
+            return actual
         if export_only:
             advance("HISTORY_EMPTY");tap("Meetings");reveal("No finished meetings in the loaded local list.","contains")
             tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains");no_capture()
@@ -1468,14 +1514,16 @@ def main():
             no_capture();tap("Meetings");tap("Refresh local meetings");selected()
         with step("EXPORT_OPEN"):open_export()
         with step("EXPORT_CONFIRM_CANCEL"):
-            tap("Cancel");selected();absent();no_capture()
+            with dialog_phase("CANCEL","TOUCH"):touch_dialog("CANCEL")
+            with dialog_phase("CANCEL","RETURN"):return_selected_after_cancel()
+            with dialog_phase("CANCEL","ABSENCE"):absent();no_capture()
         with step("EXPORT_OPEN_AGAIN"):open_export()
         with step("PICKER_CANCEL"):
-            pkg=choose();require(fixed_picker()==pkg,"Picker changed");read("input","keyevent","4")
+            pkg=choose("CHOOSE_CANCEL");require(fixed_picker()==pkg,"Picker changed");read("input","keyevent","4")
             wait_own();absent();selected();no_capture()
         with step("EXPORT_OPEN_FINAL"):open_export()
         with step("PICKER_LOCAL_SAVE"):
-            pkg=choose();require(fixed_picker()==pkg,"Picker changed")
+            pkg=choose("CHOOSE_SAVE");require(fixed_picker()==pkg,"Picker changed")
             end=time.monotonic()+20
             chosen=None
             while time.monotonic()<end:

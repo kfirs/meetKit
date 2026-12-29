@@ -278,12 +278,13 @@ printf 'unexpected continuation'
         self.assertNotIn("upload-artifact",s)
 
     def test_settings_export_receipt_spinner_scope(self):
-        from observed_receipt import settings_export_receipts,SETTINGS_EXPORT_STAGES
+        from observed_receipt import settings_export_receipts,SETTINGS_EXPORT_STAGES,DIALOG_PHASES
         rows=["PRODUCT_UI_SETTINGS_EXPORT:"+name+":"+state for name in SETTINGS_EXPORT_STAGES for state in ("BEGIN","PASS")]
         rows += ["PRODUCT_UI_SCOPE:SETTINGS_EXPORT_PASS"]
         rows += ["PRODUCT_UI_STAGE:"+name+":PASS" for name in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN","FINAL","CLEANUP")]
         rows += ["PRODUCT_UI_FIELD:AGENT_NAME:"+name+":"+state for name in ("TAP","FOCUS","INPUT","READBACK","IME_DISMISS") for state in ("BEGIN","PASS")]
         rows += ["PRODUCT_UI_SETTINGS:"+name+":"+state for name in ("AGENT_SPINNER","AGENT_SELECT","LANGUAGE_SPINNER","LANGUAGE_SELECT") for state in ("BEGIN","PASS")]
+        rows += ["PRODUCT_UI_EXPORT_DIALOG:"+a+":"+phase+":"+state for a,phase in DIALOG_PHASES for state in ("BEGIN","PASS")]
         self.assertEqual(settings_export_receipts("\n".join(rows)),SETTINGS_EXPORT_STAGES)
         for bad in (rows[:-1],rows+[rows[-1]],rows+["PRODUCT_UI_POPUP_HOLD:AGENT_SELECT:ROW_CHANGED"]):
             with self.assertRaises(ValueError):settings_export_receipts("\n".join(bad))
@@ -306,17 +307,18 @@ printf 'unexpected continuation'
         self.assertIn('if [[ "$mode" == settings-export ]];then expected_ref=refs/heads/'+branch+';fi',outer)
         self.assertIn('if [[ "$mode" == settings-export ]];then [[ "$MEETKIT_APPROVED_PARENT" == '+parent,outer)
     def test_local_export_only_receipt_excludes_preferences(self):
-        from observed_receipt import local_export_only_receipts,SETTINGS_EXPORT_STAGES
+        from observed_receipt import local_export_only_receipts,SETTINGS_EXPORT_STAGES,DIALOG_PHASES
         export=SETTINGS_EXPORT_STAGES[9:];self.assertEqual(export[0],"EXPORT_OPEN")
         rows=["PRODUCT_UI_LOCAL_EXPORT:"+name+":"+state for name in export for state in ("BEGIN","PASS")]
         rows += ["PRODUCT_UI_SCOPE:LOCAL_EXPORT_ONLY_PASS"]
         rows += ["PRODUCT_UI_STAGE:"+name+":PASS" for name in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","HISTORY_EMPTY","FIXTURE","HISTORY_DETAIL","FINAL","CLEANUP")]
+        rows += ["PRODUCT_UI_EXPORT_DIALOG:"+a+":"+phase+":"+state for a,phase in DIALOG_PHASES for state in ("BEGIN","PASS")]
         self.assertEqual(local_export_only_receipts("\n".join(rows)),export)
         for bad in (rows[:-1],rows+[rows[0]],rows+["PRODUCT_UI_STAGE:SETTINGS_AGENT:PASS"],rows+["PRODUCT_UI_FIELD:AGENT_NAME:TAP:PASS"],rows+["PRODUCT_UI_SCOPE:SETTINGS_EXPORT_PASS"],rows+["PRODUCT_UI_SETTINGS_EXPORT:AGENT_ADD:PASS"]):
             with self.assertRaises(ValueError):local_export_only_receipts("\n".join(bad))
     def test_local_export_only_one_shot(self):
         path=".github/workflows/meetmekit-local-export-v5-once.yml";s=(REPO/path).read_text();outer=(ROOT/"ci-product-ui-once.sh").read_text();inner=(ROOT/"run-in-namespace.sh").read_text()
-        branch="codex/meetkit-local-export-v5-qualification";parent="2d13c03098f16f4552a3590591dcceedcb842513"
+        branch="codex/meetkit-local-export-v5-qualification";parent="ee7f8a256a8fc12a08fceec5ef3588bc24b17def"
         self.assertIn("branches: ["+branch+"]",s);self.assertIn("paths: ['"+path+"']",s);self.assertEqual(s.count(parent),2)
         self.assertIn("github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/"+branch+"' && github.event.before == '"+parent+"'",s)
         for x in ("contents: read","cancel-in-progress: false","timeout-minutes: 20","persist-credentials: false","fetch-depth: 2","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1","ci-product-ui-once.sh local-export-only"):

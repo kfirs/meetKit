@@ -46,6 +46,12 @@ def receipts(raw,*,media_only=False):
     return tuple(rows)
 
 SETTINGS_EXPORT_STAGES=("SETTINGS_OPEN","AGENT_NAME_FOCUS","AGENT_NAME_READBACK","AGENT_ADD","AGENT_SELECT","LANGUAGE_SELECT","PREF_CONFIRM","PREF_READBACK","PREF_COLD_REOPEN","EXPORT_OPEN","EXPORT_CONFIRM_CANCEL","EXPORT_OPEN_AGAIN","PICKER_CANCEL","EXPORT_OPEN_FINAL","PICKER_LOCAL_SAVE","ZIP_VERIFIED","HISTORY_UNCHANGED")
+DIALOG_PHASES=(("CANCEL","TOUCH"),("CANCEL","RETURN"),("CANCEL","ABSENCE"),("CHOOSE_CANCEL","RESOLVER"),("CHOOSE_CANCEL","TOUCH"),("CHOOSE_CANCEL","PICKER"),("CHOOSE_SAVE","RESOLVER"),("CHOOSE_SAVE","TOUCH"),("CHOOSE_SAVE","PICKER"))
+def verify_export_dialog_phases(lines):
+    details=[x for x in lines if x.startswith("PRODUCT_UI_EXPORT_DIALOG:")]
+    expected=["PRODUCT_UI_EXPORT_DIALOG:"+a+":"+p+":"+state for a,p in DIALOG_PHASES for state in ("BEGIN","PASS")]
+    if details!=expected:raise ValueError("EXPORT_DIALOG_SCOPE")
+
 def settings_export_receipts(raw):
     if not isinstance(raw,str) or len(raw.encode())>MAX:raise ValueError("BOUNDED")
     lines=raw.splitlines()
@@ -62,6 +68,7 @@ def settings_export_receipts(raw):
     details=[x for x in lines if x.startswith("PRODUCT_UI_SETTINGS:")]
     expected_details=["PRODUCT_UI_SETTINGS:"+stage+":"+state for stage in ("AGENT_SPINNER","AGENT_SELECT","LANGUAGE_SPINNER","LANGUAGE_SELECT") for state in ("BEGIN","PASS")]
     if details!=expected_details or any(x.startswith("PRODUCT_UI_POPUP_HOLD:") for x in lines):raise ValueError("SPINNER_SCOPE")
+    verify_export_dialog_phases(lines)
     return SETTINGS_EXPORT_STAGES
 
 def local_export_only_receipts(raw):
@@ -75,6 +82,7 @@ def local_export_only_receipts(raw):
     for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","HISTORY_EMPTY","FIXTURE","HISTORY_DETAIL","FINAL","CLEANUP"):
         if lines.count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1:raise ValueError("PREFLIGHT")
     if any(x.startswith("PRODUCT_UI_STAGE:"+stage+":") for x in lines for stage in ("SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN")):raise ValueError("NO_SETTINGS_SCOPE")
+    verify_export_dialog_phases(lines)
     return stages
 
 if __name__=='__main__':

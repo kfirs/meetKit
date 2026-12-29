@@ -55,3 +55,43 @@ class PickerTests(unittest.TestCase):
   self.assertIsNone(picker_window(own.replace(".picker.PickActivity",".files.FilesActivity")))
   self.assertEqual(picker_window(own.replace("com.android.documentsui/.picker.PickActivity","com.google.android.documentsui/com.android.documentsui.picker.PickActivity")),"com.google.android.documentsui")
   self.assertIsNone(picker_window(own.replace("mFocusedApp=ActivityRecord{def u0 com.android.documentsui","mFocusedApp=ActivityRecord{def u0 foreign.app")))
+
+
+class ExportDialogTests(unittest.TestCase):
+ def setUp(self):
+  import xml.etree.ElementTree as ET
+  self.ET=ET;self.pkg="com.inpersonmeetkit.app";self.safe=(0,48,720,1184);self.root=ET.Element('hierarchy')
+  self.title=ET.SubElement(self.root,'node',{'package':self.pkg,'resource-id':'android:id/alertTitle','class':'android.widget.TextView','text':DIALOG_TITLE,'bounds':'[50,150][670,210]'})
+  self.cancel=ET.SubElement(self.root,'node',{'package':self.pkg,'resource-id':'android:id/button2','class':'android.widget.Button','text':'CANCEL','enabled':'true','clickable':'true','bounds':'[150,800][340,900]'})
+  self.choose=ET.SubElement(self.root,'node',{'package':self.pkg,'resource-id':'android:id/button1','class':'android.widget.Button','text':'CHOOSE DESTINATION','enabled':'true','clickable':'true','bounds':'[350,800][670,900]'})
+ def proof(self,role='CANCEL'):return export_dialog_target(self.root,self.pkg,role,self.safe,320)
+ def test_exact_native(self):
+  self.assertEqual(self.proof(),((245,850),(150,800,340,900)));self.assertEqual(self.proof('CHOOSE_SAVE'),((510,850),(350,800,670,900)))
+ def test_exact_label_id_title_no_fallback(self):
+  for n,k,bad,why in ((self.cancel,'text','Cancel','DIALOG_BUTTON_LABEL'),(self.choose,'text','Choose destination','DIALOG_BUTTON_LABEL'),(self.cancel,'resource-id','other:id/button2','DIALOG_BUTTON_ID'),(self.title,'text','Another export?','DIALOG_TITLE'),(self.title,'resource-id','android:id/title','DIALOG_TITLE'),(self.cancel,'class','android.widget.TextView','DIALOG_BUTTON_ID'),(self.cancel,'enabled','false','DIALOG_BUTTON_STATE'),(self.cancel,'clickable','false','DIALOG_BUTTON_STATE'),(self.cancel,'bounds','[150,800][245,900]','DIALOG_TARGET'),(self.cancel,'bounds','[150,1100][340,1200]','DIALOG_TARGET')):
+   old=n.get(k);n.set(k,bad)
+   with self.subTest(k=k,bad=bad),self.assertRaisesRegex(Hold,why):self.proof()
+   n.set(k,old)
+ def test_duplicate_and_foreign_overlay(self):
+  x=self.ET.SubElement(self.root,'node',dict(self.cancel.attrib))
+  with self.assertRaisesRegex(Hold,'DIALOG_BUTTON_ID'):self.proof()
+  self.root.remove(x)
+  for b in ('[100,800][300,950]','[0,0][720,1280]',None):
+   attrs={'package':'foreign','clickable':'false'}
+   if b is not None:attrs['bounds']=b
+   x=self.ET.SubElement(self.root,'node',attrs)
+   with self.assertRaisesRegex(Hold,'DIALOG_FOREIGN_OVERLAY'):self.proof()
+   self.root.remove(x)
+  self.ET.SubElement(self.root,'node',{'package':'com.android.systemui','bounds':'[0,0][720,48]'})
+  self.assertEqual(self.proof()[0],(245,850))
+
+ def test_cancel_return_exact_selected_no_other_heading(self):
+  t=self.ET.Element('hierarchy');header=self.ET.SubElement(t,'node',{'package':self.pkg,'resource-id':self.pkg+':id/history_selected_heading','text':'Synthetic local','bounds':'[30,100][680,160]'})
+  self.assertEqual(selected_cancel_snapshot(t,self.pkg,'Synthetic local',self.safe)[0],'MATCH')
+  header.set('text','Other meeting')
+  with self.assertRaisesRegex(Hold,'DIALOG_RETURN'):selected_cancel_snapshot(t,self.pkg,'Synthetic local',self.safe)
+  t.remove(header);self.assertEqual(selected_cancel_snapshot(t,self.pkg,'Synthetic local',self.safe)[0],'WAIT')
+  self.ET.SubElement(t,'node',{'package':self.pkg,'resource-id':self.pkg+':id/history_export','text':'Export local ZIP','bounds':'[30,800][680,900]'})
+  self.assertEqual(selected_cancel_snapshot(t,self.pkg,'Synthetic local',self.safe)[0],'DETAIL')
+  self.ET.SubElement(t,'node',{'package':'foreign','bounds':'[30,800][680,900]'})
+  with self.assertRaisesRegex(Hold,'DIALOG_FOREIGN_OVERLAY'):selected_cancel_snapshot(t,self.pkg,'Synthetic local',self.safe)

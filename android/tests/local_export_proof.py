@@ -74,3 +74,51 @@ def picker_save_target(tree,pkg,filename,safe,dpi):
     need(len(rows)==1,"PICKER_SAVE")
     b=box(rows[0].get("bounds",""));need(inside(b,safe) and (b[2]-b[0])*160>=48*dpi and (b[3]-b[1])*160>=48*dpi,"PICKER_TARGET")
     return ((b[0]+b[2])//2,(b[1]+b[3])//2),b
+
+DIALOG_TITLE="Export private meeting media?"
+DIALOG_BUTTONS={"CANCEL":("android:id/button2","CANCEL"),"CHOOSE_CANCEL":("android:id/button1","CHOOSE DESTINATION"),"CHOOSE_SAVE":("android:id/button1","CHOOSE DESTINATION")}
+DIALOG_HOLDS=frozenset(("DIALOG_OWNER","DIALOG_TITLE","DIALOG_FOREIGN_OVERLAY","DIALOG_BUTTON_ID","DIALOG_BUTTON_LABEL","DIALOG_BUTTON_STATE","DIALOG_TARGET","DIALOG_CHANGED","DIALOG_RETURN","DIALOG_CONTRACT"))
+def export_no_foreign(tree,pkg,safe):
+    from product_usability_observer import box
+    for n in tree.iter("node"):
+        if n.get("package")==pkg or n.get("visible-to-user")=="false":continue
+        try:b=box(n.get("bounds",""))
+        except Exception:raise Hold("DIALOG_FOREIGN_OVERLAY") from None
+        need(b is not None and b[0]<=b[2] and b[1]<=b[3],"DIALOG_FOREIGN_OVERLAY")
+        need(not(max(b[0],safe[0])<min(b[2],safe[2]) and max(b[1],safe[1])<min(b[3],safe[3])),"DIALOG_FOREIGN_OVERLAY")
+
+def selected_cancel_snapshot(tree,pkg,title,safe):
+    from product_usability_observer import box,inside
+    export_no_foreign(tree,pkg,safe)
+    own=[n for n in tree.iter("node") if n.get("package")==pkg and n.get("visible-to-user")!="false"]
+    need(not any(n.get("resource-id")=="android:id/alertTitle" for n in own),"DIALOG_RETURN")
+    headings=[n for n in own if n.get("resource-id")==pkg+":id/history_selected_heading"]
+    need(len(headings)<=1 and all(n.get("text")==title for n in headings),"DIALOG_RETURN")
+    if headings and inside(box(headings[0].get("bounds","")),safe):return ("MATCH",None)
+    markers=[]
+    for ident,label in (("history_export","Export local ZIP"),("history_evidence_range","Evidence 1–3 of 3"),("history_back","Back to previous meetings")):
+        rows=[n for n in own if n.get("resource-id")==pkg+":id/"+ident and n.get("text")==label]
+        if len(rows)==1 and inside(box(rows[0].get("bounds","")),safe):markers.append(ident)
+    return ("DETAIL",tuple(markers)) if markers else ("WAIT",None)
+
+def export_dialog_target(tree,pkg,role,safe,dpi):
+    """Exact API35 Material AlertDialog IDs and rendered uppercase button;
+    never a generic word match or non-native dialog/foreign overlay."""
+    from product_usability_observer import box,inside
+    need(role in DIALOG_BUTTONS and pkg=="com.inpersonmeetkit.app","DIALOG_OWNER")
+    export_no_foreign(tree,pkg,safe)
+    nodes=[n for n in tree.iter("node") if n.get("visible-to-user")!="false"]
+    own=[n for n in nodes if n.get("package")==pkg]
+    titles=[n for n in own if n.get("resource-id")=="android:id/alertTitle"]
+    need(len(titles)==1 and titles[0].get("class")=="android.widget.TextView" and titles[0].get("text")==DIALOG_TITLE,"DIALOG_TITLE")
+    need(inside(box(titles[0].get("bounds","")),safe),"DIALOG_TITLE")
+    # Both exact IDs and labels establish the expected confirmation, not just
+    # an arbitrary CANCEL on an app-owned overlay. Only selected button tapped.
+    bounds={}
+    for bid,label in (("android:id/button2","CANCEL"),("android:id/button1","CHOOSE DESTINATION")):
+        options=[n for n in own if n.get("resource-id")==bid]
+        need(len(options)==1 and options[0].get("class")=="android.widget.Button","DIALOG_BUTTON_ID")
+        n=options[0];need(n.get("text")==label,"DIALOG_BUTTON_LABEL")
+        need(n.get("enabled")=="true" and n.get("clickable")=="true","DIALOG_BUTTON_STATE")
+        b=box(n.get("bounds",""));need(inside(b,safe) and (b[2]-b[0])*160>=48*dpi and (b[3]-b[1])*160>=48*dpi,"DIALOG_TARGET");bounds[bid]=b
+    b=bounds[DIALOG_BUTTONS[role][0]];return ((b[0]+b[2])//2,(b[1]+b[3])//2),b
