@@ -25,6 +25,36 @@ class ProductCaptureHostTests(unittest.TestCase):
   button.set("package",PACKAGE);button.set("bounds","[0,100][600,180]");self.assertIsNone(exact_action(root,"Start meeting"))
   button.set("bounds","[0,100][600,220]");root.append(ET.fromstring(ET.tostring(button)))
   with self.assertRaises(Hold):exact_action(root,"Start meeting")
+ def test_native_editable_field_scope_and_readback(self):
+  from product_capture_smoke import exact_editable_action,verify_editable_focus
+  from pathlib import Path
+  root=ET.Element("root");label="Meeting title (optional)"
+  attrs={"package":PACKAGE,"class":"android.widget.EditText","content-desc":label,"text":label,"visible-to-user":"true","enabled":"true","clickable":"true","focusable":"true","focused":"true","bounds":"[20,100][700,184]"}
+  field=ET.SubElement(root,"node",attrs)
+  # 42dp single-line edit field is permitted, 48dp action gate unchanged.
+  self.assertEqual(exact_editable_action(root,label),(360,142))
+  self.assertIsNone(exact_action(root,label))
+  self.assertIs(verify_editable_focus(root,label,None),True)
+  field.set("text",TITLE);self.assertIs(verify_editable_focus(root,label,TITLE),True)
+  with self.assertRaisesRegex(Hold,"EDITABLE_VALUE_TITLE"):verify_editable_focus(root,label,None)
+  with self.assertRaisesRegex(Hold,"EDITABLE_VALUE_TITLE"):verify_editable_focus(root,label,"other")
+  field.set("focused","false")
+  with self.assertRaisesRegex(Hold,"EDITABLE_FOCUS_TITLE"):verify_editable_focus(root,label,TITLE)
+  field.set("focused","true")
+  for key,value in [("package","other.app"),("class","android.widget.Button"),("focusable","false"),("clickable","false"),("enabled","false"),("visible-to-user","false"),("bounds","[20,100][700,160]"),("bounds","[20,1250][700,1400]")]:
+   prior=field.get(key);field.set(key,value)
+   self.assertIsNone(exact_editable_action(root,label))
+   field.set(key,prior)
+  second=ET.SubElement(root,"node",dict(attrs))
+  with self.assertRaisesRegex(Hold,"AMBIGUOUS_CONTROL_TITLE"):exact_editable_action(root,label)
+  second.set("content-desc","Other");second.set("text","Other")
+  with self.assertRaisesRegex(Hold,"EDITABLE_FOCUS_TITLE"):verify_editable_focus(root,label,TITLE)
+  with self.assertRaisesRegex(Hold,"ACTION_SCOPE"):exact_editable_action(root,"Start meeting")
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  self.assertIn('tap(field,editable=True)',source)
+  self.assertLess(source.index("verify_editable_focus(tree,field,None)"),source.index('sh("input","text"'))
+  self.assertIn('verify_editable_focus(tree,field,content)',source)
+  self.assertIn('CONTROL_MISSING_"+CONTROL_REASON',source)
  def test_focus_and_permission(self):
   self.assertEqual(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/.MainActivity}"),PACKAGE)
   self.assertIsNone(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/.MainActivity}\nmCurrentFocus=null"))

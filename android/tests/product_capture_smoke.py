@@ -29,6 +29,9 @@ NOTIFY="android.permission.POST_NOTIFICATIONS"
 PERMISSION_PACKAGES={"com.android.permissioncontroller","com.google.android.permissioncontroller"}
 STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","NOTE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
 ACTIONS={"Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
+# Names of test-owned controls only, never text from actual UI.
+CONTROL_REASON={"Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
+EDITABLE_FIELDS={"Meeting title (optional)","Quick note"}
 UUID_RE=re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 SHA_RE=re.compile(r"[0-9a-f]{64}")
 MAX_MANIFEST=128*1024
@@ -64,6 +67,36 @@ def exact_action(tree,label,package=PACKAGE):
     if node.get("enabled")!="true" or node.get("clickable")!="true" or b is None:return None
     if not (0<=b[0]<b[2]<=SCREEN_W and 0<=b[1]<b[3]<=SCREEN_H and b[2]-b[0]>=96 and b[3]-b[1]>=96):return None
     return ((b[0]+b[2])//2,(b[1]+b[3])//2)
+
+def exact_editable(tree,label):
+    """Select only the app's exact editable field, never a button or ancestor."""
+    require(label in EDITABLE_FIELDS,"ACTION_SCOPE")
+    nodes=exact_nodes(tree,label,PACKAGE,cls="android.widget.EditText")
+    suffix=CONTROL_REASON[label]
+    require(len(nodes)<=1,"AMBIGUOUS_CONTROL_"+suffix)
+    if not nodes:return None
+    node=nodes[0];b=rect(node)
+    if node.get("enabled")!="true" or node.get("clickable")!="true" or node.get("focusable")!="true" or b is None:return None
+    # Text entry is not a consent or action-target usability test. A native
+    # single-line EditText can be shorter than the 48dp button gate.
+    if not (0<=b[0]<b[2]<=SCREEN_W and 0<=b[1]<b[3]<=SCREEN_H and b[2]-b[0]>=64 and b[3]-b[1]>=64):return None
+    return node
+
+def exact_editable_action(tree,label):
+    node=exact_editable(tree,label)
+    if node is None:return None
+    b=rect(node)
+    return ((b[0]+b[2])//2,(b[1]+b[3])//2)
+
+def verify_editable_focus(tree,label,expected):
+    suffix=CONTROL_REASON.get(label,"FIELD")
+    node=exact_editable(tree,label)
+    require(node is not None and node.get("focused")=="true","EDITABLE_FOCUS_"+suffix)
+    focused=[n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("class")=="android.widget.EditText" and n.get("focused")=="true"]
+    require(len(focused)==1 and focused[0] is node,"EDITABLE_FOCUS_"+suffix)
+    text=node.get("text","")
+    require(text in {"",label} if expected is None else text==expected,"EDITABLE_VALUE_"+suffix)
+    return True
 
 def focus_package(raw):
     lines=re.findall(r"(?m)^\s*mCurrentFocus=([^\n]+)",raw)
@@ -330,20 +363,26 @@ def main():
         x=(b[0]+b[2])//2;y1=b[1]+(b[3]-b[1])//4;y2=b[3]-(b[3]-b[1])//4
         sh("input","swipe",str(x),str(y1 if top else y2),str(x),str(y2 if top else y1),"300",timeout=5)
         return True
-    def tap(label,package=PACKAGE):
+    def tap(label,package=PACKAGE,editable=False):
         require(package in {PACKAGE}|PERMISSION_PACKAGES and (label in ACTIONS or package in PERMISSION_PACKAGES and label in {"While using the app","Allow"}),"ACTION_SCOPE")
+        require(not editable or (package==PACKAGE and label in EDITABLE_FIELDS),"ACTION_SCOPE")
+        def selector(tree):
+            try:return exact_editable_action(tree,label) if editable else exact_action(tree,label,package)
+            except Hold as exc:
+                if str(exc)=="AMBIGUOUS_CONTROL":raise Hold("AMBIGUOUS_CONTROL_"+CONTROL_REASON.get(label,"UNKNOWN")) from None
+                raise
         for direction in (True,False):
             for _ in range(5 if package==PACKAGE else 1):
                 tree=dump();require(focus()==package,"UI_FOCUS")
-                point=exact_action(tree,label,package)
+                point=selector(tree)
                 if point:
                     fresh=dump();require(focus()==package,"UI_FOCUS")
-                    latest=exact_action(fresh,label,package)
+                    latest=selector(fresh)
                     if latest!=point:continue
                     started=time.monotonic();sh("input","tap",str(point[0]),str(point[1]),timeout=5)
                     return started
                 if package!=PACKAGE or not scroll(tree,direction):break
-        raise Hold("CONTROL_MISSING")
+        raise Hold("CONTROL_MISSING_"+CONTROL_REASON.get(label,"UNKNOWN"))
     def find(label,first_line=False,enabled=None):
         for direction in (True,False):
             for _ in range(6):
@@ -378,7 +417,13 @@ def main():
             time.sleep(.3)
         raise Hold("APPOPS_UNCONFIRMED")
     def type_fixture(field,content):
-        tap(field);sh("input","text",content.replace(" ","%s"),timeout=5)
+        require((field,content) in {("Meeting title (optional)",TITLE),("Quick note",NOTE)},"ACTION_SCOPE")
+        tap(field,editable=True)
+        tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
+        verify_editable_focus(tree,field,None)
+        sh("input","text",content.replace(" ","%s"),timeout=5)
+        tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
+        verify_editable_focus(tree,field,content)
         ime=sh("dumpsys","input_method",timeout=5)
         if re.search(r"(?m)^\s*mInputShown=true(?:\s|$)",ime):sh("input","keyevent","4",timeout=5)
         require(focus()==PACKAGE,"UI_FOCUS")
