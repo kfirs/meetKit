@@ -1363,11 +1363,11 @@ def main():
         from local_export_proof import exact_zip,picker_save_target,picker_window,picker_component,picker_identity,picker_window_evidence,picker_cancel_ready,verify_stages,STAGES,PICKERS,export_dialog_target,DIALOG_TITLE,DIALOG_HOLDS,selected_cancel_snapshot,Hold as ExportHold
         from product_usability_observer import source_safe,screenshot_hash
         stages=[]
-        expected=STAGES[9:] if export_only else STAGES
+        expected_stages=STAGES[9:] if export_only else STAGES
         marker="PRODUCT_UI_LOCAL_EXPORT:" if export_only else "PRODUCT_UI_SETTINGS_EXPORT:"
         @contextmanager
         def step(name):
-            require(name==expected[len(stages)],"Settings/export stage order")
+            require(name==expected_stages[len(stages)],"Settings/export stage order")
             print(marker+name+":BEGIN",flush=True)
             try:yield
             except Exception:
@@ -1521,11 +1521,11 @@ def main():
             with dialog_phase("CANCEL","ABSENCE"):absent();no_capture()
         with step("EXPORT_OPEN_AGAIN"):open_export()
         with step("PICKER_CANCEL"):
-            expected=choose("CHOOSE_CANCEL");pkg=fixed_picker(expected)
+            expected_picker=choose("CHOOSE_CANCEL");pkg=fixed_picker(expected_picker)
             with dialog_phase("CHOOSE_CANCEL","BACK"):
                 end=time.monotonic()+12;reason="PICKER_FILENAME";proof=None
                 while time.monotonic()<end:
-                    fixed_picker(expected);safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    fixed_picker(expected_picker);safe=source_safe(read("dumpsys","window","displays"),width,height)
                     try:proof=picker_cancel_ready(raw_tree(read),pkg,filename,safe)
                     except ExportHold as e:
                         reason=str(e)
@@ -1534,17 +1534,17 @@ def main():
                     break
                 if proof is None:raise ExportHold(reason)
                 safe2=source_safe(read("dumpsys","window","displays"),width,height)
-                if safe2!=safe or picker_cancel_ready(raw_tree(read),pkg,filename,safe2)!=proof or fixed_picker(expected)!=pkg:raise ExportHold("DIALOG_CHANGED")
+                if safe2!=safe or picker_cancel_ready(raw_tree(read),pkg,filename,safe2)!=proof or fixed_picker(expected_picker)!=pkg:raise ExportHold("DIALOG_CHANGED")
                 read("input","keyevent","4")
             with dialog_phase("CHOOSE_CANCEL","RETURN"):wait_own();selected()
             with dialog_phase("CHOOSE_CANCEL","ABSENCE"):absent();no_capture()
         with step("EXPORT_OPEN_FINAL"):open_export()
         with step("PICKER_LOCAL_SAVE"):
-            expected=choose("CHOOSE_SAVE");pkg=fixed_picker(expected)
+            expected_picker=choose("CHOOSE_SAVE");pkg=fixed_picker(expected_picker)
             with dialog_phase("CHOOSE_SAVE","TARGET"):
                 end=time.monotonic()+20;chosen=None;reason="PICKER_LOCAL_ROOT"
                 while time.monotonic()<end:
-                    fixed_picker(expected);safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    fixed_picker(expected_picker);safe=source_safe(read("dumpsys","window","displays"),width,height)
                     try:chosen=picker_save_target(raw_tree(read),pkg,filename,safe,dpi)
                     except ExportHold as e:
                         reason=str(e)
@@ -1553,9 +1553,9 @@ def main():
                     break
                 if chosen is None:raise ExportHold(reason)
             with dialog_phase("CHOOSE_SAVE","SAVE_TOUCH"):
-                before=shot();fixed_picker(expected)
+                before=shot();fixed_picker(expected_picker)
                 safe2=source_safe(read("dumpsys","window","displays"),width,height)
-                if safe2!=safe or picker_save_target(raw_tree(read),pkg,filename,safe2,dpi)!=chosen or fixed_picker(expected)!=pkg:raise ExportHold("DIALOG_CHANGED")
+                if safe2!=safe or picker_save_target(raw_tree(read),pkg,filename,safe2,dpi)!=chosen or fixed_picker(expected_picker)!=pkg:raise ExportHold("DIALOG_CHANGED")
                 absent();read("input","tap",str(chosen[0][0]),str(chosen[0][1]))
             with dialog_phase("CHOOSE_SAVE","RETURN"):
                 wait_own();require(shot()!=before,"Picker screen did not change");no_capture()
@@ -1574,7 +1574,7 @@ def main():
         with step("HISTORY_UNCHANGED"):
             for role,name,data,digest in prepared:readback_fixture(args.serial,role,name,data,digest)
             selected();no_capture();tap("Capture");capture_idle()
-        if export_only:require(tuple(stages)==expected,"Incomplete local export stages")
+        if export_only:require(tuple(stages)==expected_stages,"Incomplete local export stages")
         else:verify_stages(stages)
         advance("FINAL");offline("after local export")
         emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:"+("LOCAL_EXPORT_ONLY_PASS" if export_only else "SETTINGS_EXPORT_PASS"),flush=True)

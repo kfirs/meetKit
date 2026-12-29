@@ -124,3 +124,24 @@ class ExportDialogTests(unittest.TestCase):
   self.assertEqual(selected_cancel_snapshot(t,self.pkg,'Synthetic local',self.safe)[0],'DETAIL')
   self.ET.SubElement(t,'node',{'package':'foreign','bounds':'[30,800][680,900]'})
   with self.assertRaisesRegex(Hold,'DIALOG_FOREIGN_OVERLAY'):selected_cancel_snapshot(t,self.pkg,'Synthetic local',self.safe)
+
+
+class ExportStageShadowRegression(unittest.TestCase):
+ def test_actual_step_closure_continues_after_picker_identity(self):
+  import ast,contextlib,pathlib
+  source=pathlib.Path(__file__).with_name('product_settings_smoke.py').read_text();tree=ast.parse(source)
+  journey=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='settings_export')
+  step=next(n for n in journey.body if isinstance(n,ast.FunctionDef) and n.name=='step')
+  # Use the exact production test closure source under pure synthetic globals.
+  # A picker identity must never replace the expected phase tuple.
+  assigned=[n.id for n in ast.walk(journey) if isinstance(n,ast.Name) and isinstance(n.ctx,ast.Store)]
+  self.assertEqual(assigned.count('expected_stages'),1);self.assertEqual(assigned.count('expected_picker'),2)
+  stages=[];expected_stages=STAGES[9:];env={'contextmanager':contextlib.contextmanager,'stages':stages,'expected_stages':expected_stages,'marker':'TEST:'}
+  def require(value,message):
+   if not value:raise AssertionError(message)
+  env['require']=require;exec(compile(ast.Module(body=[step],type_ignores=[]),'exact_stage_closure','exec'),env)
+  with contextlib.redirect_stdout(io.StringIO()):
+   for name in expected_stages:
+    if name=='EXPORT_OPEN_FINAL':env['expected_picker']=('com.android.documentsui','com.android.documentsui.picker.PickActivity')
+    with env['step'](name):pass
+  self.assertEqual(tuple(stages),expected_stages)
