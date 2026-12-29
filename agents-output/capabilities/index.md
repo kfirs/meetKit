@@ -17,8 +17,10 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Structured evidence validation reference](evidence-validation.md) | scoped citations, literal support, human review requirement |
 | [Capture-ready handoff and returned insights reference](capture-handoff.md) | disabled ID-only handoff, exact returned revisions and owner history |
 | [Offline ASR Lab experiment](offline-asr-lab.md) | permissionless standalone Hebrew synthetic speech benchmark; no application integration |
+| [Speaker alignment reference](speaker-alignment.md) | synthetic deterministic token/anonymous-speaker timing alignment; no model or app wiring |
 
 | [Native canonical timeline adapter](native-canonical-timeline-adapter.md) | prospective event mapping and exact receipts; not wired |
+| [Sealed AAC PCM adapter](sealed-aac-pcm.md) | disabled MediaCodec, bounded post-seal conversion contract |
 
 [Design decision: separate capture, processing and delivery](../decisions/0001-capture-processing-delivery.md).
 See the [architecture](../../docs/ARCHITECTURE.md) and [validation](../../docs/VALIDATION.md) for planned hosting and remaining gates. Structural validator: `python scripts/check_capabilities.py`.
