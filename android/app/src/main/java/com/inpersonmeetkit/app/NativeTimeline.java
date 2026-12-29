@@ -62,6 +62,7 @@ final class NativeTimeline {
     synchronized JSONArray pendingEvents()throws Exception{
         require(!poisoned,"store_outcome_unknown");JSONArray out=new JSONArray();for(int i=receipts().length();i<events().length();i++)out.put(copy(events().getJSONObject(i)));return out;
     }
+    synchronized JSONArray localEvents()throws Exception{require(!poisoned,"store_outcome_unknown");return new JSONArray(events().toString());}
     synchronized String status(){require(!poisoned,"store_outcome_unknown");return status;}
     static String utc(Instant now){
         LocalDateTime t=LocalDateTime.ofInstant(now,ZoneOffset.UTC).withNano(now.getNano()/1000*1000);

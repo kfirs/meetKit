@@ -17,6 +17,8 @@ The worker combines local speech segments, OCR and timestamped meeting events in
 
 # Invariants
 
+- Capture-only MVP reference (separate non-routed local seam): exact owner-approved raw artifact scopes/allowlist bound to sealed revision/digest and current transfer, selected manifest/verified original media and bounded resume, immutable private capture-ready metadata and permanently disabled ID-only outbox in one journal transaction. No model/report prerequisite, external agent auth, actual send or blob deletion integration.
+
 - Separate non-routed canonical seal processing reference: exact live owner-approved transfer and server-selected sealed evidence, private actual file validation before providers, structural citation checks and review-only candidate. Deterministic job identity is not durable deduplication. No v2 ready/outbox commit or authenticated upload route exists; the final store must atomically fence revocation, claim and duplicate job when committing report plus ID-only outbox. Existing v1 worker remains unchanged.
 
 - Only completed queued or orphaned processing meetings are processed; a kernel-held per-meeting lease spans the job. Process death releases it, recovery is capped, and a live job excludes deletion. Current receipts are checked for each item before any model call, including legacy queued/processing records; invalid media fails processing. Report readiness, transport acceptance and actual agent acknowledgement are distinct.
@@ -27,6 +29,9 @@ The worker combines local speech segments, OCR and timestamped meeting events in
 # Open these files
 
 - `backend/worker.py`
+- `backend/capture_ready.py`
+- `tests/test_capture_ready.py`
+- `docs/CAPTURE_READY_REFERENCE.md`
 - `backend/sealed_processing.py`
 - `backend/event_journal.py`
 - `backend/evidence_validation.py`
