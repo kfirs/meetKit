@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Executed only in the fresh loopback-only host namespace by ci-product-ui-once.sh.
 set -euo pipefail
-repo=$1;base=$2;aapt=$3;apksigner=$4;python=$5;netns=$6;digest=$7;signer=$8;decoder_version=$9
+repo=$1;base=$2;aapt=$3;apksigner=$4;python=$5;netns=$6;digest=$7;signer=$8;decoder_version=$9;capture_scope=${10}
+case "$capture_scope" in core|full) :;; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_SCOPE";exit 1;;esac
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] && ! compgen -G "/dev/video*" >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/product-capture-smoke";shared="$repo/experiments/product-ui-smoke"
@@ -157,13 +158,13 @@ adb_local shell wm dismiss-keyguard >/dev/null
 [[ "$(read_receipt adb_local shell settings get system screen_off_timeout)" == 600000 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_SCREEN_TIMEOUT";exit 1; }
 echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:SMOKE"
 set +e
-timeout -k 5 480 "$python" "$repo/android/tests/product_capture_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/product-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
+timeout -k 5 480 "$python" "$repo/android/tests/product_capture_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/product-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled --scope "$capture_scope" 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
 capture_status=("${PIPESTATUS[@]}")
 set -e
 # Exact fixed optional diagnostic only; never raw guest data.
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/capture.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/capture.log" | sort -u || true
-if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass; then
+if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass --scope "$capture_scope"; then
   echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS"
 else
   "$python" "$lane/receipt_filter.py" "$base/capture.log" --filter || true

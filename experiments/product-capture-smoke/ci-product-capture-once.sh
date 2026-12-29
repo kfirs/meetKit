@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Inert until an exact, separately authorized one-shot workflow invokes it.
 set -euo pipefail
+# Scope fixed before any startup; separately reviewed one-shot may select full.
+capture_scope=full
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-capture-smoke"; shared="$repo/experiments/product-ui-smoke"
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-wave2-3-adapters && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
@@ -110,7 +112,7 @@ echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-wave2-3-adapters bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-wave2-3-adapters bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.
@@ -121,7 +123,7 @@ grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(DECODER_READY|DECODER_VERSION:[0-9A-Za-
 if [[ "${child_status[*]}" == "0 0" ]]; then
   guest_markers=$(grep -Ec '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE)$' "$base/child.log") || true
   radio_markers=$(grep -Ec '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log") || true
-  if [[ "$guest_markers" == 1 && "$radio_markers" == 1 ]] && grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass >/dev/null; then
+  if [[ "$guest_markers" == 1 && "$radio_markers" == 1 ]] && grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass --scope "$capture_scope" >/dev/null; then
     # After child exit and before namespace teardown, independently recheck
     # host confinement. No missing or foreign interface can qualify.
     post_links=$(timeout -k 2 5 sudo ip netns exec "$ns" ip -o link show) || exit 1

@@ -254,6 +254,42 @@ class SmokeTest(unittest.TestCase):
         self.assertIsNone(smoke.focus_package('mCurrentFocus=null'))
         with self.assertRaises(AssertionError):smoke.emit_ui_stage('PRIVATE_TEXT','BEGIN')
 
+    def test_field_confirmation_observation_only_and_private_markers(self):
+        import io,contextlib
+        label='Add agent display name';token='Writer token (never displayed or sent except to this server)';dims=(720,1280,320)
+        def tree(text,desc=label,focused=True,password=False):
+            root=ET.Element('hierarchy');ET.SubElement(root,'node',{'package':P,'class':'android.widget.EditText','content-desc':desc,'text':text,'visible-to-user':'true','enabled':'true','clickable':'true','focusable':'true','focused':str(focused).lower(),'bounds':'[20,80][700,176]','password':str(password).lower()});return root
+        calls=[];states=iter([tree(label,focused=False),tree(label),tree('FixtureAgent')])
+        self.assertTrue(smoke.wait_editable_confirmation(lambda:next(states),label,'FixtureAgent',*dims,sleep=lambda t:calls.append(t)))
+        self.assertEqual(calls,[.35,.35])
+        self.assertTrue(smoke.wait_editable_confirmation(lambda:tree(label),label,None,*dims,sleep=lambda _:self.fail('unexpected retry')))
+        for bad in [tree('x','HTTPS server origin (optional)'),tree('x'),tree(token,token,password=False)]:
+            target=token if bad.find('node').get('content-desc')==token else label
+            with self.assertRaises(AssertionError):smoke.wait_editable_confirmation(lambda:bad,target,None,*dims,sleep=lambda _:self.fail('must fail immediately'))
+        with self.assertRaises(AssertionError):smoke.wait_editable_confirmation(lambda:(_ for _ in ()).throw(AssertionError('wrong foreground')),label,None,*dims,sleep=lambda _:self.fail('foreign activity must not retry'))
+        pending=[]
+        with self.assertRaises(AssertionError):smoke.wait_editable_confirmation(lambda:tree('partial'),label,'FixtureAgent',*dims,sleep=lambda t:pending.append(t))
+        self.assertEqual(pending,[.35,.35,.35])
+        states=iter([tree('•••x',token,password=True),tree('••••',token,password=True)])
+        self.assertTrue(smoke.wait_editable_confirmation(lambda:next(states),token,'fake',*dims,sleep=lambda _:None))
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            with smoke.field_step(token,'READBACK'):pass
+            with self.assertRaises(ValueError):
+                with smoke.settings_detail_step('AGENT_SPINNER'):raise ValueError('private synthetic value')
+        self.assertEqual(output.getvalue().splitlines(),['PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:BEGIN','PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:PASS','PRODUCT_UI_SETTINGS:AGENT_SPINNER:BEGIN','PRODUCT_UI_SETTINGS:AGENT_SPINNER:HOLD'])
+        with self.assertRaises(AssertionError):
+            with smoke.field_step('PRIVATE','TAP'):pass
+        with self.assertRaises(AssertionError):
+            with smoke.settings_detail_step('PRIVATE'):pass
+        for name in ('ci-product-ui-once.sh','run-in-namespace.sh'):
+            import re
+            runner=Path(__file__).resolve().parents[2]/'experiments/product-ui-smoke'/name
+            expr=next(line.split("'")[1] for line in runner.read_text().splitlines() if "grep -E '^PRODUCT_UI_(FIELD:" in line)
+            self.assertTrue(all(re.fullmatch(expr,line) for line in output.getvalue().splitlines()))
+            for bad in ('PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:PASS private','PRODUCT_UI_FIELD:OTHER:INPUT:PASS','PRODUCT_UI_SETTINGS:PRIVATE:PASS','prefix PRODUCT_UI_SETTINGS:OPEN:PASS'):
+                self.assertIsNone(re.fullmatch(expr,bad))
+
     def test_no_mic_permission_convergence_and_preflight_markers(self):
         import contextlib,io,subprocess
         from product_capture_smoke import Hold

@@ -135,6 +135,53 @@ def verify_editable_focus(tree,label,expected,width,height,dpi):
     return True
 
 
+
+# Only observation retries. The caller's xml() enforces exact owned Activity
+# focus and rejects permission overlays on every snapshot. Never re-tap/type.
+def wait_editable_confirmation(read_tree,label,expected,width,height,dpi,sleep=time.sleep):
+    require(label in EDITABLE_FIELDS,"Unknown editable field")
+    for attempt in range(4):
+        tree=read_tree()
+        focused=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('focused')=='true']
+        require(len(focused)<=1,"Ambiguous editable focus")
+        if focused:
+            require(label in {focused[0].get('text',''),focused[0].get('content-desc','')},"Wrong editable focus")
+            if label.startswith('Writer token'):
+                require(focused[0].get('password')=='true',"Password field not protected")
+        node=exact_editable(tree,label,width,height,dpi)  # ambiguity must fail, no retry
+        if node is not None and node.get('focused')=='true':
+            if expected is None:
+                return verify_editable_focus(tree,label,None,width,height,dpi)
+            # A single input action may not yet have appeared in the snapshot.
+            # Retry observation only, never send text again or accept partial data.
+            try:return verify_editable_focus(tree,label,expected,width,height,dpi)
+            except AssertionError:pass
+        if attempt<3:sleep(.35)
+    raise AssertionError("Exact editable confirmation unavailable")
+
+SETTINGS_DETAILS=('OPEN','AGENT_UNCONNECTED','AGENT_ADD','AGENT_SPINNER','AGENT_SELECT','LANGUAGE_SPINNER','LANGUAGE_SELECT','LANGUAGE_DISCLAIMER','PREFERENCE_SAVE','PREFERENCE_CONFIRM','PREFERENCE_READBACK','REOPEN_READBACK','SERVER_OPEN','SERVER_SAVE','SERVER_CONFIRM','SERVER_READBACK')
+FIELD_STEPS=('TAP','FOCUS','INPUT','READBACK','IME_DISMISS')
+
+@contextmanager
+def settings_detail_step(step):
+    require(step in SETTINGS_DETAILS,'Unknown settings detail')
+    print('PRODUCT_UI_SETTINGS:'+step+':BEGIN',flush=True)
+    try:yield
+    except Exception:
+        print('PRODUCT_UI_SETTINGS:'+step+':HOLD',flush=True);raise
+    else:print('PRODUCT_UI_SETTINGS:'+step+':PASS',flush=True)
+
+@contextmanager
+def field_step(field,step):
+    require(field in EDITABLE_FIELDS and step in FIELD_STEPS,'Unknown field detail')
+    prefix='PRODUCT_UI_FIELD:'+EDITABLE_FIELDS[field]+':'+step+':'
+    print(prefix+'BEGIN',flush=True)
+    try:yield
+    except Exception:
+        print(prefix+'HOLD',flush=True);raise
+    else:print(prefix+'PASS',flush=True)
+
+
 def focus_package(raw):
     lines=re.findall(r'(?m)^\s*mCurrentFocus=([^\n]+)',raw)
     if len(lines)!=1:return None
@@ -725,14 +772,20 @@ def main():
 
     def type_text(field,value):
         require((field,value) in {('Add agent display name','FixtureAgent'),('HTTPS server origin (optional)',FIXTURE_ORIGIN),('Writer token (never displayed or sent except to this server)','synthetic-fixture-only')},"Unexpected fixture field")
-        tap(field,editable=True)
-        verify_editable_focus(xml(),field,None,width,height,dpi)
-        sh("input","text",value.replace(' ','%s'))
-        if field=="Writer token (never displayed or sent except to this server)":time.sleep(2) # Native password last-character preview timeout.
-        verify_editable_focus(xml(),field,value,width,height,dpi)
-        if re.search(r"(?:mInputShown|mIsInputViewShown)=true",sh("dumpsys","input_method")):
-            sh("input","keyevent","4")
-        require(focus()==PACKAGE,"Product Activity not focused after input")
+        with field_step(field,"TAP"):tap(field,editable=True)
+        with field_step(field,"FOCUS"):wait_editable_confirmation(xml,field,None,width,height,dpi)
+        with field_step(field,"INPUT"):
+            require(focus()==PACKAGE,"Product Activity not focused before input")
+            sh("input","text",value.replace(' ','%s'))
+        with field_step(field,"READBACK"):
+            if field=="Writer token (never displayed or sent except to this server)":time.sleep(2) # Native password last-character preview timeout.
+            wait_editable_confirmation(xml,field,value,width,height,dpi)
+        with field_step(field,"IME_DISMISS"):
+            require(focus()==PACKAGE,"Product Activity not focused before IME dismissal")
+            if re.search(r"(?:mInputShown|mIsInputViewShown)=true",sh("dumpsys","input_method")):
+                require(focus()==PACKAGE,"Product Activity changed before IME dismissal")
+                sh("input","keyevent","4") # One dismissal only; never retry Back.
+            require(focus()==PACKAGE,"Product Activity not focused after input")
 
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
@@ -788,20 +841,36 @@ def main():
             with history_detail_step("LIST_RETURN"):
                 tap("Meetings");wait_list_fixture()
             offline("after selected history")
-        advance("SETTINGS_AGENT");tap("Settings · Agents");type_text("Add agent display name","FixtureAgent")
-        tap("Add named agent");tap("Preferred agent");tap("FixtureAgent")
-        advance("SETTINGS_LANGUAGE");tap("Preferred transcript language");tap("Hebrew")
-        reveal("Hebrew offline model requires device and app qualification.","contains")
+        advance("SETTINGS_AGENT")
+        with settings_detail_step("OPEN"):tap("Settings · Agents")
+        with settings_detail_step("AGENT_UNCONNECTED"):reveal("No verified agent connection is available here yet.","contains")
+        type_text("Add agent display name","FixtureAgent")
+        with settings_detail_step("AGENT_ADD"):tap("Add named agent")
+        with settings_detail_step("AGENT_SPINNER"):tap("Preferred agent")
+        with settings_detail_step("AGENT_SELECT"):tap("FixtureAgent")
+        advance("SETTINGS_LANGUAGE")
+        with settings_detail_step("LANGUAGE_SPINNER"):tap("Preferred transcript language")
+        with settings_detail_step("LANGUAGE_SELECT"):tap("Hebrew")
+        with settings_detail_step("LANGUAGE_DISCLAIMER"):reveal("Hebrew offline model requires device and app qualification.","contains")
         advance("PREFERENCE_SAVE");offline("before preference save")
-        tap("Save agent and language preferences");tap("Save");time.sleep(1);tap("Capture")
-        reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
-        capture_idle()
+        with settings_detail_step("PREFERENCE_SAVE"):tap("Save agent and language preferences")
+        with settings_detail_step("PREFERENCE_CONFIRM"):tap("Save");time.sleep(1);tap("Capture")
+        with settings_detail_step("PREFERENCE_READBACK"):
+            reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+            capture_idle()
         advance("REOPEN");offline("before reopen");sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2);offline("after reopen")
-        reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
-        advance("SERVER_ORIGIN");tap("Settings · Agents");type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
+        with settings_detail_step("REOPEN_READBACK"):
+            reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+        advance("SERVER_ORIGIN")
+        with settings_detail_step("SERVER_OPEN"):tap("Settings · Agents")
+        type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
         advance("SERVER_TOKEN");type_text("Writer token (never displayed or sent except to this server)","synthetic-fixture-only")
-        advance("SERVER_SAVE");offline("before private origin save");tap("Save private server setup");tap("Save");time.sleep(2);tap("Capture")
-        reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
+        advance("SERVER_SAVE");offline("before private origin save")
+        with settings_detail_step("SERVER_SAVE"):tap("Save private server setup")
+        with settings_detail_step("SERVER_CONFIRM"):tap("Save");time.sleep(2);tap("Capture")
+        with settings_detail_step("SERVER_READBACK"):
+            reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
+            reveal("Agent preference: FixtureAgent (not connected)","contains")
         advance("FINAL");capture_idle();offline("after final consent check")
         emit_ui_stage(stage,"PASS")
         if args.settings_only:

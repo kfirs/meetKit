@@ -9,9 +9,10 @@ ROOT=Path(__file__).resolve().parent;REPO=ROOT.parent.parent
 spec=importlib.util.spec_from_file_location("receipt_filter",ROOT/"receipt_filter.py")
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 
-def passing():
-    lines=[r.SCOPE]
+def passing(scope="core"):
+    lines=[r.FULL_SCOPE if scope=="full" else r.SCOPE]
     for stage in r.STAGES:
+        if scope=="core" and stage=="NOTE":continue
         lines.append(f"PRODUCT_CAPTURE:{stage}:BEGIN")
         if stage=="MEDIA":lines.extend(["PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:10240","PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:12288"])
         if stage=="COMPLETE":lines.append("PRODUCT_CAPTURE_CLEANUP:INACTIVE")
@@ -30,6 +31,14 @@ class CaptureRunnerTest(unittest.TestCase):
                 safe,bad=r.collect("\n".join(lines));self.assertFalse(r.verified(safe,bad))
         safe,bad=r.collect("\n".join(good*4));self.assertTrue(bad);self.assertLessEqual(len(safe),r.MAX_MARKERS)
 
+    def test_exact_full_and_core_scopes_cannot_mix(self):
+        for scope in ("core","full"):
+            good=passing(scope);safe,bad=r.collect("\n".join(good))
+            self.assertTrue(r.verified(safe,bad,scope))
+            self.assertFalse(r.verified(safe,bad,"full" if scope=="core" else "core"))
+            for invalid in (good[1:],good+["PRODUCT_CAPTURE_SCOPE:UNKNOWN"],good+[r.SCOPE if scope=="full" else r.FULL_SCOPE]):
+                safe,bad=r.collect("\n".join(invalid));self.assertFalse(r.verified(safe,bad,scope))
+        full=passing("full");safe,bad=r.collect("\n".join(x for x in full if ":NOTE:" not in x));self.assertFalse(r.verified(safe,bad,"full"))
     def test_signer(self):
         sha="a"*64
         self.assertEqual(r.signer_digest("Signer #1 certificate SHA-256 digest: "+sha),sha)
@@ -125,6 +134,10 @@ decoder_setup_host /unused
         self.assertIn("HOST_LOOPBACK_ONLY_AFTER",outer)
         self.assertIn('[[ "$guest_markers" == 1 && "$radio_markers" == 1 ]]',outer)
         self.assertIn("SETUP_[A-Z_]{1,32}",outer)
+        self.assertRegex(outer,r"(?m)^capture_scope=(?:core|full)$")
+        self.assertIn('--scope "$capture_scope"',inner)
+        self.assertIn('--require-pass --scope "$capture_scope"',outer)
+        self.assertIn('--require-pass --scope "$capture_scope"',inner)
         self.assertEqual(inner.count('audio_capture=True'),2)
         self.assertEqual(inner.count('print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr)'),2)
         self.assertIn("HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ENV_FORMAT|ENV_PATHS|ENV_AUDIO|ENV_OVERRIDE|ENV_LIBRARY|ENV_ENGINE|ADB_OVERRIDE|HOST_NETWORK)",outer)
@@ -146,7 +159,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","0f2b23d1c796d096aee39c9820fd94ff75589985")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","9284f29d1524a78cf42a129dd71727654f7553e2")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)

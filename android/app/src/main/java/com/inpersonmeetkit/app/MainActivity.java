@@ -5,6 +5,7 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
@@ -19,6 +20,7 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
+import java.util.function.BooleanSupplier;
 
 public class MainActivity extends Activity {
     private static final ExecutorService IO=Executors.newSingleThreadExecutor();
@@ -27,6 +29,7 @@ public class MainActivity extends Activity {
     private static final AtomicBoolean operation=new AtomicBoolean();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout layout,root,capturePanel,meetingsPanel,agentsPanel,historyRows;private TextView status,recent;
+    private final HistoryFocusEpoch historyFocus=new HistoryFocusEpoch();
     private ScrollView scroll;private Button captureNav,meetingsNav,agentsNav;private int tab=0;private String historySignature="";
     private static final int BG=0xff0f0e15, SURFACE=0xff252230, INK=0xfff8f1ea, MUTED=0xffd7cedf, AMBER=0xffffa24e;
     private EditText title,endpoint,token,note;private CheckBox consent,share;private Button start,pause,photo,mark,saveNote,finish,saveConfig,retry,history,review,resolvePhoto;
@@ -76,18 +79,18 @@ public class MainActivity extends Activity {
         previousPage=button("Previous page",()->changeHistoryPage(-1));nextPage=button("Next page",()->changeHistoryPage(1));
         previousPage.setEnabled(false);nextPage.setEnabled(false);
         history=button("Refresh local meetings",this::requestHistory);
-        label("Canonical owner history and returned insights are unavailable until current owner authorization and the recorder integration are qualified. No sample records are shown here.");
+        label("Saved local meetings only. Connected owner history and agent insights are not available yet. No sample records are shown here.");
         selectedPanel=new LinearLayout(this);selectedPanel.setOrientation(LinearLayout.VERTICAL);meetingsPanel.addView(selectedPanel);selectedPanel.setVisibility(View.GONE);layout=selectedPanel;
         button("Back to previous meetings",this::closeSelectedMeeting);
         selectedHeading=heading("Selected meeting");selectedStatus=label("");selectedStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         selectedRefresh=button("Refresh selected meeting",()->loadSelectedMeeting(selectedMeeting,false));
-        heading("Original evidence");label("Saved labels are from local metadata; media bytes are not verified by this screen.");selectedRange=label("");selectedRows=new LinearLayout(this);selectedRows.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(selectedRows);
+        heading("Original evidence");label("Saved labels are from local metadata; media bytes are not verified by this screen.");selectedRange=label("");selectedRange.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);selectedRows=new LinearLayout(this);selectedRows.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(selectedRows);
         selectedPrev=button("Previous evidence page",()->changeEvidencePage(-1));selectedNext=button("Next evidence page",()->changeEvidencePage(1));
         selectedExport=button("Export local ZIP",()->{if(selectedDetail!=null&&currentSelection(selectedDetail.id,selectionGeneration)&&!operation.get())export(selectedMeeting);});
         heading("Transcript");label("Unavailable — no verified transcript for this legacy record.");
         heading("Agent review");label("No verified returned insights, actions or agent conversation for this legacy record.");
         Button send=button("Send to agent",()->{});send.setEnabled(false);
-        agentsPanel=panel();layout=agentsPanel;heading("Agents");label("No verified agent connection is available here yet. Configure a private upload server separately; upload is not agent delivery. No agent receives data just by opening Settings.");
+        agentsPanel=panel();layout=agentsPanel;heading("Agents");label("No verified agent connection is available here yet. A private upload server is separate from agent delivery. Opening Settings sends nothing to an agent.");
         heading("Review destination preference");
         label("These are local display names only, not connected accounts. Leave No default selected for local-only meetings. Choosing a name does not authorize sharing.");
         agentName=field("Add agent display name",false);agentName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ProductPreferences.MAX_NAME)});
@@ -118,7 +121,7 @@ public class MainActivity extends Activity {
     @Override protected void onStart(){super.onStart();visible=true;verifiedOrigin="";verifiedKey="";invalidateUploadConsent();handler.post(tick);RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
     @Override protected void onResume(){super.onResume();captureForeground=true;}
     @Override protected void onPause(){captureForeground=false;if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();super.onPause();}
-    @Override protected void onStop(){super.onStop();visible=false;if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopPlayback();}
+    @Override protected void onStop(){super.onStop();visible=false;historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopPlayback();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putString("exportMeeting",exportMeeting);}
     private final Runnable tick=new Runnable(){public void run(){if(visible){refresh();handler.postDelayed(this,800);}}};
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -130,17 +133,21 @@ public class MainActivity extends Activity {
     private void showTab(int requested,boolean refreshNow){
         if(requested!=0&&LivingProductState.mustShowCapture(!activeId.isEmpty(),CaptureService.running,CaptureService.launchPending))requested=0;
         if((requested!=1||refreshNow)&&!selectedMeeting.isEmpty())closeSelectedMeeting();
-        tab=requested;capturePanel.setVisibility(tab==0?View.VISIBLE:View.GONE);meetingsPanel.setVisibility(tab==1?View.VISIBLE:View.GONE);agentsPanel.setVisibility(tab==2?View.VISIBLE:View.GONE);
+        historyFocus.advance();tab=requested;capturePanel.setVisibility(tab==0?View.VISIBLE:View.GONE);meetingsPanel.setVisibility(tab==1?View.VISIBLE:View.GONE);agentsPanel.setVisibility(tab==2?View.VISIBLE:View.GONE);
         captureNav.setSelected(tab==0);meetingsNav.setSelected(tab==1);agentsNav.setSelected(tab==2);
         captureNav.setContentDescription("Capture"+(tab==0?", selected":""));meetingsNav.setContentDescription("Meetings"+(tab==1?", selected":""));agentsNav.setContentDescription("Settings, Agents"+(tab==2?", selected":""));
-        scroll.post(()->scroll.scrollTo(0,0));if(tab==1&&refreshNow)requestHistory();
+        if(tab==1&&refreshNow)requestHistory();
+        long focusEpoch=historyFocus.snapshot();int shownTab=tab;
+        scroll.post(()->{if(visible&&!isDestroyed()&&tab==shownTab&&historyFocus.current(focusEpoch))scroll.scrollTo(0,0);});
     }
     private static final String[] LANGUAGES={"manual","he","en","mixed"};
+    private TextView stylePreferenceRow(TextView row,boolean dropdown){if(!dropdown)row.setTextColor(INK);row.setTextSize(16);row.setMinHeight(dp(48));row.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);return row;}
     private ArrayAdapter<String> preferenceAdapter(List<String> labels){
         ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
             @Override public View getView(int position,View convert,android.view.ViewGroup parent){
-                TextView row=(TextView)super.getView(position,convert,parent);row.setTextColor(INK);row.setTextSize(16);row.setMinHeight(dp(48));row.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);return row;
+                return stylePreferenceRow((TextView)super.getView(position,convert,parent),false);
             }
+            @Override public View getDropDownView(int position,View convert,android.view.ViewGroup parent){return stylePreferenceRow((TextView)super.getDropDownView(position,convert,parent),true);}
         };adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);return adapter;
     }
     private void bindProductPreferences(){
@@ -181,12 +188,13 @@ public class MainActivity extends Activity {
             },()->{savedPreferences=proposed;draftPreferences=proposed;bindProductPreferences();toast("Preferences saved on this device.");},"Could not save preferences.")).show();
     }
     private void requestHistory(){
-        historyRequest++;historyLoaded=-1;historyRows.removeAllViews();historySignature="";recent.setText("Loading local meeting list…");
+        historyFocus.advance();historyRequest++;historyLoaded=-1;historyRows.removeAllViews();historySignature="";recent.setText("Loading local meeting list…");
         previousPage.setEnabled(false);nextPage.setEnabled(false);refresh();
     }
     private void changeHistoryPage(int delta){
         if(historyLoaded!=historyRequest)return;
-        historyPage=LivingProductState.pageIndex(historyPage+delta,meetings.size());renderHistory(meetings);
+        int page=LivingProductState.pageIndex(historyPage+delta,meetings.size());if(page==historyPage)return;
+        historyFocus.advance();historyPage=page;renderHistory(meetings);
     }
     private void renderHistory(List<JSONObject> data){
         historyPage=LivingProductState.pageIndex(historyPage,data.size());int from=historyPage*LivingProductState.PAGE_SIZE,to=Math.min(data.size(),from+LivingProductState.PAGE_SIZE);
@@ -202,30 +210,45 @@ public class MainActivity extends Activity {
         previousPage.setEnabled(historyPage>0);nextPage.setEnabled(to<data.size());layout=previous;
     }
     private void closeSelectedMeeting(){
-        selectedMediaFence.invalidate();stopSelectedMedia();pendingSelectedRefresh="";selectedMeeting="";selectedDetail=null;selectedPage=0;
+        historyFocus.advance();selectedMediaFence.invalidate();stopSelectedMedia();pendingSelectedRefresh="";selectedMeeting="";selectedDetail=null;selectedPage=0;
         selectedRows.removeAllViews();selectedHeading.setText("Selected meeting");selectedStatus.setText("");selectedRange.setText("");selectedPanel.setVisibility(View.GONE);meetingList.setVisibility(View.VISIBLE);
-        if(tab==1)scroll.post(()->{recent.setFocusableInTouchMode(true);recent.requestFocus();scroll.scrollTo(0,meetingList.getTop());});
+        if(tab==1)revealHistoryTarget(recent,()->visible&&!isDestroyed()&&tab==1&&selectedMeeting.isEmpty());
     }
     @Override public void onBackPressed(){if(tab==1&&!selectedMeeting.isEmpty()){closeSelectedMeeting();return;}super.onBackPressed();}
     private void loadSelectedMeeting(String mid,boolean resetPage){
         if(!MeetingStore.validId(mid)||tab!=1||!activeId.isEmpty()||CaptureService.running||CaptureService.launchPending)return;
-        selectedMediaFence.invalidate();stopSelectedMedia();
+        historyFocus.advance();selectedMediaFence.invalidate();stopSelectedMedia();
         selectedMeeting=mid;selectedDetail=null;if(resetPage)selectedPage=0;long generation=selectedMediaFence.open(mid);selectionGeneration=generation;
         pendingSelectedRefresh="";
         meetingList.setVisibility(View.GONE);selectedPanel.setVisibility(View.VISIBLE);selectedRows.removeAllViews();
         selectedHeading.setText("Loading selected meeting…");selectedStatus.setText("");selectedRange.setText("");selectedPrev.setEnabled(false);selectedNext.setEnabled(false);selectedExport.setEnabled(false);
-        scroll.post(()->scroll.scrollTo(0,selectedPanel.getTop()));
+        revealHistoryTarget(selectedHeading,()->currentSelection(mid,generation));
         if(operation.get()){pendingSelectedRefresh=mid;return;}
         final LegacySelectedMeeting[] candidate={null};
         perform(()->{try{candidate[0]=new LegacySelectedMeeting(mid,MeetingStore.load(this,mid),MeetingStore.localMedia(this,mid));}catch(Exception unavailable){candidate[0]=null;}},()->{
             if(!currentSelection(mid,generation))return;
-            selectedDetail=candidate[0];if(selectedDetail==null){selectedHeading.setText("Selected meeting unavailable");selectedStatus.setText("Local record could not be read. Use Refresh selected meeting or Back.");}else renderSelectedMeeting();selectedHeading.setFocusableInTouchMode(true);selectedHeading.requestFocus();
+            selectedDetail=candidate[0];if(selectedDetail==null){selectedHeading.setText("Selected meeting unavailable");selectedStatus.setText("Local record could not be read. Use Refresh selected meeting or Back.");}else renderSelectedMeeting();revealHistoryTarget(selectedHeading,()->currentSelection(mid,generation));
         },"Unable to read selected meeting. Use Refresh selected meeting or Back.",()->currentSelection(mid,generation),()->{});
     }
     private boolean currentSelection(String mid,long generation){
         return visible&&!isDestroyed()&&tab==1&&mid.equals(selectedMeeting)&&selectedMediaFence.current(mid,generation)&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending;
     }
-    private void changeEvidencePage(int delta){if(selectedDetail==null||operation.get())return;selectedPage=LegacySelectedMeeting.page(selectedPage+delta,selectedDetail.rows.size());renderEvidence();}
+    private void revealHistoryTarget(TextView target,BooleanSupplier stillCurrent){
+        final long focusEpoch=historyFocus.snapshot();
+        target.post(()->{
+            if(!historyFocus.current(focusEpoch)||!stillCurrent.getAsBoolean()||!target.isShown()||target.getWidth()<=0||target.getHeight()<=0)return;
+            target.setFocusableInTouchMode(true);target.requestFocus();
+            // requestRectangleOnScreen propagates through nested ancestors;
+            // getTop() is merely relative to the immediate parent, not the scroll content.
+            target.requestRectangleOnScreen(new Rect(0,0,target.getWidth(),target.getHeight()),false);
+        });
+    }
+    private void changeEvidencePage(int delta){
+        if(selectedDetail==null||operation.get())return;
+        int page=LegacySelectedMeeting.page(selectedPage+delta,selectedDetail.rows.size());if(page==selectedPage)return;
+        historyFocus.advance();selectedPage=page;String mid=selectedMeeting;long generation=selectionGeneration;renderEvidence();
+        revealHistoryTarget(selectedRange,()->currentSelection(mid,generation)&&selectedDetail!=null&&selectedPage==page);
+    }
     private void renderSelectedMeeting(){
         LegacySelectedMeeting m=selectedDetail;if(m==null)return;
         selectedHeading.setText(m.title);
@@ -269,7 +292,7 @@ public class MainActivity extends Activity {
         if(!message.contentEquals(uploadDestination.getText()))uploadDestination.setText(message);
         share.setEnabled(current&&ready&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending);
     }
-    private EditText field(String hint,boolean secret){EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setTextColor(INK);v.setHintTextColor(MUTED);v.setSingleLine(true);v.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT);v.setSaveEnabled(false);layout.addView(v);return v;}
+    private EditText field(String hint,boolean secret){EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setTextColor(INK);v.setHintTextColor(MUTED);v.setSingleLine(true);v.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT);v.setSaveEnabled(false);v.setMinimumHeight(dp(48));layout.addView(v);return v;}
     private Button button(String text,Runnable r){Button b=new Button(this);b.setText(text);b.setTextColor(INK);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(SURFACE));b.setAllCaps(false);b.setTextSize(16);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setOnClickListener(v->r.run());layout.addView(b);return b;}
     private void toast(String s){if(!isDestroyed())Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void controls(boolean active,boolean live,String state,boolean ready){
@@ -282,7 +305,8 @@ public class MainActivity extends Activity {
         // never gate stopping an actual microphone. Resume remains gated.
         pause.setVisibility(active||microphoneActive?View.VISIBLE:View.GONE);
         pause.setEnabled(microphoneActive||(active&&live&&ready&&state.equals("paused")&&pendingPhoto==null&&activePhotoId.isEmpty()));
-        pause.setText(microphoneActive?"Pause microphone":state.equals("paused")?"Resume recording":"Pause microphone");
+        String pauseLabel=microphoneActive?"Pause microphone":state.equals("paused")?"Resume recording":"Pause microphone";
+        if(!pauseLabel.contentEquals(pause.getText()))pause.setText(pauseLabel);
         boolean capture=active&&live&&ready&&state.equals("recording")&&pendingPhoto==null&&activePhotoId.isEmpty();photo.setEnabled(capture);mark.setEnabled(capture);saveNote.setEnabled(capture);note.setEnabled(capture);
         finish.setEnabled(active&&ready&&(state.equals("interrupted")||(pendingPhoto==null&&activePhotoId.isEmpty()&&(state.equals("recording")||state.equals("paused")))));
         finish.setText(state.equals("interrupted")?"Review & keep interrupted meeting locally":"Finish meeting");
@@ -332,7 +356,9 @@ public class MainActivity extends Activity {
                 refreshing=false;if(isDestroyed()||!visible)return;
                 activeId=rid;activeState=rs;activePhotoId=rp;
                 if(pendingPhoto!=null&&(!pendingPhoto.equals(rp)||!rid.equals(pendingMeeting))){pendingPhoto=null;pendingMeeting=null;}
-                status.setText((CaptureService.inputUnconfirmed?"Microphone status unconfirmed · Pause available":LivingProductState.captureStatus(rs,MeetingStore.validId(CaptureService.microphoneMeeting),good))+"\n"+rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure)+CaptureDiagnostic.line(CaptureService.failureReason));
+                String captureStatus=(CaptureService.inputUnconfirmed?"Microphone status unconfirmed · Pause available":LivingProductState.captureStatus(rs,MeetingStore.validId(CaptureService.microphoneMeeting),good))+"\n"+rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure)+CaptureDiagnostic.line(CaptureService.failureReason);
+                // A metadata poll with identical text must not re-announce the live region.
+                if(!captureStatus.contentEquals(status.getText()))status.setText(captureStatus);
                 boolean ready=good&&!operation.get()&&!CaptureService.busy&&!CaptureService.launchPending&&SystemClock.elapsedRealtime()-lastCommand>300;
                 controls(!rid.isEmpty(),CaptureService.running,rs,ready);
                 refreshUploadConsent(savedOrigin,savedKey,checked,ready);

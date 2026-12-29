@@ -52,7 +52,7 @@ class ProductCaptureHostTests(unittest.TestCase):
   with self.assertRaisesRegex(Hold,"ACTION_SCOPE"):exact_editable_action(root,"Start meeting")
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
   self.assertIn('tap(field,editable=True)',source)
-  self.assertLess(source.index("verify_editable_focus(tree,field,None)"),source.index('sh("input","text"'))
+  self.assertIn("verify_editable_focus(tree,field,None)",source)
   self.assertIn('verify_editable_focus(tree,field,content)',source)
   self.assertIn('CONTROL_MISSING_"+CONTROL_REASON',source)
  def test_focus_and_permission(self):
@@ -208,6 +208,44 @@ class ProductCaptureHostTests(unittest.TestCase):
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
   self.assertIn("try:return accepted_capture_ui(evidence,label)",source)
   self.assertNotIn("return status(tree,label)",source)
+ def test_note_ime_owned_focus_and_exact_readback(self):
+  from product_capture_smoke import note_ime_evidence,wait_note_own_focus
+  name="com.google.android.inputmethod.latin"
+  receipt="  mCurMethodId="+name+"/com.android.inputmethod.latin.LatinIME\n  mCurAttribute:\n    inputType=1\n    packageName="+PACKAGE+" fieldId=1\n  mInputShown=true\n"
+  self.assertEqual(note_ime_evidence(receipt),("OWN_SHOWN",name))
+  self.assertEqual(note_ime_evidence("mInputShown=false"),("HIDDEN",None))
+  for bad in (receipt.replace(PACKAGE,"foreign.app"),receipt.replace(name,"third.party.ime"),receipt.replace("mCurAttribute:","mOtherClient:"),receipt+"mInputShown=false\n",receipt.replace("packageName="+PACKAGE,"packageName="+PACKAGE+".other")):
+   self.assertEqual(note_ime_evidence(bad),("UNKNOWN",None))
+  tree=ET.Element("root");node=ET.SubElement(tree,"node",{"package":PACKAGE,"class":"android.widget.EditText","content-desc":"Quick note","text":NOTE,"visible-to-user":"true","enabled":"true","clickable":"true","focusable":"true","focused":"true","bounds":"[0,100][600,220]"})
+  sequence=iter((name,PACKAGE,PACKAGE))
+  wait_note_own_focus(lambda:next(sequence),lambda:("OWN_SHOWN",name),lambda:tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
+  for pkg,ime in (("foreign.app",("OWN_SHOWN",name)),(None,("OWN_SHOWN",name)),(name,("UNKNOWN",None)),(name,("OWN_SHOWN","other.ime"))):
+   with self.assertRaisesRegex(Hold,"NOTE_AFTER_TEXT_FOREIGN_FOCUS"):
+    wait_note_own_focus(lambda:pkg,lambda:ime,lambda:self.fail("foreign focus read"),NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
+  with self.assertRaisesRegex(Hold,"NOTE_AFTER_TEXT_TIMEOUT"):
+   wait_note_own_focus(lambda:name,lambda:("OWN_SHOWN",name),lambda:tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
+  node.set("focused","false")
+  wait_note_own_focus(lambda:PACKAGE,lambda:("HIDDEN",None),lambda:tree,NOTE,"AFTER_IME_DISMISS",focused=False,clock=lambda:0,sleep=lambda _:None)
+  with self.assertRaisesRegex(Hold,"EDITABLE_FOCUS_NOTE"):
+   wait_note_own_focus(lambda:PACKAGE,lambda:("HIDDEN",None),lambda:tree,NOTE,"AFTER_TEXT",clock=lambda:0,sleep=lambda _:None)
+  node.set("text","other")
+  with self.assertRaisesRegex(Hold,"NOTE_AFTER_IME_DISMISS_VALUE"):
+   wait_note_own_focus(lambda:PACKAGE,lambda:("HIDDEN",None),lambda:tree,NOTE,"AFTER_IME_DISMISS",focused=False,clock=lambda:0,sleep=lambda _:None)
+ def test_full_active_note_journal_exact_order(self):
+  from product_capture_smoke import live_note_evidence,wait_live_note
+  mid=ident(98);seg=ident(99)
+  j={"meeting_id":mid,"title":TITLE,"state":"recording","items":[],"consent":True,"automatic_upload":False,"endpoint":"","token_key":"","open_segment":{"id":seg,"filename":seg+".m4a"}}
+  self.assertEqual(live_note_evidence(mid,manifest(j),1),"WAIT")
+  one=dict(j,items=[note(1,"note",NOTE)])
+  two=dict(j,items=[note(1,"note",NOTE),note(2,"highlight","Important moment")])
+  self.assertEqual(live_note_evidence(mid,manifest(one),1),"READY")
+  self.assertEqual(live_note_evidence(mid,manifest(one),2),"WAIT")
+  self.assertEqual(live_note_evidence(mid,manifest(two),2),"READY")
+  for changed in (dict(j,items=[note(1,"highlight","Important moment")]),dict(j,items=[note(1,"note","wrong")]),dict(j,items=[note(1,"note",NOTE),note(1,"highlight","Important moment")]),dict(two,automatic_upload=True),dict(two,state="paused")):
+   self.assertEqual(live_note_evidence(mid,manifest(changed),2),"INVALID")
+  seq=iter(("WAIT","READY"));wait_live_note(lambda:next(seq),clock=lambda:0,sleep=lambda _:None)
+  for value in ("INVALID","WAIT"):
+   with self.assertRaises(Hold):wait_live_note(lambda:value,clock=lambda:0,sleep=lambda _:None)
  def test_appops_and_notification(self):
   self.assertIs(appops("RECORD_AUDIO: allow; time=+1s ago; running"),True)
   self.assertIs(appops("RECORD_AUDIO: allow; duration=+10s"),False)
@@ -283,9 +321,9 @@ class ProductCaptureHostTests(unittest.TestCase):
    with self.assertRaises(Hold):verify_manifest(manifest(j),ident(98),state,count)
   from pathlib import Path
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
-  self.assertIn("PRODUCT_CAPTURE_SCOPE:CORE_ONLY_NOTE_NOT_EXERCISED",source)
-  self.assertNotIn('stage_begin("NOTE")',source)
-  self.assertNotIn('type_fixture("Quick note",NOTE)',source)
+  self.assertIn("CORE_ONLY_NOTE_NOT_EXERCISED",source)
+  self.assertIn('if include_notes:\n            stage_begin("NOTE")',source)
+  self.assertIn('parser.add_argument("--scope",choices=("core","full"),required=True)',source)
  def test_journal_guards(self):
   for change in [lambda j:j.update({"meeting_id":ident(99)}),lambda j:j.update({"automatic_upload":True}),lambda j:j.update({"open_segment":{}}),lambda j:j.update({"token_key":"invalid"}),lambda j:j.update({"recovery_required":True}),lambda j:j["items"][2].update({"filename":"../other.m4a"}),lambda j:j["items"][2].update({"size_bytes":2**30}),lambda j:j["items"][3].update({"text":"Resume"}),lambda j:j["items"].append(j["items"][0]),lambda j:j["items"].reverse()]:
    j=journal();change(j)

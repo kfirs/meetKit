@@ -27,7 +27,7 @@ VIRTUAL_AUDIO="unix:/nonexistent-meetkit-ci-audio"
 RECORD="android.permission.RECORD_AUDIO"
 NOTIFY="android.permission.POST_NOTIFICATIONS"
 PERMISSION_PACKAGES={"com.android.permissioncontroller","com.google.android.permissioncontroller"}
-STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
+STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","NOTE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
 ACTIONS={"Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
 # Names of test-owned controls only, never text from actual UI.
 CONTROL_REASON={"Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
@@ -97,6 +97,50 @@ def verify_editable_focus(tree,label,expected):
     text=node.get("text","")
     require(text in {"",label} if expected is None else text==expected,"EDITABLE_VALUE_"+suffix)
     return True
+
+KNOWN_NOTE_IMES={"com.android.inputmethod.latin","com.google.android.inputmethod.latin"}
+def note_ime_evidence(raw):
+    """Only explicit known keyboard + current app editor relation; no guessing."""
+    shown=re.findall(r"(?m)^\s*mInputShown=(true|false)(?:\s|$)",raw)
+    if len(shown)!=1:return "UNKNOWN",None
+    if shown[0]=="false":return "HIDDEN",None
+    method=re.findall(r"(?m)^\s*mCurMethodId=([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+(?:\s|$)",raw)
+    if len(method)!=1 or method[0] not in KNOWN_NOTE_IMES:return "UNKNOWN",None
+    # AOSP EditorInfo.dump produces packageName under current mCurAttribute.
+    # Scope to that short block, never accept another client's packageName.
+    lines=raw.splitlines()
+    starts=[i for i,line in enumerate(lines) if re.match(r"^\s*mCurAttribute(?:=|:)",line)]
+    if len(starts)!=1:return "UNKNOWN",None
+    start=starts[0];block=[lines[start]]
+    base_indent=len(lines[start])-len(lines[start].lstrip())
+    for line in lines[start+1:start+25]:
+        if line.strip() and len(line)-len(line.lstrip())<=base_indent:break
+        block.append(line)
+    packages=re.findall(r"(?<![A-Za-z0-9_.])packageName=([A-Za-z0-9_.]+)(?=\s|$)","\n".join(block))
+    if packages!=[PACKAGE]:return "UNKNOWN",None
+    return "OWN_SHOWN",method[0]
+
+def wait_note_own_focus(read_focus,read_ime,read_field,expected,phase,*,focused=True,clock=time.monotonic,sleep=time.sleep):
+    """Only wait through a positively tied keyboard, never foreign/unknown."""
+    deadline=clock()+4
+    for attempt in range(5):
+        pkg=read_focus()
+        if pkg==PACKAGE:
+            tree=read_field()
+            current=read_focus()
+            require(current==PACKAGE,"NOTE_"+phase+"_WINDOW")
+            if focused:
+                verify_editable_focus(tree,"Quick note",expected)
+            else:
+                node=exact_editable(tree,"Quick note")
+                require(node is not None and node.get("text","")==expected,"NOTE_"+phase+"_VALUE")
+            require(clock()<deadline,"NOTE_"+phase+"_TIMEOUT")
+            return
+        state,owner=read_ime()
+        require(pkg in KNOWN_NOTE_IMES and state=="OWN_SHOWN" and owner==pkg,"NOTE_"+phase+"_FOREIGN_FOCUS")
+        require(clock()<deadline and attempt<4,"NOTE_"+phase+"_TIMEOUT")
+        sleep(.3)
+    raise Hold("NOTE_"+phase+"_TIMEOUT")
 
 def focus_package(raw):
     lines=re.findall(r"(?m)^\s*mCurrentFocus=([^\n]+)",raw)
@@ -257,6 +301,33 @@ def startup_journal_evidence(meeting,data):
     segment=j.get("open_segment")
     if not isinstance(segment,dict) or not valid_id(segment.get("id")) or segment.get("filename")!=segment["id"]+".m4a" or not isinstance(segment.get("captured_at"),str) or not segment["captured_at"]:return "INVALID"
     return {"starting":"STARTING_OPEN","recording":"RECORDING_OPEN","interrupted":"INTERRUPTED_OPEN"}[state]
+
+def live_note_evidence(meeting,data,expected_count):
+    """One pinned active local record; exact intended text items only."""
+    if expected_count not in (1,2) or not valid_id(meeting) or not isinstance(data,bytes) or not 0<len(data)<=MAX_MANIFEST:return "INVALID"
+    try:j=json.loads(data)
+    except (ValueError,UnicodeError):return "INVALID"
+    if not isinstance(j,dict) or j.get("meeting_id")!=meeting or j.get("title")!=TITLE or j.get("state")!="recording" or j.get("consent") is not True or j.get("automatic_upload") is not False or j.get("endpoint") or j.get("token_key") or j.get("open_photo") or j.get("recovery_required"):return "INVALID"
+    segment=j.get("open_segment")
+    if not isinstance(segment,dict) or not valid_id(segment.get("id")) or segment.get("filename")!=segment["id"]+".m4a":return "INVALID"
+    items=j.get("items")
+    intended=[("note",NOTE),("highlight","Important moment")]
+    if not isinstance(items,list) or len(items)>expected_count or any(not isinstance(x,dict) for x in items):return "INVALID"
+    if [(x.get("kind"),x.get("text")) for x in items]!=intended[:len(items)]:return "INVALID"
+    ids=[x.get("id") for x in items]
+    if not all(valid_id(x) for x in ids) or len(set(ids))!=len(ids) or segment["id"] in ids:return "INVALID"
+    return "READY" if len(items)==expected_count else "WAIT"
+
+def wait_live_note(read,clock=time.monotonic,sleep=time.sleep):
+    deadline=clock()+5
+    for attempt in range(5):
+        evidence=read()
+        require(clock()<deadline,"NOTE_JOURNAL_TIMEOUT")
+        if evidence=="READY":return
+        require(evidence=="WAIT","NOTE_JOURNAL_INVALID")
+        require(attempt<4,"NOTE_JOURNAL_TIMEOUT")
+        sleep(.3)
+    raise Hold("NOTE_JOURNAL_TIMEOUT")
 
 def wait_preparing_ui(initial,read_ui,read_journal,read_notice,clock=time.monotonic,sleep=time.sleep):
     """No actions during the documented exact preparatory state; <=10s target."""
@@ -535,7 +606,8 @@ def main():
     parser.add_argument("--emulator-pid",required=True,type=int)
     parser.add_argument("--netns",required=True)
     parser.add_argument("--virtual-silence-host-mic-disabled",action="store_true",required=True)
-    a=parser.parse_args()
+    parser.add_argument("--scope",choices=("core","full"),required=True)
+    a=parser.parse_args();include_notes=a.scope=="full"
     stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set();observed_start_id=""
     def adb(*args,timeout=8):return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
@@ -699,6 +771,31 @@ def main():
         raise Hold("APPOPS_UNCONFIRMED")
     def type_fixture(field,content):
         require((field,content) in {("Meeting title (optional)",TITLE),("Quick note",NOTE)},"ACTION_SCOPE")
+        if field=="Quick note":
+            try:tap(field,editable=True)
+            except Hold as exc:
+                if str(exc)=="UI_FOCUS":raise Hold("NOTE_FIELD_TAP_FOCUS") from None
+                raise
+            read_ime=lambda:note_ime_evidence(sh("dumpsys","input_method",timeout=3))
+            wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),None,"AFTER_FIELD_TAP")
+            assert_op(True);notice(True)
+            wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),None,"BEFORE_TEXT")
+            require(focus()==PACKAGE,"NOTE_BEFORE_TEXT_WINDOW")
+            sh("input","text",content.replace(" ","%s"),timeout=5)
+            wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),content,"AFTER_TEXT")
+            ime_state,owner=read_ime()
+            if ime_state=="OWN_SHOWN":
+                # One ordinary Back only with affirmative own editor+visible
+                # known keyboard and app focus. Never dismiss unknown windows.
+                require(owner in KNOWN_NOTE_IMES and focus()==PACKAGE,"NOTE_IME_DISMISS_SCOPE")
+                wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),content,"BEFORE_IME_DISMISS")
+                require(read_ime()==("OWN_SHOWN",owner) and focus()==PACKAGE,"NOTE_IME_DISMISS_SCOPE")
+                sh("input","keyevent","4",timeout=5)
+                wait_note_own_focus(focus,read_ime,lambda:dump(timeout=3),content,"AFTER_IME_DISMISS",focused=False)
+                require(read_ime()[0]=="HIDDEN","NOTE_IME_NOT_HIDDEN")
+            else:require(ime_state=="HIDDEN","NOTE_IME_EVIDENCE_UNKNOWN")
+            assert_op(True);notice(True)
+            return
         tap(field,editable=True)
         tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
         verify_editable_focus(tree,field,None)
@@ -720,7 +817,7 @@ def main():
         nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
     def stage_pass():assert_offline();emit(stage,"PASS")
     try:
-        print("PRODUCT_CAPTURE_SCOPE:CORE_ONLY_NOTE_NOT_EXERCISED",flush=True)
+        print("PRODUCT_CAPTURE_SCOPE:"+("FULL_NOTE_AND_CORE" if include_notes else "CORE_ONLY_NOTE_NOT_EXERCISED"),flush=True)
         emit(stage,"BEGIN")
         require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-wave2-3-adapters","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
@@ -785,8 +882,17 @@ def main():
         wait_status("Microphone recording");assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
         meeting=selected_meeting();require(not observed_start_id or observed_start_id==meeting,"START_JOURNAL_OWNER_CHANGED")
         wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);stage_pass()
-        # Explicit core-only qualification: note/highlight UI not exercised.
-        # The previous note hold cannot be treated as passed or resumed.
+        if include_notes:
+            stage_begin("NOTE")
+            type_fixture("Quick note",NOTE)
+            tap("Save note")
+            wait_live_note(lambda:live_note_evidence(meeting,manifest(meeting),1))
+            assert_op(True);notice(True)
+            tap("Mark important moment")
+            wait_live_note(lambda:live_note_evidence(meeting,manifest(meeting),2))
+            assert_op(True);notice(True)
+            stage_pass()
+        # Core mode selected before launch, never fallback after a note hold.
         stage_begin("LOCK")
         require(parse_screen(sh("dumpsys","power"),sh("dumpsys","display"))=="ON","SCREEN_ON_UNCONFIRMED")
         sh("input","keyevent","223",timeout=5)
@@ -807,7 +913,7 @@ def main():
         stage_begin("PAUSE")
         assert_op(True);first_last=time.monotonic();tap("Pause microphone")
         first_release=wait_op(False);wait_status("Paused · microphone off")
-        first_manifest=manifest(meeting);verify_manifest(first_manifest,meeting,"paused",1,include_notes=False)
+        first_manifest=manifest(meeting);verify_manifest(first_manifest,meeting,"paused",1,include_notes=include_notes)
         stage_pass()
         stage_begin("BREAK");time.sleep(5);assert_op(False)
         require(manifest(meeting)==first_manifest,"BREAK_JOURNAL_CHANGED");assert_offline();stage_pass()
@@ -816,9 +922,9 @@ def main():
         time.sleep(10)
         stage_begin("FINISH");assert_op(True);second_last=time.monotonic();tap("Finish meeting")
         second_release=wait_op(False);wait_status("Microphone not observed")
-        wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=False),op,startup_notice);stage_pass()
+        wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=include_notes),op,startup_notice);stage_pass()
         stage_begin("SEALED")
-        stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2,include_notes=False)
+        stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2,include_notes=include_notes)
         assert_offline();stage_pass()
         stage_begin("MEDIA")
         intervals=[(first_last-first_active,first_release-start_tap),(second_last-second_active,second_release-second_start)]
@@ -836,7 +942,7 @@ def main():
             tap("Meetings");tap("Open meeting: "+TITLE)
             selected=find("Finished local record",first_line=True)
             require("Stored locally" in selected.get("text","").splitlines(),"HISTORY_LOCAL")
-            find("Evidence 1–2 of 2")
+            find("Evidence 1–4 of 4" if include_notes else "Evidence 1–2 of 2")
             # Verify original evidence labels through per-page displayed text; no playback/export.
             seen_audio=set();seen_text=set()
             for direction in (True,False):
@@ -847,12 +953,14 @@ def main():
                         text=n.get("text","");desc=n.get("content-desc","")
                         lines=text.splitlines()
                         if lines and lines[0].startswith("Saved local audio · "):seen_audio.add(lines[0])
-                        if lines and lines[0].startswith("Saved note · "):seen_text.add("note")
-                        if lines and lines[0].startswith("Marked moment · "):seen_text.add("highlight")
+                        if lines and lines[0].startswith("Saved note · "):
+                            require(include_notes and len(lines)==2 and lines[1]==NOTE,"HISTORY_NOTE_SCOPE");seen_text.add("note")
+                        if lines and lines[0].startswith("Marked moment · "):
+                            require(include_notes and len(lines)==2 and lines[1]=="Important moment","HISTORY_HIGHLIGHT_SCOPE");seen_text.add("highlight")
                         if desc.startswith("Listen to local audio, Saved local audio, "):seen_audio.add("control:"+desc)
-                    if len([x for x in seen_audio if x.startswith("control:")])==2 and not seen_text:break
+                    if len([x for x in seen_audio if x.startswith("control:")])==2 and seen_text==({"note","highlight"} if include_notes else set()):break
                     if not scroll(tree,direction):break
-            require(len([x for x in seen_audio if x.startswith("control:")])==2 and not seen_text,"HISTORY_EVIDENCE")
+            require(len([x for x in seen_audio if x.startswith("control:")])==2 and seen_text==({"note","highlight"} if include_notes else set()),"HISTORY_EVIDENCE")
             find("Send to agent",enabled="false")
         history();stage_pass()
         stage_begin("REOPEN")
