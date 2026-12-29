@@ -25,7 +25,7 @@ public class MainActivity extends Activity {
     private static final AtomicBoolean operation=new AtomicBoolean();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout layout;private TextView status,recent;
-    private EditText title,endpoint,token,note;private CheckBox consent,share;private Button start,pause,photo,mark,saveNote,finish,saveConfig,retry,history,review,resolvePhoto;
+    private EditText title,endpoint,token,note;private CheckBox consent,share;private Button start,pause,photo,mark,saveNote,finish,saveConfig,retry,history,review,resolvePhoto,demo;
     private String pendingMeeting,pendingPhoto,exportMeeting;
     private boolean visible,refreshing;private String activeId="",activeState="",activePhotoId="";private long nextHistory=0,lastCommand=0;
     private int historyLimit=20;private List<JSONObject> meetings=Collections.emptyList();
@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
         resolvePhoto=button("Resolve pending photo locally",this::resolvePendingPhoto);
         retry=button("Retry approved deliveries",this::retryDeliveries);
         label("Recent meetings");recent=label("");history=button("Open local meeting history",this::history);
+        demo=button("Explore Living Meeting demo · no recording",()->{if(activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending&&!operation.get())startActivity(new Intent(this,LivingMeetingDemoActivity.class));});
         controls(false,false,"",false);
     }
     @Override protected void onStart(){super.onStart();visible=true;handler.post(tick);RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
@@ -70,7 +71,7 @@ public class MainActivity extends Activity {
         finish.setText(state.equals("interrupted")?"Review & keep interrupted meeting locally":"Finish meeting");
         review.setEnabled(active&&ready&&!live&&state.equals("interrupted"));
         resolvePhoto.setEnabled(active&&ready&&live&&state.equals("paused")&&!microphoneActive&&!activePhotoId.isEmpty());
-        history.setEnabled(ready&&!live);retry.setEnabled(ready);
+        history.setEnabled(ready&&!live);retry.setEnabled(ready);demo.setEnabled(ready&&!active&&!live);
     }
     /** Never parse history or block on the metadata lock on the UI thread. At most one refresh outstanding. */
     private void refresh(){
