@@ -12,17 +12,56 @@ def inside(a,b):return valid(a) and valid(b) and b[0]<=a[0]<a[2]<=b[2] and b[1]<
 def source_safe(raw,width,height):
  """Require observed API35 default display insets, not guessed bar heights."""
  need(type(raw) is str and 0<len(raw)<=2000000,"INSETS_BOUNDED")
- need(re.findall(r"(?m)^\s*Display:\s+mDisplayId=(\d+)\b.*$",raw)==["0"],"INSETS_DISPLAY")
- full=(0,0,width,height)
- need("mDisplayFrame="+f"[0,0][{width},{height}]" in raw,"INSETS_SCREEN")
- rows={}
- for line in raw.splitlines():
-  if "InsetsSource" not in line or not any("type="+k in line for k in ("statusBars","navigationBars","displayCutout","ime")):continue
-  m=re.search(r"InsetsSource:\s*\{([0-9a-fA-F]+)\s+type=(statusBars|navigationBars|displayCutout|ime)\s+frame=(\[-?\d+,-?\d+\]\[-?\d+,-?\d+\]).*?\bvisible=(true|false)\b",line)
-  need(m is not None,"INSETS_FORMAT")
-  identity,kind,b,v=m.groups(); b=box(b);need(b is not None,"INSETS_FRAME")
-  item=(kind,b,v=="true");need(identity not in rows or rows[identity]==item,"INSETS_CONFLICT");rows[identity]=item
- visible=[(k,b) for k,b,v in rows.values() if v and valid(b)]
+ # API35 AOSP InsetsState.dump uses Rect.toString for display frame,
+ # InsetsSource.dump uses Rect.toShortString and the id/type form.
+ # Scope to WindowInsetsStateController's authoritative state, not provider
+ # or window-specific historical states. No inferred or guessed insets.
+ lines=raw.splitlines()
+ displays=[i for i,l in enumerate(lines) if re.match(r"^[ ]*Display: mDisplayId=\d+\b",l)]
+ need(len(displays)==1 and re.match(r"^[ ]*Display: mDisplayId=0\b",lines[displays[0]]) is not None,"INSETS_DISPLAY")
+ controllers=[i for i,l in enumerate(lines) if l.strip()=="WindowInsetsStateController"]
+ need(len(controllers)==1 and controllers[0]>displays[0],"INSETS_CONTROLLER")
+ c=controllers[0];prefix=lines[c][:-len("WindowInsetsStateController")]
+ need(re.fullmatch(r" *",prefix) is not None,"INSETS_CONTROLLER")
+ state_prefix=prefix+" "
+ need(c+1<len(lines) and lines[c+1]==state_prefix+"InsetsState","INSETS_STATE_HEADER")
+ end=c+2
+ while end<len(lines) and lines[end].startswith(state_prefix+" "):end+=1
+ # The state dump ends before controller's Control map/provider descriptions.
+ need(end<len(lines) and lines[end]==state_prefix+"Control map:","INSETS_STATE_END")
+ state=lines[c+2:end];full=(0,0,width,height)
+ frames=[l for l in state if l.startswith(state_prefix+" mDisplayFrame=")]
+ need(len(frames)==1,"INSETS_SCREEN_MISSING_OR_DUPLICATE")
+ need(re.fullmatch(r" *mDisplayFrame=Rect\(-?\d+, -?\d+ - -?\d+, -?\d+\)",frames[0]) is not None,"INSETS_SCREEN_FORMAT")
+ need(frames==[state_prefix+f" mDisplayFrame=Rect(0, 0 - {width}, {height})"],"INSETS_SCREEN")
+ rows={};source_prefix=state_prefix+"  InsetsSource "
+ short=r"\[-?\d+,-?\d+\]\[-?\d+,-?\d+\]"
+ long=r"Rect\(-?\d+, -?\d+ - -?\d+, -?\d+\)"
+ bounds=r"(?:null|\[(?:"+long+r"(?:, "+long+r")*)?\])"
+ pattern=r"InsetsSource id=([0-9a-f]{1,8}) type=([A-Za-z]+) frame=("+short+r")(?: visibleFrame=("+short+r"))? visible=(true|false) flags=[A-Z_|]* sideHint=(?:NONE|LEFT|TOP|RIGHT|BOTTOM|UNKNOWN:-?\d+) boundingRects="+bounds
+ for line in state:
+  if not line.strip().startswith("InsetsSource"):continue
+  need(line.startswith(source_prefix),"INSETS_SOURCE_ROW")
+  m=re.fullmatch(pattern,line[len(state_prefix)+2:])
+  need(m is not None,"INSETS_SOURCE_ROW")
+  identity,kind,frame,visible_frame,v=m.groups();b=box(frame)
+  need(b is not None and identity not in rows,"INSETS_CONFLICT")
+  occluding={"statusBars","navigationBars","displayCutout","ime","captionBar","windowDecor","systemOverlays"}
+  non_occluding={"systemGestures","mandatorySystemGestures","tappableElement"}
+  need(kind in occluding|non_occluding,"INSETS_FORMAT")
+  # Rect permits empty or inverted coordinates. Do not interpret an inverted
+  # rect as no obstruction. Empty geometry is admissible only when hidden
+  # or representing a non-occluding system gesture/tappable source.
+  need(b[0]<=b[2] and b[1]<=b[3],"INSETS_FRAME")
+  if v=="true" and kind in occluding:need(valid(b),"INSETS_FRAME")
+  if visible_frame is not None:
+   visible_box=box(visible_frame)
+   need(visible_box is not None and visible_box[0]<=visible_box[2] and visible_box[1]<=visible_box[3],"INSETS_FRAME")
+   if v=="true" and kind in occluding:need(valid(visible_box) and inside(visible_box,b),"INSETS_FRAME")
+  if kind in {"captionBar","windowDecor","systemOverlays"} and v=="true":
+   raise Hold("INSETS_NONEDGE")
+  rows[identity]=(kind,b,v=="true")
+ visible=[(k,b) for k,b,v in rows.values() if k in {"statusBars","navigationBars","displayCutout","ime"} and v and valid(b)]
  need({"statusBars","navigationBars"}<={k for k,_ in visible},"INSETS_BARS_MISSING")
  l,t,r,b=full
  for kind,fr in visible:
