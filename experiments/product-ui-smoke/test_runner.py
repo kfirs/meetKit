@@ -58,6 +58,39 @@ class RunnerTest(unittest.TestCase):
         pins=lambda s:set(re.findall(r"^download (https://\S+).*?\b([0-9a-f]{40})\b",s,re.M))
         self.assertEqual(len(pins(outer)),6);self.assertEqual(pins(outer),pins(lab))
 
+    def test_pillow_preflight_pinned_official_package_and_distinct_failure(self):
+        src=ROOT/"pillow_preflight.sh"
+        runner=(ROOT/"ci-product-ui-once.sh").read_text()
+        self.assertIn("fixture_python=/usr/bin/python3",runner)
+        self.assertIn('"$fixture_python" -I "$repo/android/tests/local_media_fixture.py"',runner)
+        self.assertIn('"$fixture_python" "$ns"',runner)
+        self.assertLess(runner.index('pillow_setup_host "$base/pillow-ubuntu.sources"'),runner.index('sudo ip netns add'))
+        script=r"""
+set -euo pipefail
+source "$1"
+scenario=$2
+decoder_write_official_source(){ [[ "$scenario" != source_bad ]]; }
+decoder_update(){ [[ "$scenario" != update_bad ]]; }
+timeout(){
+  case "$*" in
+    *'policy python3-pil') printf '  Candidate: 10.2.0-1ubuntu1.8\n';;
+    *'madison python3-pil') if [[ "$scenario" == foreign ]];then printf 'python3-pil | 10.2.0-1ubuntu1.8 | https://example.invalid/ubuntu noble/main amd64 Packages\n';else printf 'python3-pil | 10.2.0-1ubuntu1.8 | https://archive.ubuntu.com/ubuntu/ noble-updates/main amd64 Packages\n';fi;;
+    *'dpkg-query -W'*) if [[ "$scenario" == verify_bad ]];then return 1;fi; printf 'install ok installed\t10.2.0-1ubuntu1.8';;
+    *'dpkg-query -S'*) printf 'python3-pil: /usr/lib/python3/dist-packages/PIL/Image.py';;
+    *'/usr/bin/python3 -I'*) return 0;;
+    *'install python3-pil=10.2.0-1ubuntu1.8'*) [[ "$scenario" != install_bad ]];;
+    *) return 9;;
+  esac
+}
+pillow_setup_host "/fixture/official.sources"
+"""
+        for scenario,marker in (("good","PILLOW_READY:10.2.0-1ubuntu1.8"),("foreign","HOLD_PILLOW_METADATA"),("source_bad","HOLD_PILLOW_SOURCE"),("update_bad","HOLD_PILLOW_UPDATE"),("verify_bad","HOLD_PILLOW_VERIFY")):
+            with self.subTest(scenario=scenario):
+                r=subprocess.run(["bash","-c",script,"_",str(src),scenario],capture_output=True,text=True,timeout=5)
+                self.assertEqual(r.returncode==0,scenario=="good")
+                self.assertIn("PRODUCT_UI:"+marker,r.stdout)
+                self.assertEqual(r.stderr,"")
+
     def test_observed_receipt_exact_sequence(self):
         from observed_receipt import receipts,STAGES,PROOFS
         import json

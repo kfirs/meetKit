@@ -597,6 +597,27 @@ def verify_manifest(data,meeting,state,expected_audio,*,include_notes=True):
         require(i.get("filename")==i["id"]+".m4a" and i.get("mime")=="audio/mp4" and type(i.get("size_bytes")) is int and 0<i["size_bytes"]<=MAX_SEGMENT and isinstance(i.get("sha256"),str) and SHA_RE.fullmatch(i["sha256"]),"MEDIA_METADATA")
     return audio
 
+def verify_history_timing(raw, text):
+    """Compare displayed wall elapsed with the exact validated journal bytes."""
+    try:
+        stored=json.loads(raw)
+        require(isinstance(stored,dict),"HISTORY_JOURNAL")
+        expected=(datetime.fromisoformat(stored["ended_at"].replace("Z","+00:00"))-datetime.fromisoformat(stored["started_at"].replace("Z","+00:00"))).total_seconds()
+    except (KeyError,ValueError,UnicodeError,TypeError,AttributeError):
+        raise Hold("HISTORY_JOURNAL_TIMING") from None
+    lines=text.splitlines()
+    require("Stored locally" in lines,"HISTORY_LOCAL")
+    started=[x for x in lines if x.startswith("Started: ")]
+    finished=[x for x in lines if x.startswith("Finished: ")]
+    require(len(started)==len(finished)==1 and all("Time not verified" not in x and not x.endswith("Z") for x in started+finished),"HISTORY_LOCAL_TIME")
+    elapsed=[x for x in lines if x.startswith("Elapsed: ")]
+    require(len(elapsed)==1,"HISTORY_ELAPSED")
+    m=re.fullmatch(r"Elapsed: (?:(\d+)h )?(?:(\d+)m )?(\d+)s \(includes breaks\)",elapsed[0])
+    require(m is not None,"HISTORY_ELAPSED")
+    actual=int(m.group(1) or 0)*3600+int(m.group(2) or 0)*60+int(m.group(3))
+    require(expected>=0 and abs(actual-expected)<=1.001,"HISTORY_ELAPSED")
+    return True
+
 MAX_PCM=180*44100*2+8192
 MAX_PROBE=2*1024*1024
 
@@ -1111,18 +1132,7 @@ def main():
         def history():
             tap("Meetings");tap("Open meeting: "+TITLE)
             selected=find("Finished local record",first_line=True)
-            lines=selected.get("text","").splitlines()
-            require("Stored locally" in lines,"HISTORY_LOCAL")
-            started=[x for x in lines if x.startswith("Started: ")]
-            finished=[x for x in lines if x.startswith("Finished: ")]
-            require(len(started)==len(finished)==1 and all("Time not verified" not in x and not x.endswith("Z") for x in started+finished),"HISTORY_LOCAL_TIME")
-            elapsed=[x for x in lines if x.startswith("Elapsed: ")]
-            require(len(elapsed)==1,"HISTORY_ELAPSED")
-            m=re.fullmatch(r"Elapsed: (?:(\d+)h )?(?:(\d+)m )?(\d+)s \(includes breaks\)",elapsed[0])
-            require(m is not None,"HISTORY_ELAPSED")
-            expected=(datetime.fromisoformat(stored["ended_at"].replace("Z","+00:00"))-datetime.fromisoformat(stored["started_at"].replace("Z","+00:00"))).total_seconds()
-            actual=int(m.group(1) or 0)*3600+int(m.group(2) or 0)*60+int(m.group(3))
-            require(expected>=0 and abs(actual-expected)<=1.001,"HISTORY_ELAPSED")
+            verify_history_timing(stored,selected.get("text",""))
             find("Evidence 1–4 of 4" if include_notes else "Evidence 1–2 of 2")
             # Verify original evidence labels through per-page displayed text; no playback/export.
             seen_audio=set();seen_text=set()

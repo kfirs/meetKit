@@ -17,6 +17,14 @@ def journal(state="finished"):
 def manifest(j):return json.dumps(j).encode()
 
 class ProductCaptureHostTests(unittest.TestCase):
+ def test_history_timing_uses_raw_sealed_bytes(self):
+  from product_capture_smoke import verify_history_timing
+  raw=manifest(dict(journal(),started_at="2026-12-29T11:58:43.300Z",ended_at="2026-12-29T12:00:00.700Z"))
+  text="Finished local record\nStarted: Dec 29, 2026, 11:58 AM\nFinished: Dec 29, 2026, 12:00 PM\nElapsed: 1m 17s (includes breaks)\nStored locally"
+  self.assertTrue(verify_history_timing(raw,text))
+  for bad in (text.replace("1m 17s","1m 16s"),text.replace(" (includes breaks)",""),text.replace("Stored locally","Uploaded"),text.replace("Dec 29, 2026, 11:58 AM","Time not verified")):
+   with self.assertRaises(Hold):verify_history_timing(raw,bad)
+  with self.assertRaisesRegex(Hold,"HISTORY_JOURNAL_TIMING"):verify_history_timing(b"{}",text)
  def test_exact_action_scope_and_bounds(self):
   root=ET.Element("root")
   button=ET.SubElement(root,"node",{"package":PACKAGE,"text":"Start meeting","clickable":"true","enabled":"true","bounds":"[0,100][600,220]"})
