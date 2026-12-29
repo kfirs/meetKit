@@ -359,6 +359,10 @@ class CaptureHandoffCoordinator:
             self._capabilities[key] = fixed
             return fixed
 
+    def _capture_capability_for_route(self, owner, meeting_id, config_id):
+        """Ordinary per-configuration capability ceiling (unchanged)."""
+        return self._capabilities.get((owner.owner_id, config_id))
+
     def _route(self, owner, meeting_id, config_id, scopes, *, allow_select=False):
         if not isinstance(owner, Actor) or owner.role is not Role.OWNER:
             reject("owner_required")
@@ -369,7 +373,7 @@ class CaptureHandoffCoordinator:
                 reject("report_consent_not_capture_authority")
             if v.route.origin is Origin.AGENT and v.route.selected_config_id != config_id:
                 reject("initiating_destination_frozen")
-            cap = self._capabilities.get((owner.owner_id, config_id))
+            cap = self._capture_capability_for_route(owner, meeting_id, config_id)
             if cap is None or not set(scopes) <= set(cap.scopes):
                 reject("capture_capability_or_route_unavailable")
             if v.route.selected_config_id != config_id and allow_select:
