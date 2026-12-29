@@ -10,9 +10,6 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import java.io.*;
 import java.util.Objects;
-import java.util.HashMap;
-import java.util.Map;
-import org.json.JSONObject;
 import java.util.concurrent.Executor;
 
 /**
@@ -30,7 +27,7 @@ final class AndroidCanonicalCompanion implements CanonicalCaptureLifecycle.Camer
     private final Context context;private final NativeTimeline.Clock clock;private final Executor worker;
     private final Handler main=new Handler(Looper.getMainLooper());private volatile Launcher launcher;private volatile Completion completion;
     private CanonicalCaptureLifecycle lifecycle;private Pending pending;
-    private final Map<String,CanonicalPhotoStaging.RetentionTicket> neverExposed=new HashMap<>();
+    private final SelectedMeetingCompanion.RetentionRegistry retention=new SelectedMeetingCompanion.RetentionRegistry();
     private static final class Pending{
         final CanonicalCaptureLifecycle.Photo ticket;final CanonicalPhotoStaging.RetentionTicket retention;final File stage;final Uri uri;final int code;boolean resultAccepted;
         Pending(CanonicalCaptureLifecycle.Photo ticket,CanonicalPhotoStaging.RetentionTicket retention,Uri uri,int code){this.ticket=ticket;this.retention=retention;this.stage=retention.file;this.uri=uri;this.code=code;}
@@ -54,25 +51,8 @@ final class AndroidCanonicalCompanion implements CanonicalCaptureLifecycle.Camer
     @Override public void preflight(String meeting)throws Exception{
         CanonicalPhotoStaging.admit(lifecycle.companionMediaRoot(),File::getUsableSpace);
     }
-    private static String key(String meeting,String photo){return meeting+":"+photo;}
-    private synchronized boolean proof(String meeting,String photo){
-        CanonicalPhotoStaging.RetentionTicket p=neverExposed.get(key(meeting,photo));return p!=null&&p.cleanupAvailable();
-    }
-    /** Worker only, explicit owner-selected meeting. Results contain IDs and bounded metadata, never paths. */
-    JSONObject reviewStages(String meeting,int beforeSequence,boolean ownerForeground,boolean ownerSelected)throws Exception{
-        if(!ownerForeground||!ownerSelected)throw new IOException("camera_review_requires_owner");
-        return CanonicalStageReview.page(lifecycle.companionMediaRoot(),meeting,lifecycle.companionView(meeting),beforeSequence,this::proof);
-    }
-    JSONObject reviewStage(String meeting,String photo,boolean ownerForeground,boolean ownerSelected)throws Exception{
-        if(!ownerForeground||!ownerSelected)throw new IOException("camera_review_requires_owner");
-        return CanonicalStageReview.selected(lifecycle.companionMediaRoot(),meeting,photo,lifecycle.companionView(meeting),this::proof);
-    }
-    synchronized void cleanupStage(String meeting,String photo,boolean ownerForeground,boolean ownerSelected,boolean ownerConfirmed)throws Exception{
-        if(!ownerConfirmed||!reviewStage(meeting,photo,ownerForeground,ownerSelected).getBoolean("cleanup_available"))throw new IOException("camera_cleanup_unavailable");
-        CanonicalPhotoStaging.RetentionTicket p=neverExposed.get(key(meeting,photo));
-        if(p==null||!p.file.equals(CanonicalPhotoStaging.stage(lifecycle.companionMediaRoot(),meeting,photo)))throw new IOException("camera_cleanup_unavailable");
-        p.cleanup(true);neverExposed.remove(key(meeting,photo));
-    }
+    /** Worker-only selected adapter with live, non-persisted proof. No hardware is invoked. */
+    SelectedMeetingCompanion selectedMeetingAdapter(){return lifecycle.selectedMeetingAdapter(retention);}
     @Override public synchronized void request(CanonicalCaptureLifecycle.Photo ticket)throws Exception{
         if(lifecycle==null||pending!=null)throw new IOException("camera_unavailable");
         preflight(ticket.meeting);int code=nextCode();CanonicalPhotoStaging.RetentionTicket stage=CanonicalPhotoStaging.allocateTicket(ticket.file,ticket.photo);
@@ -134,7 +114,7 @@ final class AndroidCanonicalCompanion implements CanonicalCaptureLifecycle.Camer
                 if(empty){
                     p.retention.afterCanceled();
                     // Only never-registered in-process tickets can become eligible.
-                    synchronized(this){if(p.retention.cleanupAvailable()&&neverExposed.size()<CanonicalPhotoStaging.MAX_STAGES)neverExposed.put(key(p.ticket.meeting,p.ticket.photo),p.retention);}
+                    retention.recordCanceled(p.ticket.meeting,p.ticket.photo,p.retention);
                 }
                 // A canceled empty stage can still receive bytes through an open
                 // external FD. Retain it, even if the journal records cancellation.

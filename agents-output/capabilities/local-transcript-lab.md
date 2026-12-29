@@ -14,6 +14,7 @@ Source-only optional post-seal lab; no registered app, microphone, inference by 
 - `AndroidPinnedHebrewAsr` fixed optional Sherpa ABI verifies exact model asset receipts first, one stream and continuous approximate start-only token times. No invented ends or wall clock across breaks. Real JNI/model/MediaCodec not qualified.
 - `LocalTranscriptVersions` stores app-private no-backup exact immutable READY version/digest only after whole result and final authority check, no partial content. Exclusive lock, explicit abandoned/retry, safe failure/cancel, no automatic processing. No external transfer grant or agent notification.
 
+- The installed-pack bridge holds a verified private model lease throughout the injected engine lifetime, checks exact owner and saved Hebrew at each authority boundary, and reuses durable job processing. Only host fixture injection is implemented; real app runtime is absent, explicitly unavailable and never activated. No fake native transcript, real audio selection or automatic fallback.
 - Durable owner-authorized metadata-only progress and exact-attempt cancellation/retry; manual language choice is saved locally, but all real-app modes remain unavailable until separately qualified. No automatic model download.
 
 # Open these files
@@ -26,6 +27,9 @@ Source-only optional post-seal lab; no registered app, microphone, inference by 
 - `android/app/src/main/java/com/inpersonmeetkit/app/OfflineProcessingOptions.java`
 - `android/tests/OfflineProcessingJobTest.java`
 - `android/OFFLINE_PROCESSING_JOB.md`
+- `android/app/src/main/java/com/inpersonmeetkit/app/LocalInstalledHebrewJob.java`
+- `android/tests/LocalInstalledHebrewJobTest.java`
+- `android/INSTALLED_HEBREW_JOB.md`
 
 # Related
 

@@ -576,12 +576,14 @@ class AgentRoutingStore:
             return RoutingView(route, "Send back to agent" if route.origin is Origin.AGENT else "Send to agent",
                                config, self._connection(owner.owner_id, route, config))
 
-    def select_agent(self, owner: Actor, meeting_id: str, config_id: str | None) -> MeetingRoute:
+    def select_agent(self, owner: Actor, meeting_id: str, config_id: str | None, *, expected_config_id=...) -> MeetingRoute:
         """Explicit local selection before consent; cannot retarget agent-origin."""
         _role(owner, Role.OWNER)
         _id(meeting_id)
         with self._tx():
             route = self._get_route(owner.owner_id, meeting_id)
+            if expected_config_id is not ... and route.selected_config_id!=expected_config_id:
+                raise RoutingError("meeting selection changed")
             if route.origin is Origin.AGENT or route.consent_id is not None:
                 if route.selected_config_id == config_id:
                     return route

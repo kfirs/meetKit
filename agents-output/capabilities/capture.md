@@ -6,7 +6,7 @@ description: "Deliberately record microphone audio, photos and notes into an app
 
 # Overview
 
-Actual product navigation organizes existing explicit-consent capture, previous local meetings and separate private server/agent settings; unavailable canonical owner and verified agent returns are explicitly labeled. Settings stores explicitly saved display-name and language preferences on device, separate from server setup; history action eligibility is unavailable without verified agent auth. A native Android foreground service captures segmented AAC audio. The meeting UI starts, pauses/resumes, finishes, adds a photo, quick note or highlight, and requires explicit participant consent. An approved upload destination is optional per session.
+Actual product navigation organizes existing explicit-consent capture, previous local meetings and separate private server/agent settings; unavailable canonical owner and verified agent returns are explicitly labeled. Settings stores explicitly saved display-name and language preferences on device, separate from server setup; history action eligibility is unavailable without verified agent auth. Selected finished legacy history opens a dedicated details panel with 10-entry evidence pages, saved/missing/unverified media metadata, explicit refresh/back and unavailable transcript/return. No selected media bytes fetched before a deliberate evidence action; exact selected record and file metadata rechecked. A native Android foreground service captures segmented AAC audio. The meeting UI starts, pauses/resumes, finishes, adds a photo, quick note or highlight, and requires explicit participant consent. An approved upload destination is optional per session.
 
 # Interfaces and data
 
@@ -32,6 +32,10 @@ Actual product navigation organizes existing explicit-consent capture, previous 
 - `android/app/src/main/java/com/inpersonmeetkit/app/ProductPreferences.java`
 - `android/tests/ProductPreferencesTest.java`
 - `android/tests/product_settings_smoke.py`
+- `android/app/src/main/java/com/inpersonmeetkit/app/LegacySelectedMeeting.java`
+- `android/tests/LegacySelectedMeetingTest.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/SelectedMediaFence.java`
+- `android/tests/SelectedMediaFenceTest.java`
 - `android/LIVING_PRODUCT_UI.md`
 - `android/app/src/main/java/com/inpersonmeetkit/app/CaptureService.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/MeetingStore.java`

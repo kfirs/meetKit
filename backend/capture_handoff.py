@@ -21,7 +21,7 @@ from .agent_routing import AgentRoutingStore, ConnectionState, InitiatingProof, 
 from .control_protocol import Action, Actor, CaptureState, Status, Role
 from .control_store import DurableControlStore
 from . import event_journal as journal
-from .capture_ready import CAPTURE_SCOPES, CaptureGrant, CaptureReadyReceipt, CaptureReadyStore
+from .capture_ready import CAPTURE_SCOPES, MAX_ITEMS, CaptureGrant, CaptureReadyReceipt, CaptureReadyStore
 from .capture_returns import CaptureReturnStore, InsightsPayload
 from .capture_transcript import TranscriptRef, read_selected_transcript
 
@@ -422,7 +422,7 @@ class CaptureHandoffCoordinator:
         """Ordinary per-configuration capability ceiling (unchanged)."""
         return self._capabilities.get((owner.owner_id, config_id))
 
-    def _route(self, owner, meeting_id, config_id, scopes, *, allow_select=False):
+    def _route(self, owner, meeting_id, config_id, scopes, *, allow_select=False, defer_select=False):
         if not isinstance(owner, Actor) or owner.role is not Role.OWNER:
             reject("owner_required")
         scopes = _capture_scopes(scopes)
@@ -441,6 +441,10 @@ class CaptureHandoffCoordinator:
                 candidate = next((a for a in self.routing.list_agents(owner) if a.config_id == config_id), None)
                 if candidate is None or candidate.revoked or not candidate.available:
                     reject("capture_capability_or_route_unavailable")
+                if defer_select:
+                    # Prospective ordinary-owner route: validate current candidate
+                    # without persisting it until canonical journal CAS succeeds.
+                    return v.route,candidate,None
                 self.routing.select_agent(owner, meeting_id, config_id)
                 v = self.routing.view(owner, meeting_id)
             config = v.selected_agent
@@ -609,7 +613,66 @@ class CaptureHandoffCoordinator:
         return self._prepare(owner, meeting_id, config_id, scopes, item_ids, owner_approved,
                              finish_command_id, mode="manual",transcript=transcript)
 
-    def _prepare(self, owner, meeting_id, config_id, scopes, item_ids, owner_approved, finish_command_id, *, mode, transcript=None):
+    def owner_prepare_transcript(self, owner: Actor, meeting_id: str, *, config_id: str,
+                                 expected_revision: int, transcript: TranscriptRef,
+                                 photo_ids: tuple[str,...], note_ids: tuple[str,...],
+                                 confirmed: bool, finish_command_id: str | None=None):
+        """Exact explicit synthetic owner SEND, not proof of real device consent.
+
+        Only transcript plus explicitly chosen photo/note IDs; this surface
+        cannot authorize original audio or implicit configured-agent fallback.
+        """
+        if (not isinstance(owner,Actor) or owner.role is not Role.OWNER or confirmed is not True or
+            not isinstance(transcript,TranscriptRef) or type(expected_revision) is not int):reject("explicit_transcript_selection_required")
+        with self._lock:
+            try:
+                route=self.routing.view(owner,meeting_id).route
+                if route.origin is Origin.OWNER and finish_command_id is not None:reject("unexpected_control_finish")
+                _,view,manifest=self._seal(owner,route,None,"manual")
+                if (manifest["sealed_revision"],view["sealed_digest"])!=(transcript.sealed_revision,transcript.sealed_digest):
+                    reject("capture_seal_changed")
+                photo_set={x["media_id"] for x in manifest["photos"]}
+                note_set={x["item_id"] for x in manifest["notes"]}
+                for values,known in ((photo_ids,photo_set),(note_ids,note_set)):
+                    if type(values) is not tuple or tuple(sorted(set(values)))!=values or not set(values)<=known:
+                        reject("capture_artifact_scope_denied")
+                scopes=tuple(sorted({"capture_manifest","capture_transcript"}|
+                    ({"capture_photo"} if photo_ids else set())|({"capture_note"} if note_ids else set())))
+                ids=tuple(sorted((transcript.version_id,*photo_ids,*note_ids)))
+                if len(ids)>MAX_ITEMS or len(set(ids))!=len(ids):reject("capture_artifact_scope_denied")
+                prior=self._by_meeting.get((owner.owner_id,meeting_id))
+                if prior is None:
+                    if view["revision"]!=expected_revision or view["transfer_state"]!="local_only":reject("capture_revision_changed")
+                elif prior.consent.revision!=expected_revision+1:
+                    reject("capture_revision_changed")
+                # Check immutable artifact before any route selection could mutate.
+                self._verify_items(manifest,scopes,ids,transcript)
+                d=self._prepare(owner,meeting_id,config_id,scopes,ids,True,finish_command_id,
+                                mode="manual",transcript=transcript,expected_revision=expected_revision)
+                return d,scopes,ids
+            except CaptureHandoffRejected:raise
+            except Exception:reject("owner_transcript_request_denied")
+
+    def owner_cancel_transcript(self,owner:Actor,correlation_id:str,*,sealed_revision:int,sealed_digest:str,confirmed:bool):
+        """Cancel an exact pending synthetic transfer, never undisclose bytes."""
+        if not isinstance(owner,Actor) or owner.role is not Role.OWNER or confirmed is not True:
+            reject("explicit_owner_cancel_required")
+        with self._lock:
+            s=self._by_event.get((owner.owner_id,correlation_id))
+            if not s or s.grant.transcript is None or (s.grant.sealed_revision,s.grant.sealed_digest)!=(sealed_revision,sealed_digest):
+                reject("capture_correlation_denied")
+            self._owner_session_not_deleted(owner,s)
+            _,view=self._journal_view(owner,self.routing.view(owner,s.grant.meeting_id).route)
+            # Exact same-process retry after canonical revoke: no new event.
+            if view["transfer_state"]=="revoked":
+                s.phase=Phase.BLOCKED
+                return self._state(s)
+            self._expire(s)
+            if s.phase in _TERMINAL:reject("capture_handoff_terminal")
+            self.revoke_capture_consent(owner,s.grant.meeting_id)
+            return self.status(owner,correlation_id)
+
+    def _prepare(self, owner, meeting_id, config_id, scopes, item_ids, owner_approved, finish_command_id, *, mode, transcript=None, expected_revision=None):
         if not isinstance(owner, Actor) or owner.role is not Role.OWNER or owner_approved is not True:
             reject("explicit_capture_artifact_approval_required")
         scopes = _capture_scopes(scopes)
@@ -631,17 +694,25 @@ class CaptureHandoffCoordinator:
             consent = self._consents.get(key)
             if mode == "manual" and consent is not None:
                 reject("manual_cannot_retarget_auto")
-            route, config, binding = self._route(owner, meeting_id, config_id, scopes, allow_select=mode == "manual")
+            deferred=expected_revision is not None and mode=="manual"
+            route, config, binding = self._route(owner, meeting_id, config_id, scopes,
+                allow_select=mode=="manual",defer_select=deferred)
             self._finish(binding, finish_command_id, fresh=True)
             context, view, manifest = self._seal(owner, route, consent, mode)
             if view["transfer_state"] != "local_only" or view["delivery_selection"] is not None:
                 reject("capture_transfer_requires_reconciliation")
+            if expected_revision is not None and view["revision"]!=expected_revision:reject("capture_revision_changed")
             self._verify_items(manifest, scopes, item_ids,transcript)
             try:
                 grant = CaptureGrant(context.tenant_id, meeting_id, context.capture_source_id,
                                      manifest["sealed_revision"], view["sealed_digest"], view["transfer_generation"]+1,
                                      config_id, scopes, item_ids,transcript)
-                self._route(owner, meeting_id, config_id, scopes)
+                if deferred:
+                    checked, candidate, _ = self._route(owner,meeting_id,config_id,scopes,allow_select=True,defer_select=True)
+                    if checked.selected_config_id!=route.selected_config_id or candidate.principal_id!=config.principal_id:
+                        reject("capture_destination_changed")
+                else:
+                    self._route(owner, meeting_id, config_id, scopes)
                 event = {"schema_version":1, "tenant_id": context.tenant_id, "meeting_id": meeting_id,
                          "event_id": str(uuid4()), "sequence": view["revision"]+1,
                          "expected_revision": view["revision"],
@@ -652,6 +723,10 @@ class CaptureHandoffCoordinator:
                          "payload":{"sealed_revision":grant.sealed_revision,"manifest_digest":grant.sealed_digest,
                                     "destination_id":grant.destination_id,"scopes":list(grant.scopes),"approved":True}}
                 receipt = self._journal.append(context, event, view["revision"], str(uuid4()))
+                if deferred and route.selected_config_id!=config_id:
+                    # Journal CAS won. Routing store remains separate; never
+                    # overwrite concurrent selection or emit an outbox on conflict.
+                    self.routing.select_agent(owner,meeting_id,config_id,expected_config_id=route.selected_config_id)
                 if mode == "manual":
                     consent = CaptureConsent(owner.owner_id, meeting_id, route.device_id, config_id,
                                              config.principal_id, scopes, mode, receipt["event_id"],

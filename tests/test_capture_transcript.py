@@ -28,8 +28,8 @@ class TranscriptTests(fixture.ClientJourneyTests):
         self.credentials+= (TestCredential(self.actors["transcript"],self.tokens["transcript"]),)
         self.scopes=("capture_manifest","capture_photo","capture_transcript")
         self.coord.configure_capture_capability(self.owner,self.cfg.config_id,scopes=self.scopes,capability_confirmed=True)
-    def source(self):
-        self.assemble(agent_origin=False)
+    def source(self,agent_origin=False):
+        self.source_finish=self.assemble(agent_origin=agent_origin,auto_consent=False)
         v=self.journal.project(self.ctx,self.mid);m=v["sealed_manifest"];e=m["segments"][0]
         segment={k:e[k] for k in ("segment_id","media_id","sha256","size_bytes","duration_ms","active_start_ms")}
         segment.update(clock_epoch=e["epoch"],observed_clock_start_ms=e["start_ms"],observed_clock_end_ms=e["end_ms"],selected_pcm_start_sample=0,selected_pcm_end_sample=e["duration_ms"]*16)

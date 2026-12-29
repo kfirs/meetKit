@@ -118,7 +118,7 @@ class CaptureOnlyJourneyTests(unittest.TestCase):
         slot=self.retention.reserve(self.mid,iid,role,expected_bytes=len(data),expected_sha=sha(data))
         self.retention.write_synthetic(self.mid,iid,role,data);self.slots.append(slot)
 
-    def assemble(self,*,agent_origin=True):
+    def assemble(self,*,agent_origin=True,auto_consent=True):
         if agent_origin:
             command=self.command("START_REQUEST",None,0,"RECORDING",1,True)
             route=self.coord.start_agent_route(self.owner,self.device,self.agent,start_command_id=command,capture_confirmed=True)
@@ -127,7 +127,7 @@ class CaptureOnlyJourneyTests(unittest.TestCase):
         self.push("meeting_created",{"title":"PRIVATE_SYNTHETIC_TITLE"},0,ref=None)
         self.retention.enroll(self.mid)
         self.push("consent_confirmed",{"consent_id":self.consent,"participant_consent_confirmed":True},1)
-        if agent_origin:
+        if agent_origin and auto_consent:
             event=self.event("sharing_selected",{"mode":"selected_agent","destination_id":self.agent_config.config_id,"scopes":list(CAPTURE_SCOPES)},2)
             self.coord.confirm_auto_capture(self.owner,self.mid,config_id=self.agent_config.config_id,scopes=CAPTURE_SCOPES,sharing_event=event,idempotency_key=uid(),consent_confirmed=True);self.rev+=1
         seg=uid();self.push("segment_opened",{"segment_id":seg,"media_id":self.audio},3)

@@ -57,6 +57,7 @@ final class CanonicalCaptureLifecycle {
     void verifyRuntimePath()throws IOException{runtimeKey();}
     File companionMediaRoot()throws IOException{onWorker();runtimeKey();return privateRoot;}
     JSONObject companionView(String meeting)throws Exception{onWorker();return store.readView(id(meeting));}
+    SelectedMeetingCompanion selectedMeetingAdapter(SelectedMeetingCompanion.RetentionRegistry retention){onWorker();return new SelectedMeetingCompanion(store,worker,retention,File::getUsableSpace);}
     private void claimRuntime(String meeting)throws IOException{id(meeting);synchronized(RUNTIMES){String key=runtimeKey();CanonicalCaptureLifecycle existing=RUNTIMES.get(key);require(existing==null||(existing==this&&meeting.equals(runtimeMeeting)),"capture_runtime_busy");runtimeMeeting=meeting;RUNTIMES.put(key,this);}}
     private void requireRuntime(String meeting)throws IOException{synchronized(RUNTIMES){require(RUNTIMES.get(privateRoot.getAbsolutePath())==this&&meeting.equals(runtimeMeeting),"capture_runtime_conflict");}}
     private void releaseRuntime(String meeting)throws IOException{synchronized(RUNTIMES){requireRuntime(meeting);RUNTIMES.remove(privateRoot.getAbsolutePath());runtimeMeeting=null;}}

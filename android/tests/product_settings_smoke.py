@@ -4,6 +4,7 @@ Never installs, grants permissions, checks capture consent or authorizes upload.
 Prepare narrow/RTL/large-font profiles in separate disposable emulators.
 """
 import argparse
+import json
 import re
 import subprocess
 import time
@@ -71,6 +72,34 @@ def main():
         reveal("No finished meetings in the loaded local list.",True)
         tap("Refresh local meetings")
         reveal("No finished meetings in the loaded local list.",True)
+        # Create only a bounded synthetic notes-only legacy manifest in this
+        # confirmed empty disposable debug app. No media, credentials, or upload.
+        fixture_id="9f564a10-46bc-4cde-8ce1-004aa0000001"
+        timestamp="2026-12-29T10:00:00Z"
+        fixture={"meeting_id":fixture_id,"title":"Synthetic prior meeting","state":"finished",
+                 "started_at":timestamp,"ended_at":timestamp,"consent":True,
+                 "automatic_upload":False,"delivery":"local","endpoint":"","token_key":"",
+                 "items":[{"id":f"9f564a10-46bc-4cde-8ce1-004aa000{i:04d}","kind":"note",
+                           "captured_at":timestamp,"text":f"Synthetic note {i}"} for i in range(1,13)]}
+        folder="files/meetings/"+fixture_id
+        sh("run-as",PACKAGE,"mkdir",folder) # MUST fail if fixture already exists
+        subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],
+                       input=json.dumps(fixture).encode(),check=True,timeout=15)
+        tap("Refresh local meetings")
+        reveal("Synthetic prior meeting")
+        tap("Open meeting: Synthetic prior meeting")
+        reveal("Finished local record",True)
+        reveal("Evidence 1–10 of 12",True)
+        reveal("Synthetic note 1",True)
+        tap("Next evidence page")
+        reveal("Evidence 11–12 of 12",True)
+        reveal("Synthetic note 12",True)
+        reveal("Unavailable — no verified transcript for this legacy record.",True)
+        assert reveal("Send to agent").get("enabled")=="false"
+        tap("Refresh selected meeting")
+        reveal("Synthetic prior meeting")
+        tap("Back to previous meetings")
+        reveal("Synthetic prior meeting")
         tap("Settings · Agents")
         type_text("Add agent display name","FixtureAgent")
         tap("Add named agent");tap("Preferred agent");tap("FixtureAgent")

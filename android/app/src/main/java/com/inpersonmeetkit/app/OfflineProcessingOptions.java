@@ -12,7 +12,8 @@ final class OfflineProcessingOptions {
         if(selected!=null)validateLanguage(selected);
         JSONArray choices=new JSONArray();
         choices.put(new JSONObject().put("language","he").put("label","Hebrew").put("model_revision",MODEL_REVISION)
-                .put("state","device_and_app_qualification_required").put("start_available",false));
+                .put("state","device_and_app_qualification_required").put("runtime_available",false)
+                .put("runtime_status",LocalInstalledHebrewJob.availability("he").getString("state")).put("start_available",false));
         choices.put(new JSONObject().put("language","en").put("label","English").put("state","unqualified_model").put("start_available",false));
         choices.put(new JSONObject().put("language","mixed").put("label","Mixed Hebrew / English").put("state","unqualified_model").put("start_available",false));
         return new JSONObject().put("selected_language",selected==null?JSONObject.NULL:selected).put("choices",choices)

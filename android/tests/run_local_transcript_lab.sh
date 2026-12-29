@@ -6,8 +6,13 @@ cd "$(dirname "$0")/../.."
 pkg=android/app/src/main/java/com/inpersonmeetkit/app
 out=$(mktemp -d);trap 'rm -rf -- "$out"' EXIT
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -proc:none -warn:none -classpath "$JSON_JAR" -d "$out/host" \
- "$pkg/NativeTimeline.java" "$pkg/SealedAacPcm.java" "$pkg/LocalTranscriptLab.java" "$pkg/LocalTranscriptVersions.java" android/tests/LocalTranscriptLabTest.java
-java -cp "$out/host:$JSON_JAR" com.inpersonmeetkit.app.LocalTranscriptLabTest
+ "$pkg/NativeTimeline.java" "$pkg/SealedAacPcm.java" "$pkg/LocalTranscriptLab.java" "$pkg/LocalTranscriptVersions.java" \
+ "$pkg/OfflineProcessingOptions.java" "$pkg/LocalHebrewModelPack.java" "$pkg/LocalInstalledHebrewJob.java" \
+ android/tests/LocalTranscriptLabTest.java android/tests/OfflineProcessingJobTest.java android/tests/LocalHebrewModelPackTest.java android/tests/LocalInstalledHebrewJobTest.java
+for test in LocalTranscriptLabTest OfflineProcessingJobTest LocalHebrewModelPackTest LocalInstalledHebrewJobTest; do
+ java -cp "$out/host:$JSON_JAR" com.inpersonmeetkit.app."$test"
+done
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -proc:none -warn:none -classpath "$ANDROID_JAR" -d "$out/android" \
- "$pkg/NativeTimeline.java" "$pkg/SealedAacPcm.java" "$pkg/AndroidSealedAacDecoder.java" "$pkg/LocalTranscriptLab.java" "$pkg/LocalTranscriptVersions.java" "$pkg/AndroidPinnedHebrewAsr.java"
+ "$pkg/NativeTimeline.java" "$pkg/SealedAacPcm.java" "$pkg/AndroidSealedAacDecoder.java" "$pkg/LocalTranscriptLab.java" "$pkg/LocalTranscriptVersions.java" "$pkg/AndroidPinnedHebrewAsr.java" \
+ "$pkg/OfflineProcessingOptions.java" "$pkg/LocalHebrewModelPack.java" "$pkg/LocalInstalledHebrewJob.java"
 echo Android-API35-source-compile-PASS

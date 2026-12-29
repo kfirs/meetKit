@@ -22,6 +22,7 @@ from .capture_handoff import CaptureHandoffCoordinator, CaptureHandoffRejected, 
 from .capture_returns import InsightEntry, InsightsPayload, ReturnRejected, MAX_INSIGHTS, MAX_REVISION
 from .capture_ready import MAX_CHUNK, MAX_ITEMS, MAX_TOTAL_MEDIA
 from .event_journal import MAX_EVENTS
+from .capture_transcript import TranscriptRef
 
 PREFIX = "/local-test/capture"
 OWNER_PREFIX = PREFIX + "/owner/v1"
@@ -49,6 +50,25 @@ class ResolveBody(Body):
 
 class SealBody(ResolveBody):
     sealed_digest: Digest
+
+
+class TranscriptSelectionBody(SealBody):
+    version_id: Identifier
+    payload_digest: Digest
+
+
+class PrepareTranscriptBody(Body):
+    config_id: Identifier
+    expected_revision: Revision
+    transcript: TranscriptSelectionBody
+    photo_ids: ItemIds = Field(default_factory=list)
+    note_ids: ItemIds = Field(default_factory=list)
+    confirmed: StrictBool
+    finish_command_id: Identifier | None = None
+
+
+class CancelTranscriptBody(SealBody):
+    confirmed: StrictBool
 
 
 class RangeBody(SealBody):
@@ -257,8 +277,25 @@ def create_local_capture_test_app(coordinator: CaptureHandoffCoordinator,
     def owner_result_v1(meeting_id:Identifier,revision:Annotated[str,Field(pattern=r"^[1-9][0-9]{0,2}$")],actor:Actor=Depends(owner)):
         return owner_envelope({"result":read_result(meeting_id,revision,actor)["result"]})
 
-    # Actual enrolment and connection verification, selecting per-meeting
-    # artifacts and receipt of owner consent remain trusted local boundaries.
-    # No external action endpoint: revoke/delete/prepare/recover are existing
-    # trusted authority operations. Transport checks current authority on calls.
+    @app.post(OWNER_PREFIX+"/meetings/{meeting_id}/prepare-transcript")
+    def owner_prepare_transcript(meeting_id:Identifier,b:PrepareTranscriptBody,actor:Actor=Depends(owner)):
+        ref=_invoke(TranscriptRef,**b.transcript.model_dump())
+        d,scopes,ids=_invoke(coordinator.owner_prepare_transcript,actor,meeting_id,
+                config_id=b.config_id,expected_revision=b.expected_revision,transcript=ref,
+                photo_ids=tuple(b.photo_ids),note_ids=tuple(b.note_ids),confirmed=b.confirmed,
+                finish_command_id=b.finish_command_id)
+        return owner_envelope({"doorbell":asdict(d),"scopes":scopes,"item_ids":ids,
+                               "transcript":asdict(ref),"delivery":"disabled"})
+
+    @app.get(OWNER_PREFIX+"/events/{correlation}")
+    def owner_event_v1(correlation:Identifier,actor:Actor=Depends(owner)):
+        return owner_envelope({"status":_state(_invoke(coordinator.status,actor,correlation))})
+
+    @app.post(OWNER_PREFIX+"/events/{correlation}/cancel-transcript")
+    def owner_cancel_transcript(correlation:Identifier,b:CancelTranscriptBody,actor:Actor=Depends(owner)):
+        return owner_envelope({"status":_state(_invoke(coordinator.owner_cancel_transcript,actor,correlation,**b.model_dump()))})
+
+    # Actual enrolment, connection verification, trusted native import and
+    # real device consent remain unqualified. No external action or recovery
+    # endpoint; synthetic explicit owner prepare/cancel only.
     return app

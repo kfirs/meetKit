@@ -139,6 +139,24 @@ final class CanonicalMeetingStore {
     JSONObject readView(String meeting)throws Exception{
         synchronized(MeetingStore.class){return view(open(meeting));}
     }
+    /** Exact private selected journal; do not recover/rename AtomicFile companions during review. */
+    JSONObject readCompanionView(String meeting)throws Exception{
+        synchronized(MeetingStore.class){
+            File trusted=context.getFilesDir().getCanonicalFile();
+            File dir=new File(trusted,"canonical-meetings-v1"), marker=new File(dir,"schema"), snapshot=new File(dir,id(meeting)+".json");
+            require(CanonicalPhotoStaging.safe(dir)&&dir.isDirectory(),"canonical_store_not_initialized");
+            for(File f:new File[]{marker,snapshot}){
+                require(CanonicalPhotoStaging.safe(f)&&f.isFile(),"camera_review_unavailable");
+                for(String suffix:new String[]{".bak",".new"}){
+                    File side=new File(f.getPath()+suffix);
+                    require(CanonicalPhotoStaging.safe(side)&&!side.exists(),"camera_review_recovery_pending");
+                }
+            }
+            // readView validates the complete authoritative stream and exact tenant/source.
+            // The AtomicFile sidecars are absent and the writer monitor is held.
+            return readView(meeting);
+        }
+    }
     private interface Change {JSONObject apply(NativeTimeline t)throws Exception;}
     private JSONObject change(String meeting,int expected,Change operation)throws Exception{
         synchronized(MeetingStore.class){

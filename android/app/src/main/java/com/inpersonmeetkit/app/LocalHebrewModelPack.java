@@ -40,6 +40,7 @@ final class LocalHebrewModelPack {
             require(testOnly||count==MAX_BYTES,"pinned_model_size_mismatch");pins=Collections.unmodifiableList(p);
         }
         static Pack pinned(File privateNoBackup,String tenant)throws Exception{return new Pack(privateNoBackup,tenant,pinnedModel(),false);}
+        boolean matches(String ownerTenant,boolean hostOnly){return tenant.equals(ownerTenant)&&testOnly==hostOnly;}
         /** Host-only synthetic behavior; never used by Android path or reported as a qualified pack. */
         static Pack hostFixture(File privateNoBackup,String tenant,JSONObject tinyPins)throws Exception{return new Pack(privateNoBackup,tenant,tinyPins,true);}
         private void authorize(Owner owner,SealedAacPcm.Cancellation stop)throws Exception{
