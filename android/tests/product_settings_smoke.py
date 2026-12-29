@@ -126,15 +126,15 @@ def verify_isolated_network(links, address4, address6, routes4, routes6):
     """Fail closed: only loopback is up/addressed/routable; no host-policy inference.
     Requiring explicit loopback evidence for both families rejects truncated/unsupported output.
     """
-    found_lo=False;seen=set()
+    found_lo=False;seen={}
     for line in network_lines(links,"links"):
-        match=re.match(r"^\d+: ([^: ]+): <([^>]*)>.*\bstate ([A-Z_]+)(?:\s|$)",line)
+        match=re.match(r"^([0-9]+): ([^: ]+): <([^>]*)>.*\bstate ([A-Z_]+)(?:\s|$)",line)
         require(match is not None,"Unrecognized interface evidence")
-        name=match[1].split("@",1)[0];flags=set(match[2].split(","));state=match[3]
-        require(name not in seen,"Duplicate interface evidence")
-        seen.add(name)
+        index=int(match[1]);name=match[2].split("@",1)[0];flags=set(match[3].split(","));state=match[4]
+        require(index>0 and name not in seen and index not in seen.values(),"Duplicate or invalid interface evidence")
+        seen[name]=index
         if name=="lo":
-            require("LOOPBACK" in flags and "UP" in flags,"Loopback interface not confirmed")
+            require(match[2]=="lo" and "LOOPBACK" in flags and "UP" in flags,"Loopback interface not confirmed")
             found_lo=True
         else:
             require("UP" not in flags and "LOWER_UP" not in flags and state=="DOWN","Non-loopback interface is not down: "+name)
@@ -143,11 +143,31 @@ def verify_isolated_network(links, address4, address6, routes4, routes6):
     for version,addresses,routes in ((4,address4,routes4),(6,address6,routes6)):
         found_address=False
         for line in network_lines(addresses,f"IPv{version} addresses"):
-            match=re.match(r"^\d+: ([^ ]+) (inet6?) ([^ ]+)(?:\s|$)",line)
+            # iproute2 v6.8 prints four spaces before the family in -o
+            # mode; Android variants print one. Field boundaries, exact
+            # interface identity/family and loopback-only CIDR stay required.
+            match=re.fullmatch(r"([0-9]+):[ \t]+([^\s]+)[ \t]+(inet6?)[ \t]+([^\s]+)(?:[ \t]+(.*))?",line)
             require(match is not None,"Unrecognized IPv address evidence")
-            name=match[1].split("@",1)[0];family=match[2]
-            require(name in seen and family==("inet" if version==4 else "inet6"),"Interface/address family mismatch")
-            require(name=="lo" and loopback_network(match[3],version),"Non-loopback or unrecognized address: "+name)
+            index=int(match[1]);name=match[2];family=match[3];address=match[4]
+            require(name in seen and seen[name]==index and family==("inet" if version==4 else "inet6"),"Interface/address family mismatch")
+            require(name=="lo" and "/" in address and loopback_network(address,version),"Non-loopback or unrecognized address: "+name)
+            # iproute2 v6.8 print_addrinfo emits broadcast, scope,
+            # ordered flags/proto/label, then the -o backslash and lifetimes.
+            # Accept only benign loopback grammar; no unknown alias/flags,
+            # peer/anycast, duplicate fields or incomplete lifetime pair.
+            suffix=re.fullmatch(
+                r"(?:brd[ \t]+([^\s]+)[ \t]+)?scope[ \t]+host"
+                r"(?:[ \t]+nodad)?(?:[ \t]+permanent)?(?:[ \t]+noprefixroute)?"
+                r"(?:[ \t]+proto[ \t]+kernel_lo)?(?:[ \t]+lo)?"
+                r"(?:(?:[ \t]*\\[ \t]+|[ \t]+)valid_lft[ \t]+(forever|[0-9]+sec)"
+                r"[ \t]+preferred_lft[ \t]+(forever|[0-9]+sec))?",match[5] or "")
+            require(suffix is not None,"Unrecognized or malformed loopback address attributes")
+            broadcast=suffix[1]
+            if broadcast is not None:
+                require(version==4 and "/" not in broadcast and loopback_network(broadcast,4),"Non-loopback or malformed broadcast address")
+            valid_lft,preferred_lft=suffix[2],suffix[3]
+            if valid_lft is not None and valid_lft!="forever":
+                require(preferred_lft!="forever" and int(preferred_lft[:-3])<=int(valid_lft[:-3]),"Inconsistent loopback address lifetimes")
             found_address=True
         require(found_address,f"Missing IPv{version} loopback address")
         found_route=False

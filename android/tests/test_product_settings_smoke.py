@@ -48,6 +48,55 @@ class SmokeTest(unittest.TestCase):
         changed=list(base);changed[0]="unsupported argument"
         with self.assertRaises(AssertionError):smoke.verify_isolated_network(*changed)
 
+    def test_iproute2_oneline_padding_and_identity(self):
+        # iproute2 v6.8.0 ip/ipaddress.c:1520 and :1525 formats index/dev
+        # then FOUR spaces before family, unlike some Android variants.
+        # Source-format synthetic fixture, NOT retrieved live runner addresses.
+        links="1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN mode DEFAULT"
+        a4=r"1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever"
+        a6=r"1: lo    inet6 ::1/128 scope host\       valid_lft forever preferred_lft forever"
+        r4="local 127.0.0.1 dev lo table local proto kernel scope host\n127.0.0.0/8 dev lo proto kernel"
+        r6="local ::1 dev lo table local proto kernel metric 0 pref medium"
+        import re
+        self.assertIsNone(re.match(r"^\d+: ([^ ]+) (inet6?) ([^ ]+)(?:\s|$)",a4))
+        self.assertIsNone(re.match(r"^\d+: ([^ ]+) (inet6?) ([^ ]+)(?:\s|$)",a6))
+        smoke.verify_isolated_network(links,a4,a6,r4,r6)
+        smoke.verify_isolated_network(links,a4.replace("lo    inet","lo	inet"),a6.replace("lo    inet6","lo inet6"),r4,r6)
+        smoke.verify_isolated_network(links,a4.replace("scope host","brd 127.255.255.255 scope host"),a6,r4,r6)
+        smoke.verify_isolated_network(links,a4,a6.replace("scope host","scope host nodad permanent noprefixroute proto kernel_lo"),r4,r6)
+        smoke.verify_isolated_network(links,a4.replace("valid_lft forever preferred_lft forever","valid_lft 7200sec preferred_lft 600sec"),a6,r4,r6)
+        smoke.verify_isolated_network(links,"1: lo inet 127.0.0.1/8 scope host lo valid_lft forever preferred_lft 0sec",a6,r4,r6)
+        for address in (
+            "1: lo    inet 192.168.1.2/24 scope global", "2: lo    inet 127.0.0.1/8 scope host",
+            "1: lo@peer    inet 127.0.0.1/8 scope host","1: lo    inet6 ::1/128 scope host",
+            "1: lo    inet 127.0.0.1/0 scope host","1: lo    inet 127.0.0.1 scope host",
+            "1: lo    inet 127.0.0.1/8", "1: lo    inet 127.0.0.1/8 scope global",
+            "1: lo    inet 127.0.0.1/8 peer 192.168.1.1/24 scope host",
+            "1: lo    inet 127.0.0.1/8 brd 192.168.1.255 scope host",
+            "1: lo    inet 127.0.0.1/8 any 192.168.1.1 scope host",
+            "1: lo    inet 127.0.0.1/8 brd 127.255.255.255/32 scope host",
+            "1: lo    inet 127.0.0.1/8 scope host lo:unexpected valid_lft forever preferred_lft forever",
+            "1: lo    inet 127.0.0.1/8 scope host lo valid_lft nonsense preferred_lft forever",
+            "1: lo    inet 127.0.0.1/8 scope host lo valid_lft forever preferred_lft",
+            "1: lo    inet 127.0.0.1/8 scope host lo valid_lft 1sec preferred_lft 2sec",
+            "1: lo    inet 127.0.0.1/8 scope host lo valid_lft 1sec preferred_lft forever",
+            "1: lo    inet 127.0.0.1/8 scope host lo valid_lft forever",
+            "1: lo    inet 127.0.0.1/8 scope host rogue",
+            "1: lo    inet 127.0.0.1/8 scope host noprefixroute noprefixroute",
+            "1: lo    inet 127.0.0.1/8 scope host proto kernel_lo proto kernel_lo",
+            "1: lo    inet 127.0.0.1/8 scope host proto other",
+            "1: lo    inet 127.0.0.1/8 scope host scope host",
+            "1: lo    family 2 127.0.0.1/8 scope host","1: lo    inet", "",
+            a4+"\n3: eth0    inet 192.168.1.2/24 scope global"):
+            with self.subTest(address=address),self.assertRaises(AssertionError):
+                smoke.verify_isolated_network(links,address,a6,r4,r6)
+        for address in ("1: lo    inet6 fe80::1/64 scope link","1: lo    inet6 ::1/64 scope host","1: lo    inet6 ::1/128 anycast 2001:db8::1 scope host",""):
+            with self.subTest(address=address),self.assertRaises(AssertionError):
+                smoke.verify_isolated_network(links,a4,address,r4,r6)
+        with self.assertRaises(AssertionError):smoke.verify_isolated_network(links,a4,a6,r4+"\n192.168.1.0/24 dev eth0 table 22",r6)
+        with self.assertRaises(AssertionError):smoke.verify_isolated_network(links,a4,a6,r4,r6+"\nfd00::/64 dev tun0 table 44")
+        with self.assertRaises(AssertionError):smoke.verify_isolated_network(links+"\n2: eth0: <BROADCAST,UP,LOWER_UP> mtu 1500 state UP",a4,a6,r4,r6)
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>

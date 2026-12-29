@@ -1,0 +1,30 @@
+# INERT TEMPLATE: keep outside .github/workflows until separately authorized.
+# Bind final reviewed source and affirmative independent diagnostic receipt.
+name: One-shot MeetMeKit actual product virtual-null-audio capture
+on:
+  push:
+    branches: [codex/meetkit-wave2-3-adapters]
+    paths: ['.github/workflows/meetmekit-product-capture-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-product-capture-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-product-virtual-capture:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '4bfdf8e22ec57720ab61db744c42cbff068b216a'
+    env:
+      MEETKIT_CAPTURE_APPROVED_PARENT: 4bfdf8e22ec57720ab61db744c42cbff068b216a
+      MEETKIT_CAPTURE_LAB_RUN_ID: 52538349894
+      MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Actual product isolated synthetic capture
+        shell: bash
+        run: bash experiments/product-capture-smoke/ci-product-capture-once.sh

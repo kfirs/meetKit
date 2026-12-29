@@ -1,0 +1,173 @@
+"""Pure host tests for product capture qualification; no Android or network."""
+import json
+import unittest
+import uuid
+import xml.etree.ElementTree as ET
+from product_capture_smoke import (PACKAGE,TITLE,NOTE,Hold,valid_id,exact_action,focus_package,appops,
+ permissions,verify_offline,verify_manifest,media_facts,notification_present,parse_screen,verify_unconsented,strict_media_command,validate_audio,no_service,RECORD,NOTIFY)
+
+def ident(n):return str(uuid.UUID(int=n))
+def audio(n):
+ return {"id":ident(n),"kind":"audio","filename":ident(n)+".m4a","mime":"audio/mp4","size_bytes":200,"sha256":"a"*64}
+def note(n,kind,text):return {"id":ident(n),"kind":kind,"text":text}
+def journal(state="finished"):
+ items=[note(1,"note",NOTE),note(2,"highlight","Important moment"),audio(3),note(4,"break","Pause")]
+ if state=="finished":items += [note(5,"break","Resume"),audio(6)]
+ return {"meeting_id":ident(98),"title":TITLE,"state":state,"consent":True,"automatic_upload":False,"endpoint":"","token_key":"","delivery":"local","ended_at":"2026-12-29T12:00:00Z","items":items}
+def manifest(j):return json.dumps(j).encode()
+
+class ProductCaptureHostTests(unittest.TestCase):
+ def test_exact_action_scope_and_bounds(self):
+  root=ET.Element("root")
+  button=ET.SubElement(root,"node",{"package":PACKAGE,"text":"Start meeting","clickable":"true","enabled":"true","bounds":"[0,100][600,220]"})
+  self.assertEqual(exact_action(root,"Start meeting"),(300,160))
+  button.set("package","external.app");self.assertIsNone(exact_action(root,"Start meeting"))
+  button.set("package",PACKAGE);button.set("bounds","[0,100][600,180]");self.assertIsNone(exact_action(root,"Start meeting"))
+  button.set("bounds","[0,100][600,220]");root.append(ET.fromstring(ET.tostring(button)))
+  with self.assertRaises(Hold):exact_action(root,"Start meeting")
+ def test_focus_and_permission(self):
+  self.assertEqual(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/.MainActivity}"),PACKAGE)
+  self.assertIsNone(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/.MainActivity}\nmCurrentFocus=null"))
+  self.assertEqual(permissions(RECORD+": granted=false\n"+NOTIFY+": granted=true"),{RECORD:False,NOTIFY:True})
+  with self.assertRaises(Hold):permissions(RECORD+": granted=true")
+ def test_appops_and_notification(self):
+  self.assertIs(appops("RECORD_AUDIO: allow; time=+1s ago; running"),True)
+  self.assertIs(appops("RECORD_AUDIO: allow; duration=+10s"),False)
+  self.assertIsNone(appops("No operations."))
+  self.assertIsNone(appops("RECORD_AUDIO: deny"))
+  self.assertTrue(notification_present("0|"+PACKAGE+"|50|null|10002"))
+  self.assertFalse(notification_present("0|android|3|null|1000"))
+  self.assertFalse(notification_present(""))
+  with self.assertRaises(Hold):notification_present("0|"+PACKAGE+"|51|null|10002")
+ def test_offline_affirmative_loopback(self):
+  links="1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n2: eth0: <BROADCAST,MULTICAST> mtu 1500 state DOWN"
+  a4="1: lo inet 127.0.0.1/8 scope host lo";a6="1: lo inet6 ::1/128 scope host"
+  r4="local 127.0.0.1 dev lo";r6="local ::1 dev lo\nunreachable default"
+  verify_offline(links,a4,a6,r4,r6)
+  # Realistic padded iproute2 -o columns and escaped multiline lifetime suffix,
+  # distinct link index/name/family remain required.
+  padded="1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever"
+  padded6="1: lo    inet6 ::1/128 scope host\\       valid_lft forever preferred_lft forever"
+  verify_offline(links,padded,padded6,r4,r6)
+  verify_offline(links,padded,padded6.replace("scope host","scope host nodad permanent noprefixroute proto kernel_lo"),r4,r6)
+  verify_offline(links,padded.replace(" scope host"," brd 127.255.255.255 scope host"),padded6,r4,r6)
+  verify_offline(links,padded.replace("valid_lft forever preferred_lft forever","valid_lft 600sec preferred_lft 300sec"),padded6,r4,r6)
+  verify_offline(links,padded,padded6.replace("lo    inet6","lo\t  inet6"),r4,r6)
+  verify_offline(links.replace("1: lo:","1:   lo:"),padded,padded6,r4,r6)
+  for bad4,bad6 in [
+      (padded.replace("1: lo","2: lo"),padded6),
+      (padded.replace("lo    inet","lo@eth0    inet"),padded6),
+      (padded.replace("lo    inet","eth0    inet"),padded6),
+      (padded.replace("127.0.0.1/8","10.0.2.15/24"),padded6),
+      (padded+" peer 10.0.2.2",padded6),
+      (padded+" peer 127.0.0.2",padded6),
+      (padded+" anycast 127.0.0.2",padded6),
+      (padded.replace("/8",""),padded6),
+      (padded,padded6+" brd ::1"),
+      (padded+" inet 10.0.2.2/24",padded6),
+      (padded,padded6.replace("inet6","inet")),
+      (padded,padded6.replace("scope host","scope global")),
+      (padded.replace("scope host","scope link"),padded6),
+      (padded+" unknown",padded6),
+      (padded,padded6.replace("scope host","scope host proto kernel_ra")),
+      (padded,padded6.replace("scope host","scope host noprefixroute noprefixroute")),
+      (padded,padded6.replace("scope host","scope host dynamic")),
+      (padded.replace("scope host lo","scope host lo:alias"),padded6),
+      (padded.replace("scope host lo","scope host lo eth0"),padded6),
+      (padded.replace("scope host lo","scope host lo scope host"),padded6),
+      (padded.replace("valid_lft forever","valid_lft garbage"),padded6),
+      (padded.replace(" preferred_lft forever",""),padded6),
+      (padded.replace("valid_lft forever preferred_lft forever","valid_lft 10sec preferred_lft 20sec"),padded6),
+      (padded.replace("valid_lft forever","valid_lft 10"),padded6),
+      (padded.replace("valid_lft forever","valid_lft 10sec"),padded6),
+      (padded+" valid_lft forever preferred_lft forever",padded6),
+      (padded.replace(" scope host"," brd 127.0.0.1/8 scope host"),padded6),
+      (padded.replace(" scope host"," brd 10.0.2.2 scope host"),padded6),
+      (padded,padded6.replace(" scope host"," brd ::1 scope host")),
+      (padded,""),
+      ("unrecognized",padded6)]:
+   with self.assertRaises(Hold):verify_offline(links,bad4,bad6,r4,r6)
+  with self.assertRaises(Hold):verify_offline(links.replace("2: eth0:","1: eth0:"),padded,padded6,r4,r6)
+  with self.assertRaises(Hold):verify_offline(links.replace("lo:","lo@eth0:"),padded,padded6,r4,r6)
+
+  for args in [(links.replace("state DOWN","state UP"),a4,a6,r4,r6),(links,a4+"\n2: eth0 inet 10.0.2.15/24",a6,r4,r6),(links,a4,a6,r4+"\ndefault via 10.0.2.2 dev eth0",r6),(links,a4,a6,r4,""),(links,a4,a6,r4,r6+"\n2001:db8::/64 dev eth0")]:
+   with self.assertRaises(Hold):verify_offline(*args)
+ def test_paused_finished_journal(self):
+  for state,count in [("paused",1),("finished",2)]:
+   j=journal(state);self.assertEqual(len(verify_manifest(manifest(j),ident(98),state,count)),count)
+  self.assertFalse(valid_id("../../../other"))
+ def test_journal_guards(self):
+  for change in [lambda j:j.update({"meeting_id":ident(99)}),lambda j:j.update({"automatic_upload":True}),lambda j:j.update({"open_segment":{}}),lambda j:j.update({"token_key":"invalid"}),lambda j:j.update({"recovery_required":True}),lambda j:j["items"][2].update({"filename":"../other.m4a"}),lambda j:j["items"][2].update({"size_bytes":2**30}),lambda j:j["items"][3].update({"text":"Resume"}),lambda j:j["items"].append(j["items"][0]),lambda j:j["items"].reverse()]:
+   j=journal();change(j)
+   with self.assertRaises(Hold):verify_manifest(manifest(j),ident(98),"finished",2)
+ def test_shared_screen_parser(self):
+  def display(state):
+   return (f"Display States: size=1\n  Display Id=0\n  Display State={state}\nDisplay Devices: size=1\n  DisplayDeviceInfo{{private id, type INTERNAL, state {state}, committedState {state}, other}}\n"
+           f"Display Power State:\n  mScreenState={state}\n  mScreenReady=true\nPhotonic Modulator State:\n  mActualState={state}\n  mPendingState={state}\n  mStateChangeInProgress=false\n")
+  self.assertEqual(parse_screen("",display("OFF")),"OFF")
+  self.assertEqual(parse_screen("",display("ON")),"ON")
+  self.assertEqual(parse_screen("mInteractive=true",display("OFF")),"CONFLICT")
+  self.assertNotEqual(parse_screen("",display("OFF").replace("Display Id=0","Display Id=1")),"OFF")
+ def test_no_hidden_capture_or_external_routes(self):
+  from pathlib import Path
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  for forbidden in ('"startservice"','"start-foreground-service"','"grant"','"Take photo"','"Export local ZIP"','requests.post','urllib.request'):
+   self.assertNotIn(forbidden,source)
+  self.assertIn('if stage=="COMPLETE":emit("COMPLETE","HOLD")',source)
+ def test_unconsented_requires_explicit_negative_proof(self):
+  tree=ET.Element("root")
+  for label in ("Everyone agrees to recording and photos","Allow automatic upload for this meeting"):
+   ET.SubElement(tree,"node",{"package":PACKAGE,"class":"android.widget.CheckBox","text":label,"checked":"false","enabled":"false"})
+  empty="ACTIVITY MANAGER SERVICES (dumpsys activity services)\n  (nothing)\n"
+  verify_unconsented(tree,PACKAGE,{RECORD:False,NOTIFY:False},None,empty,False)
+  self.assertFalse(no_service(""));self.assertFalse(no_service("ACTIVITY MANAGER SERVICES (dumpsys activity services)\n  ServiceRecord{private}"))
+  for focus,perms,op,services,notice in [
+      ("com.android.permissioncontroller",{RECORD:False,NOTIFY:False},None,empty,False),
+      (PACKAGE,{RECORD:True,NOTIFY:False},None,empty,False),
+      (PACKAGE,{RECORD:False,NOTIFY:False},True,empty,False),
+      (PACKAGE,{RECORD:False,NOTIFY:False},None,"",False),
+      (PACKAGE,{RECORD:False,NOTIFY:False},None,empty,True)]:
+   with self.assertRaises(Hold):verify_unconsented(tree,focus,perms,op,services,notice)
+  tree[0].set("checked","true")
+  with self.assertRaises(Hold):verify_unconsented(tree,PACKAGE,{RECORD:False,NOTIFY:False},None,empty,False)
+ def media_probe(self):
+  samples=12*44100;count=(samples+1023)//1024
+  frames=[{"nb_samples":1024} for _ in range(count-1)]+[{"nb_samples":samples-(count-1)*1024}]
+  return {"streams":[{"codec_name":"aac","codec_type":"audio","channels":1,"sample_rate":"44100","duration":"12.0","duration_ts":samples,"time_base":"1/44100","nb_read_frames":str(count),"nb_read_packets":str(count+1)}],"format":{"format_name":"mov,mp4,m4a","duration":"12.0"},"frames":frames}
+ def test_media_contract(self):
+  p=self.media_probe()
+  self.assertEqual(media_facts(p,12*88200,audio(3),10,14),12000)
+  for bad in [0,1,100,12*88200-2048,60*88200]:
+   with self.assertRaises(Hold):media_facts(p,bad,audio(3),10,14)
+  with self.assertRaises(Hold):media_facts(p,12*88200,audio(3),25,30)
+  p["frames"].pop()
+  with self.assertRaises(Hold):media_facts(p,12*88200,audio(3),10,14)
+  p=self.media_probe();p["streams"][0]["duration_ts"]-=100
+  with self.assertRaises(Hold):media_facts(p,12*88200,audio(3),10,14)
+  p=self.media_probe();p["streams"].append({"codec_name":"h264"})
+  with self.assertRaises(Hold):media_facts(p,12*88200,audio(3),10,14)
+ def test_decoder_stderr_is_hold_even_exit_zero(self):
+  from pathlib import Path
+  import tempfile,subprocess
+  with tempfile.TemporaryDirectory() as d:
+   target=Path(d)/"out"
+   for code,err in [(0,b"decoder tail corrupt"),(1,b"")]:
+    def fake(args,**kwargs):return subprocess.CompletedProcess(args,code,b"",err)
+    with self.assertRaises(Hold):strict_media_command(["fixture-decoder"],1024,target,fake)
+   strict_media_command(["fixture-decoder"],1024,target,lambda args,**kw:subprocess.CompletedProcess(args,0,b"",b""))
+ def test_actual_synthetic_tail_truncation(self):
+  # Generated synthetic silence is local, disposable, and not a microphone recording.
+  import tempfile,subprocess
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);src=root/"fixture.m4a"
+   subprocess.run(["ffmpeg","-v","error","-nostdin","-f","lavfi","-i","anullsrc=r=44100:cl=mono","-t","2","-c:a","aac","-b:a","64000","-movflags","+faststart",str(src)],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+   self.assertEqual(validate_audio(src,audio(3),1,3,root),2000)
+   damaged=root/"truncated.m4a";damaged.write_bytes(src.read_bytes()[:-37])
+   with self.assertRaises(Hold):validate_audio(damaged,audio(3),1,3,root)
+ def test_actual_host_namespace_contract_is_not_env_flag_only(self):
+  from pathlib import Path
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  for required in ('/proc/self/ns/net','proc/"ns/net"','Path("/run/netns")/netns','proc/"exe"','proc/"cmdline"','proc/"environ"','verify_host_process(a.emulator_pid','verify_offline(output'):
+   self.assertIn(required,source)
+if __name__=="__main__":unittest.main()
