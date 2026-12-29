@@ -1112,13 +1112,13 @@ def main():
             if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
 
     def observe_visual_only():
-        from product_visual_evidence import VisualEvidence,VisualHold
+        from product_visual_evidence import VisualEvidence,VisualHold,exact_fixture_read
         from product_usability_observer import app_semantic_node,box,source_safe,inside,observed_touch,Hold
         from dataclasses import asdict
         def visual_reason(exc):
             if isinstance(exc,VisualHold):
                 code=str(exc)
-                return code if code in {"VISUAL_EVIDENCE_HOLD","PNG_HEADER_OR_BOUND","PNG_DIMENSIONS","PNG_INCOMPLETE","OUTPUT_PATH","OUTPUT_EXISTS","STAGE_ORDER","WINDOW_BEFORE","CHECKPOINT_BEFORE","WINDOW_AFTER","CHECKPOINT_AFTER","IMAGE_READBACK","RECEIPT_INCOMPLETE"} else "VISUAL_EVIDENCE_HOLD"
+                return code if code in {"VISUAL_EVIDENCE_HOLD","PNG_HEADER_OR_BOUND","PNG_DIMENSIONS","PNG_INCOMPLETE","OUTPUT_PATH","OUTPUT_EXISTS","STAGE_ORDER","WINDOW_BEFORE","CHECKPOINT_BEFORE","WINDOW_AFTER","CHECKPOINT_AFTER","IMAGE_READBACK","RECEIPT_INCOMPLETE","FIXTURE_PAYLOAD_BOUND","FIXTURE_READ_COMMAND","FIXTURE_READ_BOUND","FIXTURE_BYTES_MISMATCH","FIXTURE_PREFIX_SHORT","FIXTURE_SCOPE"} else "VISUAL_EVIDENCE_HOLD"
             if isinstance(exc,Hold):return "OBSERVED_TOUCH"
             if isinstance(exc,subprocess.TimeoutExpired):return "TIMEOUT"
             if isinstance(exc,subprocess.CalledProcessError):return "COMMAND"
@@ -1201,8 +1201,16 @@ def main():
             sh("run-as",PACKAGE,"mkdir",folder)
             subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],input=payload,check=True,timeout=15,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         with visual_phase("FIXTURE_READ"):
-            actual=subprocess.check_output(["adb","-s",args.serial,"exec-out","run-as",PACKAGE,"cat",folder+"/meeting.json"],stderr=subprocess.PIPE,timeout=8)
-            require(actual==payload,"Exact synthetic fixture readback")
+            fixture_path=folder+"/meeting.json"
+            def fixture_scope():
+                boundary();require(own(),"Exact fixture owner window")
+                try:
+                    # Fixed new fixture folder and file, no symlink/other path.
+                    for check in (("-d",folder),("!","-L",folder),("-f",fixture_path),("!","-L",fixture_path)):
+                        if sh("run-as",PACKAGE,"test",*check)!="":raise VisualHold("FIXTURE_SCOPE")
+                except (OSError,subprocess.SubprocessError):raise VisualHold("FIXTURE_SCOPE") from None
+            readback=exact_fixture_read(payload,lambda:subprocess.check_output(["adb","-s",args.serial,"exec-out","run-as",PACKAGE,"head","-c","16385",fixture_path],stderr=subprocess.PIPE,timeout=8),fixture_scope)
+            print("PRODUCT_UI_FIXTURE_READ:"+readback,flush=True)
         with visual_phase("LIST_REFRESH"):
             t=tree();n=node(t,"history_refresh","Refresh local meetings",action=True);require(above_nav(t,n,48),"Visible empty-list Refresh")
             rect=box(n.get('bounds',''));sh("input","tap",str((rect[0]+rect[2])//2),str((rect[1]+rect[3])//2))

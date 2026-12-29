@@ -4,6 +4,24 @@ def chunk(kind,payload):return struct.pack('>I',len(payload))+kind+payload+struc
 def png(extra=b''):
  return PNG+chunk(b'IHDR',struct.pack('>IIBBBBB',2,2,8,2,0,0,0))+extra+chunk(b'IDAT',zlib.compress(b'\x00'+b'\x12\x34\x56'*2+b'\x00'+b'\x65\x43\x21'*2))+chunk(b'IEND',b'')
 class Tests(unittest.TestCase):
+ def test_fixture_read_exact_and_only_prefix_retry(self):
+  payload=b'{"synthetic":true}';checks=[];waits=[];reads=iter((b'',payload[:5],payload))
+  self.assertEqual(exact_fixture_read(payload,lambda:next(reads),lambda:checks.append(True),sleep=waits.append),'EXACT_AFTER_PREFIX')
+  self.assertEqual(len(checks),6);self.assertEqual(waits,[.25,.25])
+  self.assertEqual(exact_fixture_read(payload,lambda:payload,lambda:None,sleep=lambda _:self.fail()),'EXACT_FIRST')
+ def test_fixture_mismatch_and_unknown_scope_no_retry(self):
+  payload=b'fixture';attempt=[]
+  for data in (b'foreign',b'fo',payload+b'x'):
+   with self.assertRaisesRegex(VisualHold,'FIXTURE_BYTES_MISMATCH'):exact_fixture_read(payload,lambda:(attempt.append(1),data)[1],lambda:None,sleep=lambda _:self.fail())
+  self.assertEqual(len(attempt),3)
+  with self.assertRaisesRegex(VisualHold,'FIXTURE_SCOPE'):exact_fixture_read(payload,lambda:self.fail(),lambda:need(False,'FIXTURE_SCOPE'),sleep=lambda _:self.fail())
+  with self.assertRaisesRegex(VisualHold,'FIXTURE_READ_COMMAND'):exact_fixture_read(payload,lambda:(_ for _ in ()).throw(OSError()),lambda:None,sleep=lambda _:self.fail())
+ def test_fixture_persistent_prefix_and_bound_hold(self):
+  reads=[];waits=[]
+  with self.assertRaisesRegex(VisualHold,'FIXTURE_PREFIX_SHORT'):exact_fixture_read(b'fixture',lambda:(reads.append(1),b'fi')[1],lambda:None,sleep=waits.append)
+  self.assertEqual(len(reads),5);self.assertEqual(len(waits),4)
+  with self.assertRaisesRegex(VisualHold,'FIXTURE_PAYLOAD_BOUND'):exact_fixture_read(b'',lambda:self.fail(),lambda:self.fail())
+  with self.assertRaisesRegex(VisualHold,'FIXTURE_READ_BOUND'):exact_fixture_read(b'a',lambda:b'x'*16386,lambda:None,sleep=lambda _:self.fail())
  def test_preserves_pixels_strips_text(self):self.assertEqual(sanitized_png(png(chunk(b'tEXt',b'private\x00synthetic note')),2,2),png())
  def test_malformed(self):
   for b in (png()+b'extra',png()[:-1],png(chunk(b'BADX',b'')),png(chunk(b'IHDR',b'fake')),png(chunk(b'tEXt',b'x'))[:-8]+b'badbytes'):

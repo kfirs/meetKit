@@ -2,7 +2,7 @@
 Call only from the exact fresh disposable no-mic runner after fixture proof.
 The caller owns actual trusted own-window, boundary and checkpoint verification.
 """
-import hashlib,json,os,re,stat,struct,zlib
+import hashlib,json,os,re,stat,struct,zlib,time,subprocess
 from pathlib import Path
 STAGES=('idle-capture','history-list','history-detail','settings')
 MAX_PNG=12*1024*1024
@@ -10,6 +10,22 @@ PNG=b'\x89PNG\r\n\x1a\n'
 class VisualHold(ValueError):pass
 def need(ok,code="VISUAL_EVIDENCE_HOLD"):
     if not ok:raise VisualHold(code)
+def exact_fixture_read(payload,read_once,scope,*,sleep=time.sleep):
+    """No writes. Retry only an exact strict prefix of the original declared bytes.
+    Caller proves fresh exact app/private regular-file ownership before and after reads.
+    Unknown/foreign, command failure, extra or nonprefix bytes HOLD immediately.
+    """
+    need(type(payload) is bytes and 0<len(payload)<16384,"FIXTURE_PAYLOAD_BOUND")
+    for attempt in range(5):
+        scope()
+        try:actual=read_once()
+        except (OSError,subprocess.SubprocessError):raise VisualHold("FIXTURE_READ_COMMAND") from None
+        scope()
+        need(type(actual) is bytes and len(actual)<=16385,"FIXTURE_READ_BOUND")
+        if actual==payload:return "EXACT_FIRST" if attempt==0 else "EXACT_AFTER_PREFIX"
+        need(len(actual)<len(payload) and payload.startswith(actual),"FIXTURE_BYTES_MISMATCH")
+        if attempt<4:sleep(.25)
+    raise VisualHold("FIXTURE_PREFIX_SHORT")
 def sanitized_png(raw,width,height):
     """Preserve image bytes and safe color chunks, strip ancillary metadata.
     Reject unknown critical chunks, invalid CRC, duplicate headers and trailing bytes.
