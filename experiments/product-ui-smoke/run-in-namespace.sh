@@ -102,25 +102,21 @@ except HostBoundaryHold as exc:
     print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr);raise SystemExit(1)
 PYHOST
 guest_rootless_setup
-# Guest network receipt plus exact radio state before installation.
-setup_capture PROOF_LINK "$base/link.txt" adb_local shell ip -o link show
-setup_capture PROOF_ADDR4 "$base/addr4.txt" adb_local shell ip -o -4 address show
-setup_capture PROOF_ADDR6 "$base/addr6.txt" adb_local shell ip -o -6 address show
-setup_capture PROOF_ROUTE4 "$base/route4.txt" adb_local shell ip -o -4 route show table all
-setup_capture PROOF_ROUTE6 "$base/route6.txt" adb_local shell ip -o -6 route show table all
-airplane=$(setup_receipt PROOF_AIRPLANE adb_local shell settings get global airplane_mode_on)
-wifi=$(setup_receipt PROOF_WIFI adb_local shell settings get global wifi_on)
-mobile=$(setup_receipt PROOF_MOBILE adb_local shell settings get global mobile_data)
-setup_marker PROOF_SETTINGS
-[[ "$airplane" == 1 && "$wifi" == 0 && "$mobile" == 0 ]] || { setup_hold PROOF_SETTINGS;exit 1; }
-classification=$(setup_receipt PROOF_NETWORK env PYTHONPATH="$repo/android/tests" "$python" - "$base" <<'PY'
-import pathlib,sys
-from product_settings_smoke import classify_guest_network
-root=pathlib.Path(sys.argv[1])
-print(classify_guest_network(*[(root/(n+".txt")).read_text() for n in ("link","addr4","addr6","route4","route6")]))
+# Host and guest identity/radio proof is mandatory before and after the
+# optional unprivileged topology read. No route data is assumed on denial.
+classification=$(setup_receipt PROOF_NETWORK env PYTHONPATH="$repo/android/tests" "$python" - "$epid" "$ns" <<'PY'
+import os,sys,pathlib,subprocess
+from product_settings_smoke import verify_ui_external_boundary,verify_ui_host_boundary,HostBoundaryHold
+sh=lambda *cmd:subprocess.check_output(["adb","-s","emulator-5554","shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=8).strip()
+probe=lambda *cmd:subprocess.check_output(["adb","-s","emulator-5554","shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=4).strip()
+try:
+    result=verify_ui_external_boundary(lambda:verify_ui_host_boundary(int(sys.argv[1]),sys.argv[2],"MeetMeKitUI","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"])),lambda:subprocess.check_output(["adb","devices"],text=True,timeout=5).strip(),sh,probe)
+except HostBoundaryHold as exc:
+    print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr);raise SystemExit(1)
+print(result)
 PY
 )
-[[ "$classification" == GUEST_LOOPBACK_ONLY_HOST_BOUNDARY || "$classification" == GUEST_VIRTUAL_ROUTES_RETAINED ]] || { setup_hold PROOF_NETWORK;exit 1; }
+[[ "$classification" == GUEST_LOOPBACK_ONLY_HOST_BOUNDARY || "$classification" == GUEST_VIRTUAL_ROUTES_RETAINED || "$classification" == GUEST_TOPOLOGY_UNAVAILABLE ]] || { setup_hold PROOF_NETWORK;exit 1; }
 echo "PRODUCT_UI_CHILD:$classification"
 pkg=com.inpersonmeetkit.app
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_UI_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
@@ -144,6 +140,7 @@ set -e
 if [[ "${smoke_status[*]}" == "0 0" ]]; then
   [[ $(grep -c '^OFFLINE verified:' "$base/smoke.log") == 11 ]] || { echo "PRODUCT_UI_CHILD:HOLD_ISOLATION_RECEIPT";exit 1; }
   grep -q '^PASS: exact product label/icon/launcher,' "$base/smoke.log" || { echo "PRODUCT_UI_CHILD:HOLD_SMOKE_RECEIPT";exit 1; }
+  if grep -q '^OFFLINE verified: .* GUEST_TOPOLOGY_UNAVAILABLE$' "$base/smoke.log"; then echo "PRODUCT_UI_CHILD:GUEST_TOPOLOGY_UNAVAILABLE";fi
   setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
   setup_step SHELL_UID guest_shell_identity
   echo "PRODUCT_UI_CHILD:PASS"

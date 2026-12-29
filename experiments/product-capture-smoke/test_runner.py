@@ -88,7 +88,7 @@ decoder_setup_host /unused
         for f in ("ci-product-capture-once.sh","run-in-namespace.sh","decoder_preflight.sh"):subprocess.run(["bash","-n",str(ROOT/f)],check=True)
         for text in ("MEETKIT_CAPTURE_APPROVED_PARENT","MEETKIT_CAPTURE_LAB_RUN_ID","MEETKIT_CAPTURE_LAB_SHA","git show -s --format=%P","ip netns add","verify_isolated_network","env -i","runuser","shared/build-product-package.sh","shared/bounded_log.py","HOLD_TEARDOWN","--require-pass","bt/apksigner","bt/aapt","$ns","$signer"):
             self.assertIn(text,outer)
-        for text in ("hw.audioInput=yes","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","QEMU_AUDIO_DRV=none","PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio","env -i","guest_rootless_setup","classify_guest_network","--emulator-pid","--netns","--sha256","--signer-sha256","--virtual-silence-host-mic-disabled","480","ffmpeg","ffprobe"):
+        for text in ("hw.audioInput=yes","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","QEMU_AUDIO_DRV=none","PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio","env -i","guest_rootless_setup","observe_guest_topology","--emulator-pid","--netns","--sha256","--signer-sha256","--virtual-silence-host-mic-disabled","480","ffmpeg","ffprobe"):
             self.assertIn(text,inner)
         self.assertNotRegex(inner,r"(?m)^\s*adb_local shell pm (?:grant|revoke)\b|^\s*adb_local install\b|\bulimit\s+-f")
         self.assertNotIn("-no-audio",inner)
@@ -106,6 +106,13 @@ decoder_setup_host /unused
         self.assertNotIn("GUEST_ISOLATED",inner)
         self.assertIn("sudo ip netns pids",outer)
         self.assertIn("GUEST_VIRTUAL_ROUTES_RETAINED",outer)
+        self.assertIn("GUEST_TOPOLOGY_UNAVAILABLE",outer)
+        self.assertIn("GUEST_TOPOLOGY_UNAVAILABLE",inner)
+        self.assertIn("observe_guest_topology(sh)",inner)
+        self.assertIn("verify_capture_boundary(host_and_sole",inner)
+        self.assertNotRegex(inner,r"(?m)^setup_capture PROOF_(?:LINK|ADDR4|ADDR6|ROUTE4|ROUTE6)")
+        self.assertIn('grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE"',outer)
+        self.assertIn('grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE"',inner)
         self.assertIn("HOST_LOOPBACK_ONLY_AFTER",outer)
         self.assertIn('[[ "$guest_markers" == 1 ]]',outer)
         self.assertIn("SETUP_[A-Z_]{1,32}",outer)
@@ -130,7 +137,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","d5e47e6b8d49b23b2aae312f23ff17c00c6186c5")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","052dcaab88cac2c5a64f92833437d6e8acbcf833")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)

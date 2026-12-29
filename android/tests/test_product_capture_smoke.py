@@ -169,25 +169,34 @@ class ProductCaptureHostTests(unittest.TestCase):
    with self.assertRaises(Hold):validate_audio(damaged,audio(3),1,3,root)
  def test_rootless_boundary_requires_positive_host_and_guest_controls(self):
   host=lambda:True;guest=lambda:"2000";on=lambda:"1";off=lambda:"0"
-  reads=lambda:("links","addr4","addr6","route4","route6")
-  retained=lambda *args:"GUEST_VIRTUAL_ROUTES_RETAINED"
-  loopback=lambda *args:"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY"
-  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,reads,retained),"GUEST_VIRTUAL_ROUTES_RETAINED")
-  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,reads,loopback),"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY")
-  for args in [(lambda:False,guest,on,off,off,reads,retained),(host,lambda:"0",on,off,off,reads,retained),(host,guest,off,off,off,reads,retained),(host,guest,on,lambda:"1",off,reads,retained),(host,guest,on,off,lambda:"unknown",reads,retained),(host,guest,on,off,off,reads,lambda *a:"UNKNOWN")]:
-   with self.assertRaises(Hold):verify_capture_boundary(*args)
-  airplane_changes=iter(("1","0"))
-  with self.assertRaises(Hold):verify_capture_boundary(host,guest,lambda:next(airplane_changes),off,off,reads,retained)
-  checks=iter((True,False))
-  with self.assertRaises(Hold):verify_capture_boundary(lambda:next(checks),guest,on,off,off,reads,retained)
-  with self.assertRaises(Hold):verify_capture_boundary(host,guest,on,off,off,reads,lambda *a:(_ for _ in ()).throw(ValueError("invalid")))
-  from product_settings_smoke import classify_guest_network
-  links="1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n2: eth0: <BROADCAST,UP,LOWER_UP> mtu 1500 state UP"
-  a4="1: lo inet 127.0.0.1/8 scope host lo\n2: eth0 inet 10.0.2.15/24 scope global eth0"
-  a6="1: lo inet6 ::1/128 scope host"
-  routes4="local 127.0.0.1 dev lo\ndefault via 10.0.2.2 dev eth0"
-  routes6="local ::1 dev lo"
-  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,lambda:(links,a4,a6,routes4,routes6),classify_guest_network),"GUEST_VIRTUAL_ROUTES_RETAINED")
+  known=("GUEST_VIRTUAL_ROUTES_RETAINED","GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_TOPOLOGY_UNAVAILABLE")
+  for state in known:
+   diag=lambda:state
+   self.assertEqual(verify_capture_boundary(host,guest,on,off,off,diag),state)
+   # Required boundary gates reject independently of topology classification,
+   # including the explicit unavailable diagnostic.
+   for inputs in [(lambda:False,guest,on,off,off),(host,lambda:"0",on,off,off),(host,guest,off,off,off),(host,guest,on,lambda:"1",off),(host,guest,on,off,lambda:"unknown")]:
+    with self.assertRaises(Hold):verify_capture_boundary(*inputs,diag)
+   for i,stale in enumerate((False,"0","0","1","1")):
+    args=[host,guest,on,off,off]
+    first=args[i](); sequence=iter((first,stale))
+    args[i]=lambda:next(sequence)
+    with self.assertRaises(Hold):verify_capture_boundary(*args,diag)
+  with self.assertRaises(Hold):verify_capture_boundary(host,guest,on,off,off,lambda:"UNKNOWN")
+  def should_not_run():
+   self.fail("Diagnostic must not run before mandatory proof")
+  with self.assertRaises(Hold):verify_capture_boundary(lambda:False,guest,on,off,off,should_not_run)
+  from product_settings_smoke import observe_guest_topology
+  outputs={
+   ("ip","-o","link","show"):"1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n2: eth0: <BROADCAST,UP,LOWER_UP> mtu 1500 state UP",
+   ("ip","-o","-4","address","show"):"1: lo inet 127.0.0.1/8 scope host lo\n2: eth0 inet 10.0.2.15/24 scope global eth0",
+   ("ip","-o","-6","address","show"):"1: lo inet6 ::1/128 scope host",
+   ("ip","-o","-4","route","show","table","all"):"local 127.0.0.1 dev lo\ndefault via 10.0.2.2 dev eth0",
+   ("ip","-o","-6","route","show","table","all"):"local ::1 dev lo"}
+  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,lambda:observe_guest_topology(lambda *a:outputs[a],failure_types=(Hold,))),"GUEST_VIRTUAL_ROUTES_RETAINED")
+  def denied(*args):raise Hold("COMMAND_HOLD")
+  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,lambda:observe_guest_topology(denied,failure_types=(Hold,))),"GUEST_TOPOLOGY_UNAVAILABLE")
+  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,lambda:observe_guest_topology(lambda *a:"unknown",failure_types=(Hold,))),"GUEST_TOPOLOGY_UNAVAILABLE")
  def test_actual_virtual_audio_entry_preflight(self):
   from pathlib import Path
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()

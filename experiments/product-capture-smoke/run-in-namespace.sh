@@ -113,32 +113,41 @@ PYHOST
 # newly created named loopback-only namespace, not guest NIC removal, prevents
 # external egress for this synthetic fixture. Never invoke adb root/unroot.
 guest_rootless_setup
-setup_capture PROOF_LINK "$base/link.txt" adb_local shell ip -o link show
-setup_capture PROOF_ADDR4 "$base/addr4.txt" adb_local shell ip -o -4 address show
-setup_capture PROOF_ADDR6 "$base/addr6.txt" adb_local shell ip -o -6 address show
-setup_capture PROOF_ROUTE4 "$base/route4.txt" adb_local shell ip -o -4 route show table all
-setup_capture PROOF_ROUTE6 "$base/route6.txt" adb_local shell ip -o -6 route show table all
 airplane=$(setup_receipt PROOF_AIRPLANE adb_local shell settings get global airplane_mode_on) || exit 1
 wifi=$(setup_receipt PROOF_WIFI adb_local shell settings get global wifi_on) || exit 1
 mobile=$(setup_receipt PROOF_MOBILE adb_local shell settings get global mobile_data) || exit 1
 guest_uid=$(read_receipt adb_probe shell id -u) || exit 1
 [[ "$guest_uid" == 2000 && "$airplane" == 1 && "$wifi" == 0 && "$mobile" == 0 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_GUEST_SETTINGS";exit 1; }
-# Independent exact host process and loopback proof before guest classification.
-# Product harness checks it again before/during/after every stage and cleanup.
-setup_capture PROOF_NETWORK "$base/guest-boundary.txt" env PYTHONPATH="$repo/android/tests" "$python" - "$base" "$epid" "$netns" <<'PYNET'
-import pathlib,sys,os
-from product_settings_smoke import verify_host_emulator,HostBoundaryHold,classify_guest_network
-root=pathlib.Path(sys.argv[1])
-try:
-    if verify_host_emulator(int(sys.argv[2]),sys.argv[3],"MeetMeKitVirtualCapture","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]),audio_capture=True) is not True:
+# Host external-egress and exact guest UID/radio are mandatory before AND after
+# bounded read-only topology diagnostic. No guest privilege or network mutation.
+setup_capture PROOF_NETWORK "$base/guest-boundary.txt" env PYTHONPATH="$repo/android/tests" "$python" - "$epid" "$netns" <<'PYNET'
+import pathlib,sys,os,subprocess
+from product_settings_smoke import verify_host_emulator,HostBoundaryHold,observe_guest_topology
+from product_capture_smoke import verify_capture_boundary,Hold
+def sh(*args):
+    return subprocess.check_output(["adb","-s","emulator-5554","shell",*args],text=True,timeout=4,stderr=subprocess.PIPE).strip()
+def host_and_sole():
+    if verify_host_emulator(int(sys.argv[1]),sys.argv[2],"MeetMeKitVirtualCapture","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]),audio_capture=True) is not True:
         raise HostBoundaryHold("IDENTITY")
+    if subprocess.check_output(["adb","devices"],text=True,timeout=4,stderr=subprocess.PIPE).split()!=["List","of","devices","attached","emulator-5554","device"]:
+        raise Hold("EMULATOR_SOLE")
+    if (sh("getprop","ro.kernel.qemu"),sh("getprop","ro.build.version.sdk"))!=("1","35"):
+        raise Hold("EMULATOR_IDENTITY")
+    return True
+try:
+    print(verify_capture_boundary(host_and_sole,lambda:sh("id","-u"),
+        lambda:sh("settings","get","global","airplane_mode_on"),
+        lambda:sh("settings","get","global","wifi_on"),
+        lambda:sh("settings","get","global","mobile_data"),
+        lambda:observe_guest_topology(sh)))
 except HostBoundaryHold as exc:
     print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr)
     raise SystemExit(1)
-print(classify_guest_network(*[(root/(n+".txt")).read_text() for n in ("link","addr4","addr6","route4","route6")]))
+except (Hold,subprocess.SubprocessError,OSError,UnicodeError):
+    raise SystemExit(1)
 PYNET
 guest_boundary=$(cat "$base/guest-boundary.txt")
-case "$guest_boundary" in GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:$guest_boundary";; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PROOF_NETWORK";exit 1;;esac
+case "$guest_boundary" in GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:$guest_boundary";; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PROOF_NETWORK";exit 1;;esac
 pkg=com.inpersonmeetkit.app
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
 [[ -z "$packages" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PREEXISTING_PACKAGE";exit 1; }
@@ -153,6 +162,8 @@ set +e
 timeout -k 5 480 "$python" "$repo/android/tests/product_capture_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/product-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
 capture_status=("${PIPESTATUS[@]}")
 set -e
+# Exact fixed optional diagnostic only; never raw guest data.
+grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/capture.log" | head -1 || true
 if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass; then
   echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS"
 else

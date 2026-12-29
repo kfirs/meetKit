@@ -198,23 +198,20 @@ def verify_unconsented(tree,package_focus,grants,operation,service_dump,notifica
     require(len(consent)==len(share)==1 and consent[0].get("checked")=="false" and share[0].get("checked")=="false" and share[0].get("enabled")=="false","NEGATIVE_CONSENT")
     require(package_focus==PACKAGE and grants=={RECORD:False,NOTIFY:False} and operation is not True and no_service(service_dump) and notification is False,"NEGATIVE_CONSENT")
 
-GUEST_BOUNDARY_STATES={"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_VIRTUAL_ROUTES_RETAINED"}
+GUEST_TOPOLOGY_STATES={"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_VIRTUAL_ROUTES_RETAINED","GUEST_TOPOLOGY_UNAVAILABLE"}
 
 def verify_virtual_audio_environment(environ):
     """Actual harness entry preflight: capture mode must use virtual audio."""
     require(environ.get("QEMU_AUDIO_DRV")=="none" and environ.get("PULSE_SERVER")==VIRTUAL_AUDIO,"HOST_AUDIO")
 
-def verify_capture_boundary(host_check,guest_uid,airplane,wifi,mobile,read_guest,classify):
-    """The host namespace is the actual synthetic egress boundary. Never infer guest loopback."""
+def verify_capture_boundary(host_check,guest_uid,airplane,wifi,mobile,observe_topology):
+    """Host external-egress + ordinary guest control proof, topology diagnostic only."""
     require(host_check() is True,"HOST_NAMESPACE")
     require(guest_uid()=="2000","GUEST_UID")
     require((airplane(),wifi(),mobile())==("1","0","0"),"GUEST_RADIO")
-    try:
-        state=classify(*read_guest())
-    except (AssertionError,ValueError,TypeError,OSError):
-        raise Hold("GUEST_NETWORK_UNKNOWN")
-    require(state in GUEST_BOUNDARY_STATES,"GUEST_NETWORK_UNKNOWN")
-    # Reaffirm host process/netns after the guest observations; no stale proof.
+    state=observe_topology()
+    require(state in GUEST_TOPOLOGY_STATES,"GUEST_NETWORK_UNKNOWN")
+    # Mandatory host process/netns + UID/radio again, independent of diagnostic.
     require(host_check() is True,"HOST_NAMESPACE")
     require(guest_uid()=="2000","GUEST_UID")
     require((airplane(),wifi(),mobile())==("1","0","0"),"GUEST_RADIO")
@@ -258,7 +255,7 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--virtual-silence-host-mic-disabled",action="store_true",required=True)
     a=parser.parse_args()
-    stage="ISOLATION";installed=False;journey_complete=False
+    stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False
     def adb(*args,timeout=8):return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
     def dump():
@@ -274,21 +271,26 @@ def main():
     def assert_op(expected):
         require(op() is expected,"APPOPS_UNCONFIRMED")
     def assert_offline():
-        # Shared rootless guest classifier: successful complete syntactic readback
-        # only; retained guest virtual routes are not guest-loopback proof.
-        from product_settings_smoke import classify_guest_network
+        # Topology is diagnostic; exact host kernel confinement and ordinary
+        # guest UID/radio readback remain mandatory before and after observation.
+        nonlocal topology_unavailable_reported
+        from product_settings_smoke import observe_guest_topology
         def host_and_sole():
             require(verify_host_process(a.emulator_pid,a.netns,a.avd,a.serial,Path(os.environ["ANDROID_HOME"])) is True,"HOST_NAMESPACE")
             require(run_cmd(["adb","devices"]).decode().split()==["List","of","devices","attached",a.serial,"device"],"EMULATOR_SOLE")
+            require(sh("getprop","ro.kernel.qemu",timeout=4).strip()=="1" and sh("getprop","ro.build.version.sdk",timeout=4).strip()=="35","EMULATOR_IDENTITY")
             return True
-        return verify_capture_boundary(
+        state=verify_capture_boundary(
             host_and_sole,
             lambda:sh("id","-u").strip(),
             lambda:sh("settings","get","global","airplane_mode_on").strip(),
             lambda:sh("settings","get","global","wifi_on").strip(),
             lambda:sh("settings","get","global","mobile_data").strip(),
-            lambda:(sh("ip","-o","link","show"),sh("ip","-o","-4","addr","show"),sh("ip","-o","-6","addr","show"),sh("ip","-4","route","show","table","all"),sh("ip","-6","route","show","table","all")),
-            classify_guest_network)
+            lambda:observe_guest_topology(lambda *args:sh(*args,timeout=3),failure_types=(Hold,)))
+        if state=="GUEST_TOPOLOGY_UNAVAILABLE" and not topology_unavailable_reported:
+            print("PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE",flush=True)
+            topology_unavailable_reported=True
+        return state
     def status(tree,label):return len(exact_nodes(tree,label,cls="android.widget.TextView",first_line=True))==1
     def scroll(tree,top):
         require(focus()==PACKAGE,"UI_FOCUS")

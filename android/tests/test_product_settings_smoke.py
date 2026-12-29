@@ -154,6 +154,37 @@ class SmokeTest(unittest.TestCase):
             self.assertEqual(cm.exception.code,'IDENTITY')
         with self.assertRaises(ValueError):smoke.HostBoundaryHold('SENSITIVE_DETAIL')
 
+    def test_optional_guest_topology_never_substitutes_for_required_proof(self):
+        import subprocess
+        good={('id','-u'):'2000',('getprop','ro.build.version.sdk'):'35',('getprop','ro.kernel.qemu'):'1',('settings','get','global','airplane_mode_on'):'1',('settings','get','global','wifi_on'):'0',('settings','get','global','mobile_data'):'0'}
+        inventory=lambda:'List of devices attached\nemulator-5554\tdevice'
+        calls=[]
+        def denied(*args):
+            calls.append(args);raise subprocess.CalledProcessError(1,'ip')
+        host_calls=[]
+        def host():host_calls.append(True);return True
+        self.assertEqual(smoke.verify_ui_external_boundary(host,inventory,lambda *cmd:good[cmd],denied),'GUEST_TOPOLOGY_UNAVAILABLE')
+        self.assertEqual(len(host_calls),2);self.assertEqual(len(calls),1)
+        for key,value in ((('id','-u'),'0'),(('getprop','ro.build.version.sdk'),'34'),(('getprop','ro.kernel.qemu'),'0'),(('settings','get','global','airplane_mode_on'),'0'),(('settings','get','global','wifi_on'),'1'),(('settings','get','global','mobile_data'),'1')):
+            bad=dict(good);bad[key]=value
+            with self.subTest(key=key),self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(host,inventory,lambda *cmd:bad[cmd],denied)
+        for before_after in ((False,True),(True,False)):
+            states=iter(before_after)
+            with self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(lambda:next(states),inventory,lambda *cmd:good[cmd],denied)
+        # A radio state change during the optional command denies final gate.
+        current=dict(good)
+        def denied_change(*args):
+            current[('settings','get','global','wifi_on')]='1';return denied(*args)
+        with self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(host,inventory,lambda *cmd:current[cmd],denied_change)
+        with self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(host,lambda:'List of devices attached',lambda *cmd:good[cmd],denied)
+        with self.assertRaises(smoke.HostBoundaryHold):smoke.verify_ui_external_boundary(lambda:(_ for _ in ()).throw(smoke.HostBoundaryHold('HOST_NETWORK')),inventory,lambda *cmd:good[cmd],denied)
+        self.assertEqual(smoke.observe_guest_topology(lambda *cmd:'permission denied'),'GUEST_TOPOLOGY_UNAVAILABLE')
+        class ExpectedCommandHold(Exception):pass
+        self.assertEqual(smoke.observe_guest_topology(lambda *cmd:(_ for _ in ()).throw(ExpectedCommandHold()),failure_types=(ExpectedCommandHold,)),'GUEST_TOPOLOGY_UNAVAILABLE')
+        with self.assertRaises(TypeError):smoke.observe_guest_topology(lambda *cmd:(_ for _ in ()).throw(TypeError()))
+        rows=iter(('1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN','1: lo inet 127.0.0.1/8 scope host lo','1: lo inet6 ::1/128 scope host','local 127.0.0.1 dev lo table local proto kernel scope host','local ::1 dev lo table local proto kernel metric 0 pref medium'))
+        self.assertEqual(smoke.observe_guest_topology(lambda *cmd:next(rows)),'GUEST_LOOPBACK_ONLY_HOST_BOUNDARY')
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>
