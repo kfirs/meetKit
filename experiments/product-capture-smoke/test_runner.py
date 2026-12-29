@@ -146,7 +146,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","c8ab4118ba817a1fef78f80547953d5ff634fdb0")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","5301d98a4891d291ad0ed494bdee6ea3f7a588ba")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)

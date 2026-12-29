@@ -60,6 +60,41 @@ class ProductCaptureHostTests(unittest.TestCase):
   self.assertIsNone(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/.MainActivity}\nmCurrentFocus=null"))
   self.assertEqual(permissions(RECORD+": granted=false\n"+NOTIFY+": granted=true"),{RECORD:False,NOTIFY:True})
   with self.assertRaises(Hold):permissions(RECORD+": granted=true")
+ def test_bounded_explicit_permission_receipts(self):
+  from product_capture_smoke import wait_permission_evidence,PERMISSION_READ_ATTEMPTS
+  from pathlib import Path
+  denied=RECORD+": granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]\n"+NOTIFY+": granted=false, flags=[ ]"
+  granted=" \t"+RECORD+" : \tgranted = true , flags = [ USER_SET ]\n"+NOTIFY+": granted=false"
+  self.assertEqual(permissions(denied),{RECORD:False,NOTIFY:False})
+  self.assertEqual(permissions(granted),{RECORD:True,NOTIFY:False})
+  for raw,code in [(RECORD+"\n"+NOTIFY,"PERMISSION_BOTH_MISSING"),(RECORD+": granted=false","PERMISSION_NOTIFY_MISSING"),(NOTIFY+": granted=false","PERMISSION_RECORD_MISSING"),(denied+"\n"+RECORD+": granted=true","PERMISSION_RECORD_AMBIGUOUS"),(denied+"\n"+NOTIFY+": granted=true","PERMISSION_NOTIFY_AMBIGUOUS"),(RECORD+": granted=falseish\n"+NOTIFY+": granted=false","PERMISSION_RECORD_INVALID"),(RECORD+": granted=false\n"+NOTIFY+": granted = unknown","PERMISSION_NOTIFY_INVALID"),(denied+"\n"+NOTIFY+": granted=false, malicious=1","PERMISSION_NOTIFY_INVALID")]:
+   with self.assertRaisesRegex(Hold,code):permissions(raw)
+  def execute(sequence,expect_denied=False):
+   calls=[];pauses=[];it=iter(sequence)
+   def read():
+    calls.append(1);item=next(it)
+    if isinstance(item,Exception):raise item
+    return item
+   try:result=wait_permission_evidence(read,pauses.append,expect_denied=expect_denied)
+   except Hold as exc:result=str(exc)
+   return result,len(calls),pauses
+  self.assertEqual(execute(["",RECORD+": granted=false",Hold("COMMAND_HOLD"),denied]),({RECORD:False,NOTIFY:False},4,[.5]*3))
+  # Sequential partial snapshots are not merged to invent a positive proof.
+  partials=[RECORD+": granted=false",NOTIFY+": granted=false"]*(PERMISSION_READ_ATTEMPTS//2)
+  self.assertEqual(execute(partials),("PERMISSION_RECORD_MISSING",PERMISSION_READ_ATTEMPTS,[.5]*(PERMISSION_READ_ATTEMPTS-1)))
+  self.assertEqual(execute([Hold("COMMAND_HOLD")]*PERMISSION_READ_ATTEMPTS),("PERMISSION_READ_UNAVAILABLE",PERMISSION_READ_ATTEMPTS,[.5]*(PERMISSION_READ_ATTEMPTS-1)))
+  self.assertEqual(execute([denied+"\n"+RECORD+": granted=true",denied]),("PERMISSION_RECORD_AMBIGUOUS",1,[]))
+  self.assertEqual(execute([RECORD+": granted=maybe",denied]),("PERMISSION_RECORD_INVALID",1,[]))
+  self.assertEqual(execute([RECORD+": granted: false",denied]),("PERMISSION_RECORD_INVALID",1,[]))
+  self.assertEqual(execute([Hold("HOST_NAMESPACE"),denied]),("HOST_NAMESPACE",1,[]))
+  self.assertEqual(execute([granted]),({RECORD:True,NOTIFY:False},1,[]))
+  self.assertEqual(execute([RECORD+": granted=true",denied],True),("PERMISSION_RECORD_UNEXPECTED_GRANTED",1,[]))
+  self.assertEqual(execute([NOTIFY+": granted=true",denied],True),("PERMISSION_NOTIFY_UNEXPECTED_GRANTED",1,[]))
+  self.assertEqual(execute([granted,denied],True),("PERMISSION_RECORD_UNEXPECTED_GRANTED",1,[]))
+  self.assertEqual(execute(["",denied],True),({RECORD:False,NOTIFY:False},2,[.5]))
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  self.assertIn('wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)',source)
+  self.assertIn('require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")',source)
  def test_appops_and_notification(self):
   self.assertIs(appops("RECORD_AUDIO: allow; time=+1s ago; running"),True)
   self.assertIs(appops("RECORD_AUDIO: allow; duration=+10s"),False)

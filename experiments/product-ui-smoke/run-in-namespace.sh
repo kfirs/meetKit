@@ -148,6 +148,8 @@ set +e
 timeout -k 5 420 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/smoke.log" 1048576
 smoke_status=("${PIPESTATUS[@]}")
 set -e
+# Publish only fixed bounded stage and usability markers, including timeout.
+grep -E '^PRODUCT_UI_(STAGE:(PREFLIGHT|LAUNCH|INITIAL_CAPTURE|UNCONSENTED_START|HISTORY_EMPTY|FIXTURE|HISTORY_DETAIL|SETTINGS_AGENT|SETTINGS_LANGUAGE|PREFERENCE_SAVE|REOPEN|SERVER_ORIGIN|SERVER_TOKEN|SERVER_SAVE|FINAL|CLEANUP):(BEGIN|PASS|HOLD)|USABILITY:EDITABLE_TARGET_LT48DP:(AGENT_NAME|SERVER_ORIGIN|SERVER_TOKEN))$' "$base/smoke.log" | tail -35 || true
 if [[ "${smoke_status[*]}" == "0 0" ]]; then
   [[ $(grep -c '^OFFLINE verified:' "$base/smoke.log") == 11 ]] || { echo "PRODUCT_UI_CHILD:HOLD_ISOLATION_RECEIPT";exit 1; }
   grep -q '^PASS: exact product label/icon/launcher,' "$base/smoke.log" || { echo "PRODUCT_UI_CHILD:HOLD_SMOKE_RECEIPT";exit 1; }

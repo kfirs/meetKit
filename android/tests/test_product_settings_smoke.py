@@ -229,6 +229,31 @@ class SmokeTest(unittest.TestCase):
             with self.assertRaises(smoke.InstallHold) as e:smoke.install_exact_ui_apk('user-phone',apk,lambda *_a,**_kw:(_ for _ in ()).throw(TypeError()))
             self.assertEqual(e.exception.code,'INSTALL_EXEC')
 
+    def test_editable_target_and_focus_are_not_button_usability(self):
+        label='Add agent display name';width,height,dpi=720,1280,320
+        node=lambda text,desc,extra='':ET.fromstring(f'<hierarchy><node package="{P}" class="android.widget.EditText" content-desc="{desc}" text="{text}" visible-to-user="true" enabled="true" clickable="true" focusable="true" focused="true" bounds="[20,80][700,160]" {extra}/></hierarchy>')
+        tree=node(label,label)
+        self.assertTrue(smoke.verify_editable_focus(tree,label,None,width,height,dpi))
+        self.assertIsNone(smoke.find_control(tree,label,width,height,action=True,min_height=96))
+        self.assertTrue(smoke.verify_editable_focus(node('FixtureAgent',label),label,'FixtureAgent',width,height,dpi))
+        with self.assertRaises(AssertionError):smoke.verify_editable_focus(node('wrong',label),label,'FixtureAgent',width,height,dpi)
+        tree.find('node').set('focused','false')
+        with self.assertRaises(AssertionError):smoke.verify_editable_focus(tree,label,None,width,height,dpi)
+        tree.find('node').set('bounds','[20,80][700,130]');self.assertIsNone(smoke.exact_editable(tree,label,width,height,dpi))
+        secret='Writer token (never displayed or sent except to this server)'
+        self.assertTrue(smoke.verify_editable_focus(node(secret,secret,'password="true"'),secret,None,width,height,dpi))
+        self.assertTrue(smoke.verify_editable_focus(node('••••',secret,'password="true"'),secret,'fake',width,height,dpi))
+        with self.assertRaises(AssertionError):smoke.verify_editable_focus(node('fake',secret,'password="true"'),secret,'fake',width,height,dpi)
+        with self.assertRaises(AssertionError):smoke.verify_editable_focus(node('••••',secret,'password="false"'),secret,'fake',width,height,dpi)
+        d=node(label,label);ET.SubElement(d,'node',d.find('node').attrib)
+        with self.assertRaises(AssertionError):smoke.exact_editable(d,label,width,height,dpi)
+        scroll=ET.fromstring(f'<hierarchy><node package="{P}" class="android.widget.ScrollView" scrollable="true" bounds="[0,200][720,1120]"/></hierarchy>')
+        self.assertEqual(smoke.scroll_region(scroll,width,height,dpi),(0,200,720,1120))
+        scroll.find('node').set('package','other');self.assertIsNone(smoke.scroll_region(scroll,width,height,dpi))
+        self.assertEqual(smoke.focus_package(f'mCurrentFocus=Window{{12abc u0 {P}/.MainActivity}}'),P)
+        self.assertIsNone(smoke.focus_package('mCurrentFocus=null'))
+        with self.assertRaises(AssertionError):smoke.emit_ui_stage('PRIVATE_TEXT','BEGIN')
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>

@@ -112,14 +112,45 @@ def appops(raw):
     if re.search(r"\bduration=[+]?[0-9]",line) and (not re.search(r"\brunning",line,re.I) or re.search(r"\brunning=false\b",line,re.I)):return False
     return None
 
-def permissions(raw):
-    pairs=re.findall(r"(android\.permission\.(?:RECORD_AUDIO|POST_NOTIFICATIONS)): granted=(true|false)",raw)
+PERMISSION_MISSING_CODES={"PERMISSION_RECORD_MISSING","PERMISSION_NOTIFY_MISSING","PERMISSION_BOTH_MISSING"}
+PERMISSION_READ_ATTEMPTS=8
+
+def permissions(raw,*,expect_denied=False):
+    """Explicit package-manager booleans, never infer denial from absence."""
+    require(isinstance(raw,str),"PERMISSION_EVIDENCE_FORMAT")
     found={}
-    for key,value in pairs:
-        require(key not in found or found[key]==(value=="true"),"AMBIGUOUS_PERMISSION")
-        found[key]=value=="true"
-    require(set(found)=={RECORD,NOTIFY},"PERMISSION_EVIDENCE_MISSING")
+    for key,field in ((RECORD,"RECORD"),(NOTIFY,"NOTIFY")):
+        # Android dumpsys lists requested names without ': granted='; those
+        # are not permission-state evidence. Anchored state lines only.
+        prefix=re.compile(r"^[ \t]*"+re.escape(key)+r"[ \t]*:")
+        value=re.compile(r"^[ \t]*"+re.escape(key)+r"[ \t]*:[ \t]*granted[ \t]*=[ \t]*(true|false)(?:[ \t]*,[ \t]*flags[ \t]*=[ \t]*\[[^\]\r\n]*\])?[ \t]*$")
+        for line in raw.splitlines():
+            if not prefix.match(line):continue
+            match=value.fullmatch(line)
+            require(match is not None,"PERMISSION_"+field+"_INVALID")
+            state=match[1]=="true"
+            require(key not in found or found[key]==state,"PERMISSION_"+field+"_AMBIGUOUS")
+            require(not (expect_denied and state),"PERMISSION_"+field+"_UNEXPECTED_GRANTED")
+            found[key]=state
+    if not found:raise Hold("PERMISSION_BOTH_MISSING")
+    if RECORD not in found:raise Hold("PERMISSION_RECORD_MISSING")
+    if NOTIFY not in found:raise Hold("PERMISSION_NOTIFY_MISSING")
     return found
+
+def wait_permission_evidence(read,sleep=time.sleep,*,expect_denied=False):
+    """Bounded read-only convergence; no mutation, no partial-snapshot merge."""
+    last="PERMISSION_READ_UNAVAILABLE"
+    for attempt in range(PERMISSION_READ_ATTEMPTS):
+        try:return permissions(read(),expect_denied=expect_denied)
+        except Hold as exc:
+            code=str(exc)
+            # Only absence/read-command failure is retryable, not an explicit
+            # malformed or conflicting boolean or any independent safety gate.
+            if code=="COMMAND_HOLD":last="PERMISSION_READ_UNAVAILABLE"
+            elif code in PERMISSION_MISSING_CODES:last=code
+            else:raise
+        if attempt+1<PERMISSION_READ_ATTEMPTS:sleep(.5)
+    raise Hold(last)
 
 def notification_present(raw):
     # Exact package/id key, no content or notification strings logged.
@@ -327,7 +358,7 @@ def main():
         try:return ET.fromstring(data)
         except ET.ParseError:raise Hold("UI_DUMP_INVALID")
     def focus():return focus_package(sh("dumpsys","window",timeout=5))
-    def perm():return permissions(sh("dumpsys","package",PACKAGE))
+    def perm(expect_denied=False):return wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)
     def op():return appops(sh("cmd","appops","get",PACKAGE,"RECORD_AUDIO",timeout=5))
     def notice(expected):require(notification_present(sh("cmd","notification","list",timeout=5)) is expected,"NOTIFICATION_UNCONFIRMED")
     def assert_op(expected):
@@ -462,7 +493,7 @@ def main():
         stage_pass()
         stage_begin("INSTALL")
         install_capture_apk(a.serial,a.apk);installed=True
-        require(perm()=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
+        require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
         require(re.fullmatch(r"[0-9]+",sh("run-as",PACKAGE,"id","-u").strip()) is not None,"DEBUG_ONLY")
         require("files" not in sh("run-as",PACKAGE,"ls","-1",".").splitlines(),"FRESH_DATA")
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity",timeout=20)
@@ -475,7 +506,7 @@ def main():
         tap("Start meeting");time.sleep(1)
         # Re-find exact UI controls after the negative gesture; no permission dialog.
         find("Everyone agrees to recording and photos");find("Allow automatic upload for this meeting")
-        verify_unconsented(dump(),focus(),perm(),op(),sh("dumpsys","activity","services",PACKAGE),notification_present(sh("cmd","notification","list",timeout=5)))
+        verify_unconsented(dump(),focus(),perm(expect_denied=True),op(),sh("dumpsys","activity","services",PACKAGE),notification_present(sh("cmd","notification","list",timeout=5)))
         stage_pass()
         stage_begin("START")
         type_fixture("Meeting title (optional)",TITLE)

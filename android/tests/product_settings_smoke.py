@@ -99,6 +99,53 @@ def find_control(root, text, width, height, match="exact", action=False, min_hei
     return next(iter(results.values()),None)
 
 
+
+UI_STAGES=('PREFLIGHT','LAUNCH','INITIAL_CAPTURE','UNCONSENTED_START','HISTORY_EMPTY','FIXTURE','HISTORY_DETAIL','SETTINGS_AGENT','SETTINGS_LANGUAGE','PREFERENCE_SAVE','REOPEN','SERVER_ORIGIN','SERVER_TOKEN','SERVER_SAVE','FINAL','CLEANUP')
+EDITABLE_FIELDS={'Add agent display name':'AGENT_NAME','HTTPS server origin (optional)':'SERVER_ORIGIN','Writer token (never displayed or sent except to this server)':'SERVER_TOKEN'}
+
+
+def emit_ui_stage(stage,status):
+    require(stage in UI_STAGES and status in {'BEGIN','PASS','HOLD'},"Invalid stage marker")
+    print('PRODUCT_UI_STAGE:'+stage+':'+status,flush=True)
+
+
+def exact_editable(tree,label,width,height,dpi):
+    """Functional native input target only, not a 48dp action qualification."""
+    require(label in EDITABLE_FIELDS,"Unknown editable field")
+    found=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('visible-to-user')!='false' and label in {n.get('text',''),n.get('content-desc','')}]
+    require(len(found)<=1,"Ambiguous editable field")
+    if not found:return None
+    node=found[0]
+    if node.get('enabled')!='true' or node.get('clickable')!='true' or node.get('focusable')!='true':return None
+    return node if visible_rect(node,width,height,round(dpi*32/160)) is not None else None
+
+
+def verify_editable_focus(tree,label,expected,width,height,dpi):
+    node=exact_editable(tree,label,width,height,dpi)
+    require(node is not None and node.get('focused')=='true',"Editable focus unconfirmed")
+    focused=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('focused')=='true']
+    require(len(focused)==1 and focused[0] is node,"Ambiguous editable focus")
+    text=node.get('text','')
+    if label=='Writer token (never displayed or sent except to this server)':
+        require(node.get('password')=='true',"Password field not protected")
+        if expected is None:require(text in {'',label},"Unexpected existing token")
+        else:require(len(text)==len(expected) and all(c in {'•','●','*'} for c in text),"Masked synthetic token readback unconfirmed")
+    else:require(text in {'',label} if expected is None else text==expected,"Editable value unconfirmed")
+    return True
+
+
+def focus_package(raw):
+    lines=re.findall(r'(?m)^\s*mCurrentFocus=([^\n]+)',raw)
+    if len(lines)!=1:return None
+    match=re.fullmatch(r'Window\{[0-9a-fA-F]+ u[0-9]+ ([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+\}',lines[0].strip())
+    return match[1] if match else None
+
+
+def scroll_region(tree,width,height,dpi):
+    nodes=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.ScrollView' and n.get('scrollable')=='true' and n.get('visible-to-user')!='false']
+    if len(nodes)!=1:return None
+    return visible_rect(nodes[0],width,height,round(dpi*100/160))
+
 def permissions_from_dump(output):
     result={}
     for name, value in re.findall(r"(android\.permission\.(?:RECORD_AUDIO|POST_NOTIFICATIONS)): granted=(true|false)",output):
@@ -467,6 +514,11 @@ def fixture():
 
 
 def main():
+    stage="PREFLIGHT"
+    emit_ui_stage(stage,"BEGIN")
+    def advance(value):
+        nonlocal stage
+        emit_ui_stage(stage,"PASS");stage=value;emit_ui_stage(stage,"BEGIN")
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial",required=True)
     parser.add_argument("--fresh-disposable-emulator",action="store_true",required=True)
@@ -516,33 +568,55 @@ def main():
     print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
+    def focus():return focus_package(sh("dumpsys","window"))
+
     def xml():
         sh("uiautomator","dump",dump_path)
         tree=ET.fromstring(sh("cat",dump_path))
+        require(focus()==PACKAGE,"Product Activity not focused")
         require(not any(n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")),"Unexpected permission dialog")
         return tree
 
-    def reveal(text,match="exact",action=False):
-        for direction in ("down","up"):
-            for _ in range(20):
-                node=find_control(xml(),text,width,height,match,action,round(dpi*48/160))
-                if node is not None:
-                    return node
-                first,last=(height//3,height*3//4) if direction=="down" else (height*3//4,height//3)
-                sh("input","swipe",str(width//2),str(first),str(width//2),str(last),"240")
-        raise AssertionError("Control missing or undersized: "+text)
+    def reveal(text,match="exact",action=False,editable=False):
+        # Bounded search within exact app scrolling region; no blindly
+        # repeated screen swipes or raw labels in public diagnostics.
+        deadline=time.monotonic()+40
+        for direction in ("up","down"):
+            last_signature=None
+            for _ in range(6):
+                if time.monotonic()>deadline:break
+                tree=xml()
+                node=exact_editable(tree,text,width,height,dpi) if editable else find_control(tree,text,width,height,match,action,round(dpi*48/160))
+                if node is not None:return node
+                region=scroll_region(tree,width,height,dpi)
+                if region is None:break
+                signature=tuple((n.get('text'),n.get('content-desc'),n.get('bounds')) for n in tree.iter('node') if n.get('package')==PACKAGE)
+                if signature==last_signature:break
+                last_signature=signature
+                x1,y1,x2,y2=region;first=y1+(y2-y1)//4;last=y2-(y2-y1)//4
+                if direction=='down':first,last=last,first
+                sh("input","swipe",str((x1+x2)//2),str(first),str((x1+x2)//2),str(last),"240")
+        raise AssertionError("Missing or undersized exact control")
 
-    def tap(text):
-        node=reveal(text,action=True)
-        x1,y1,x2,y2=rect(node)
-        sh("input","tap",str((x1+x2)//2),str((y1+y2)//2))
-        time.sleep(.5)
+    def tap(text,editable=False):
+        node=reveal(text,action=not editable,editable=editable)
+        before=rect(node);fresh=xml()
+        target=exact_editable(fresh,text,width,height,dpi) if editable else find_control(fresh,text,width,height,'exact',True,round(dpi*48/160))
+        require(target is not None and rect(target)==before,"Visible control changed before action")
+        x1,y1,x2,y2=before
+        if editable and min(x2-x1,y2-y1)<round(dpi*48/160):print("PRODUCT_UI_USABILITY:EDITABLE_TARGET_LT48DP:"+EDITABLE_FIELDS[text],flush=True)
+        sh("input","tap",str((x1+x2)//2),str((y1+y2)//2));time.sleep(.5)
 
     def type_text(field,value):
-        tap(field)
-        sh("input","text",value)
+        require((field,value) in {('Add agent display name','FixtureAgent'),('HTTPS server origin (optional)',FIXTURE_ORIGIN),('Writer token (never displayed or sent except to this server)','synthetic-fixture-only')},"Unexpected fixture field")
+        tap(field,editable=True)
+        verify_editable_focus(xml(),field,None,width,height,dpi)
+        sh("input","text",value.replace(' ','%s'))
+        if field=="Writer token (never displayed or sent except to this server)":time.sleep(2) # Native password last-character preview timeout.
+        verify_editable_focus(xml(),field,value,width,height,dpi)
         if re.search(r"(?:mInputShown|mIsInputViewShown)=true",sh("dumpsys","input_method")):
             sh("input","keyevent","4")
+        require(focus()==PACKAGE,"Product Activity not focused after input")
 
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
@@ -552,23 +626,25 @@ def main():
         require(reveal("Allow automatic upload for this meeting").get("checked")=="false","Upload unexpectedly approved")
 
     try:
+        advance("LAUNCH")
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2)
         offline("after launch")
+        advance("INITIAL_CAPTURE")
         reveal(LABEL)
         reveal("Agent preference: No default (local only)","contains")
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
-        capture_idle();tap("Start meeting");capture_idle();offline("after unconsented Start")
-        tap("Meetings")
+        capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
+        advance("HISTORY_EMPTY");tap("Meetings")
         reveal("No finished meetings in the loaded local list.","contains")
         tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains")
-        offline("before synthetic fixture")
+        advance("FIXTURE");offline("before synthetic fixture")
         folder="files/meetings/"+FIXTURE_ID
         sh("run-as",PACKAGE,"mkdir",folder) # Must fail on fixture collision
         subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],
                        input=json.dumps(fixture()).encode(),check=True,timeout=15)
         tap("Refresh local meetings");reveal("Synthetic prior meeting")
-        tap("Open meeting: Synthetic prior meeting")
+        advance("HISTORY_DETAIL");tap("Open meeting: Synthetic prior meeting")
         reveal("Finished local record","contains");reveal("Evidence 1–10 of 12","contains");reveal("\nSynthetic note 1","suffix")
         tap("Next evidence page");reveal("Evidence 11–12 of 12","contains");reveal("\nSynthetic note 12","suffix")
         tap("Previous evidence page");reveal("Evidence 1–10 of 12","contains")
@@ -579,27 +655,33 @@ def main():
         tap("Open meeting: Synthetic prior meeting");reveal("Finished local record","contains")
         tap("Meetings");reveal("Synthetic prior meeting")
         offline("after selected history")
-        tap("Settings · Agents");type_text("Add agent display name","FixtureAgent")
+        advance("SETTINGS_AGENT");tap("Settings · Agents");type_text("Add agent display name","FixtureAgent")
         tap("Add named agent");tap("Preferred agent");tap("FixtureAgent")
-        tap("Preferred transcript language");tap("Hebrew")
+        advance("SETTINGS_LANGUAGE");tap("Preferred transcript language");tap("Hebrew")
         reveal("Hebrew offline model requires device and app qualification.","contains")
-        offline("before preference save")
+        advance("PREFERENCE_SAVE");offline("before preference save")
         tap("Save agent and language preferences");tap("Save");time.sleep(1);tap("Capture")
         reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
         capture_idle()
-        offline("before reopen");sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2);offline("after reopen")
+        advance("REOPEN");offline("before reopen");sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2);offline("after reopen")
         reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
-        tap("Settings · Agents");type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
-        type_text("Writer token (never displayed or sent except to this server)","synthetic-fixture-only")
-        offline("before private origin save");tap("Save private server setup");tap("Save");time.sleep(2);tap("Capture")
+        advance("SERVER_ORIGIN");tap("Settings · Agents");type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
+        advance("SERVER_TOKEN");type_text("Writer token (never displayed or sent except to this server)","synthetic-fixture-only")
+        advance("SERVER_SAVE");offline("before private origin save");tap("Save private server setup");tap("Save");time.sleep(2);tap("Capture")
         reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
-        capture_idle();offline("after final consent check")
-        print("PASS: exact product label/icon/launcher, profile bounds/48dp actions, unconsented Start, selected notes-only history/back/refresh, preference save/reopen and exact private origin. NO mic/camera/upload/agent activity qualified.")
+        advance("FINAL");capture_idle();offline("after final consent check")
+        emit_ui_stage(stage,"PASS")
+        print("PASS: exact product label/icon/launcher, profile bounds/48dp button actions (editable field targets separately reported), unconsented Start, selected notes-only history/back/refresh, preference save/reopen and exact private origin. NO mic/camera/upload/agent activity qualified.")
+    except Exception:
+        emit_ui_stage(stage,"HOLD");raise
     finally:
+        emit_ui_stage("CLEANUP","BEGIN")
         try:
-            offline("final cleanup")
-        finally:
-            sh("rm","-f",dump_path)
+            try:offline("final cleanup")
+            finally:sh("rm","-f",dump_path)
+        except Exception:
+            emit_ui_stage("CLEANUP","HOLD");raise
+        else:emit_ui_stage("CLEANUP","PASS")
 
 
 if __name__=="__main__":
