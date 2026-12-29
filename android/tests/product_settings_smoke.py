@@ -961,6 +961,7 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
     scope=parser.add_mutually_exclusive_group()
+    scope.add_argument("--local-export-only",action="store_true",help="Independent synthetic local ZIP export; no preferences exercised")
     scope.add_argument("--settings-export",action="store_true",help="Independent local-only settings and synthetic ZIP export journey")
     scope.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
     scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
@@ -968,7 +969,7 @@ def main():
     scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
-    require(not (args.observe_history or args.observe_media_only or args.settings_export) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(not (args.observe_history or args.observe_media_only or args.settings_export or args.local_export_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -1015,7 +1016,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history or args.observe_media_only or args.settings_export or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.observe_media_only or args.settings_export or args.local_export_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1355,22 +1356,24 @@ def main():
         require(reveal("Upload options",action=True).get("content-desc")==wanted,"Upload options state mismatch")
 
 
-    def settings_export():
+    def settings_export(export_only=False):
         """Fresh synthetic local UI only; no private server setup or agent transfer."""
         from contextlib import contextmanager
         from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID
         from local_export_proof import exact_zip,picker_save_target,picker_window,picker_component,verify_stages,STAGES,PICKERS
         from product_usability_observer import source_safe,screenshot_hash
         stages=[]
+        expected=STAGES[9:] if export_only else STAGES
+        marker="PRODUCT_UI_LOCAL_EXPORT:" if export_only else "PRODUCT_UI_SETTINGS_EXPORT:"
         @contextmanager
         def step(name):
-            require(name==STAGES[len(stages)],"Settings/export stage order")
-            print("PRODUCT_UI_SETTINGS_EXPORT:"+name+":BEGIN",flush=True)
+            require(name==expected[len(stages)],"Settings/export stage order")
+            print(marker+name+":BEGIN",flush=True)
             try:yield
             except Exception:
-                print("PRODUCT_UI_SETTINGS_EXPORT:"+name+":HOLD",flush=True);raise
+                print(marker+name+":HOLD",flush=True);raise
             stages.append(name)
-            print("PRODUCT_UI_SETTINGS_EXPORT:"+name+":PASS",flush=True)
+            print(marker+name+":PASS",flush=True)
         def no_capture():
             offline("settings/export boundary",emit=False)
             require(permissions()==initial,"Permission state changed")
@@ -1417,35 +1420,40 @@ def main():
             parts=resolved.splitlines();require(bool(parts),"No native create-document resolver")
             expected=picker_component(parts[-1]);require(expected in PICKERS,"Unexpected create-document resolver")
             tap("Choose destination");actual=wait_picker();require(actual==expected,"Picker resolver changed");return actual
-        with step("SETTINGS_OPEN"):
-            tap("Settings");reveal("No verified agent connection is available here yet.","contains");no_capture()
-        advance("SETTINGS_AGENT")
-        with step("AGENT_NAME_FOCUS"):
-            reveal("Add agent display name",editable=True)
-        with step("AGENT_NAME_READBACK"):
-            type_text("Add agent display name","FixtureAgent")
-        with step("AGENT_ADD"):
-            tap("Add named agent")
-            reveal("Preferred agent",action=True)
-        with step("AGENT_SELECT"):
-            with settings_detail_step("AGENT_SPINNER"):tap("Preferred agent")
-            with settings_detail_step("AGENT_SELECT"):select_spinner("Preferred agent")
-        advance("SETTINGS_LANGUAGE")
-        with step("LANGUAGE_SELECT"):
-            with settings_detail_step("LANGUAGE_SPINNER"):tap("Preferred transcript language")
-            with settings_detail_step("LANGUAGE_SELECT"):select_spinner("Preferred transcript language")
-            reveal("Hebrew offline model requires device and app qualification.","contains")
-        advance("PREFERENCE_SAVE")
-        with step("PREF_CONFIRM"):
-            tap("Save agent and language preferences");reveal("Save local preferences?");tap("Save")
-        with step("PREF_READBACK"):
-            tap("Capture");upload_options(True);reveal("Agent preference: FixtureAgent (not connected)","contains")
-            reveal("Transcript language preference: Hebrew","contains");capture_idle();no_capture()
-        advance("REOPEN")
-        with step("PREF_COLD_REOPEN"):
-            no_capture();sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity")
-            upload_options(True);reveal("Agent preference: FixtureAgent (not connected)","contains")
-            reveal("Transcript language preference: Hebrew","contains");capture_idle();no_capture()
+        if export_only:
+            advance("HISTORY_EMPTY");tap("Meetings");reveal("No finished meetings in the loaded local list.","contains")
+            tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains");no_capture()
+            advance("FIXTURE")
+        else:
+            with step("SETTINGS_OPEN"):
+                tap("Settings");reveal("No verified agent connection is available here yet.","contains");no_capture()
+            advance("SETTINGS_AGENT")
+            with step("AGENT_NAME_FOCUS"):
+                reveal("Add agent display name",editable=True)
+            with step("AGENT_NAME_READBACK"):
+                type_text("Add agent display name","FixtureAgent")
+            with step("AGENT_ADD"):
+                tap("Add named agent")
+                reveal("Preferred agent",action=True)
+            with step("AGENT_SELECT"):
+                with settings_detail_step("AGENT_SPINNER"):tap("Preferred agent")
+                with settings_detail_step("AGENT_SELECT"):select_spinner("Preferred agent")
+            advance("SETTINGS_LANGUAGE")
+            with step("LANGUAGE_SELECT"):
+                with settings_detail_step("LANGUAGE_SPINNER"):tap("Preferred transcript language")
+                with settings_detail_step("LANGUAGE_SELECT"):select_spinner("Preferred transcript language")
+                reveal("Hebrew offline model requires device and app qualification.","contains")
+            advance("PREFERENCE_SAVE")
+            with step("PREF_CONFIRM"):
+                tap("Save agent and language preferences");reveal("Save local preferences?");tap("Save")
+            with step("PREF_READBACK"):
+                tap("Capture");upload_options(True);reveal("Agent preference: FixtureAgent (not connected)","contains")
+                reveal("Transcript language preference: Hebrew","contains");capture_idle();no_capture()
+            advance("REOPEN")
+            with step("PREF_COLD_REOPEN"):
+                no_capture();sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity")
+                upload_options(True);reveal("Agent preference: FixtureAgent (not connected)","contains")
+                reveal("Transcript language preference: Hebrew","contains");capture_idle();no_capture()
         # Only the previously verified disposable media fixture is inserted.
         prepared=verify_local_fixture(args.synthetic_media_fixture,MEETING_ID,MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID)
         fixture_data={name:data for _,name,data,_ in prepared}
@@ -1454,7 +1462,10 @@ def main():
         sh("run-as",PACKAGE,"mkdir",MEDIA_FIXTURE_DIR)
         for role,name,data,digest in prepared:
             copy_fixture(args.serial,role,name,data,digest);readback_fixture(args.serial,role,name,data,digest)
-        no_capture();tap("Meetings");tap("Refresh local meetings");selected()
+        if export_only:
+            advance("HISTORY_DETAIL");no_capture();tap("Refresh local meetings");selected()
+        else:
+            no_capture();tap("Meetings");tap("Refresh local meetings");selected()
         with step("EXPORT_OPEN"):open_export()
         with step("EXPORT_CONFIRM_CANCEL"):
             tap("Cancel");selected();absent();no_capture()
@@ -1496,8 +1507,10 @@ def main():
         with step("HISTORY_UNCHANGED"):
             for role,name,data,digest in prepared:readback_fixture(args.serial,role,name,data,digest)
             selected();no_capture();tap("Capture");capture_idle()
-        verify_stages(stages);advance("FINAL");offline("after local settings/export")
-        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:SETTINGS_EXPORT_PASS",flush=True)
+        if export_only:require(tuple(stages)==expected,"Incomplete local export stages")
+        else:verify_stages(stages)
+        advance("FINAL");offline("after local export")
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:"+("LOCAL_EXPORT_ONLY_PASS" if export_only else "SETTINGS_EXPORT_PASS"),flush=True)
 
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
@@ -1530,6 +1543,8 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
+        if args.local_export_only:
+            settings_export(export_only=True);return
         if args.settings_export:
             settings_export();return
         if args.observe_history or args.observe_media_only:

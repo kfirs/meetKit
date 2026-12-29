@@ -64,11 +64,26 @@ def settings_export_receipts(raw):
     if details!=expected_details or any(x.startswith("PRODUCT_UI_POPUP_HOLD:") for x in lines):raise ValueError("SPINNER_SCOPE")
     return SETTINGS_EXPORT_STAGES
 
+def local_export_only_receipts(raw):
+    if not isinstance(raw,str) or len(raw.encode())>MAX:raise ValueError("BOUNDED")
+    lines=raw.splitlines();stages=SETTINGS_EXPORT_STAGES[9:]
+    steps=[x for x in lines if x.startswith("PRODUCT_UI_LOCAL_EXPORT:")]
+    if steps!=["PRODUCT_UI_LOCAL_EXPORT:"+stage+":"+state for stage in stages for state in ("BEGIN","PASS")]:raise ValueError("EXPORT_ONLY_STAGES")
+    if [x for x in lines if x.startswith("PRODUCT_UI_SCOPE:")]!=["PRODUCT_UI_SCOPE:LOCAL_EXPORT_ONLY_PASS"]:raise ValueError("SCOPE")
+    if any(x.startswith(("PRODUCT_UI_FIELD:","PRODUCT_UI_SETTINGS:","PRODUCT_UI_SETTINGS_EXPORT:","PRODUCT_UI_POPUP_HOLD:")) for x in lines):raise ValueError("NO_SETTINGS_SCOPE")
+    if any(x.endswith(":HOLD") for x in lines if x.startswith("PRODUCT_UI_")):raise ValueError("HOLD")
+    for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","HISTORY_EMPTY","FIXTURE","HISTORY_DETAIL","FINAL","CLEANUP"):
+        if lines.count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1:raise ValueError("PREFLIGHT")
+    if any(x.startswith("PRODUCT_UI_STAGE:"+stage+":") for x in lines for stage in ("SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN")):raise ValueError("NO_SETTINGS_SCOPE")
+    return stages
+
 if __name__=='__main__':
     try:
         with Path(sys.argv[1]).open('rb') as f:data=f.read(MAX+1)
-        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2] not in ('--media-only','--settings-export'):raise ValueError('MODE')
-        if len(sys.argv)==3 and sys.argv[2]=='--settings-export':
+        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2] not in ('--media-only','--settings-export','--local-export-only'):raise ValueError('MODE')
+        if len(sys.argv)==3 and sys.argv[2]=='--local-export-only':
+            local_export_only_receipts(data.decode('utf-8'));print('PRODUCT_UI_OBSERVED_RECEIPT:LOCAL_EXPORT_ONLY_PASS')
+        elif len(sys.argv)==3 and sys.argv[2]=='--settings-export':
             settings_export_receipts(data.decode('utf-8'));print('PRODUCT_UI_OBSERVED_RECEIPT:SETTINGS_EXPORT_PASS')
         else:
             receipts(data.decode('utf-8'),media_only=len(sys.argv)==3)
