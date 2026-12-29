@@ -91,6 +91,9 @@ def safe_progress(lines):
         screen=re.fullmatch(r"LAB_SCREEN:([A-Z_]+)",line.strip())
         if screen and screen[1] in SCREEN_STATES and len(seen)<len(STAGES)*2+8:
             seen.append("LAB_SCREEN:"+screen[1])
+        pause=re.fullmatch(r"LAB_PAUSE:([A-Z_]+):([A-Z_]+):([A-Z_]+):([A-Z_]+)",line.strip())
+        if pause and pause[1] in PAUSE_WHEN and pause[2] in PAUSE_STATES and pause[3] in PAUSE_PHASES and pause[4] in PAUSE_APPOPS:
+            seen.append("LAB_PAUSE:"+":".join(pause.groups()))
     return seen
 
 def diagnostic_codes(tree,*,receipt_only=False):
@@ -109,6 +112,26 @@ def diagnostic_codes(tree,*,receipt_only=False):
             if is_receipt and journal and journal[1] in DURABLE_STATES:journals.add(journal[1])
     return (next(iter(holds)) if len(holds)==1 else None,
             next(iter(journals)) if len(journals)==1 else None)
+
+PAUSE_WHEN=frozenset(("BEFORE_TAP","AFTER_TAP","WAIT","TIMEOUT"))
+PAUSE_STATES=frozenset(s.replace(" ","_") for s in STATES)|{"UI_UNKNOWN"}
+PAUSE_PHASES=HOLD_STEPS|{"UNKNOWN"}
+PAUSE_APPOPS=frozenset(("ACTIVE","INACTIVE","UNKNOWN"))
+
+def pause_snapshot(tree,raw_ops):
+    status=[];phases=set()
+    if tree is not None:
+        status=[s.replace(" ","_") for s in STATES if exact_status(tree,s)]
+        for node in tree.iter("node"):
+            if node.attrib.get("package")!=PACKAGE or node.attrib.get("class")!="android.widget.TextView":continue
+            lines=node.attrib.get("text","").splitlines()
+            if lines and lines[0].startswith("Last stopped UI result: "):continue
+            for line in lines:
+                phase=re.fullmatch(r"Phase: ([A-Z_]+)",line)
+                if phase and phase[1] in HOLD_STEPS:phases.add(phase[1])
+    ops=appops_running(raw_ops) if raw_ops is not None else None
+    return (status[0] if len(status)==1 else "UI_UNKNOWN",next(iter(phases)) if len(phases)==1 else "UNKNOWN",
+            "ACTIVE" if ops is True else "INACTIVE" if ops is False else "UNKNOWN")
 
 SCREEN_STATES=frozenset(("OFF","ON","DOZE","TRANSITION","UNKNOWN","CONFLICT","MULTIPLE_DISPLAYS","QUERY_FAILED"))
 def screen_evidence(power,display):
@@ -244,12 +267,27 @@ def main():
             journal=None # no exact matching persisted hold; stale/contradictory receipt cannot prove journal
         if journal:print("LAB_JOURNAL:"+journal,flush=True)
 
+    last_pause=None;pause_emitted=0
+    def emit_pause(when,tree=None,*,fetch=False):
+        nonlocal last_pause,pause_emitted
+        if fetch:
+            observed=safe_state(timeout=4);tree=observed[0] if observed is not None else None
+        try:raw_ops=adb("shell","cmd","appops","get",PACKAGE,"RECORD_AUDIO",timeout=3)
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError):raw_ops=None
+        snapshot=pause_snapshot(tree,raw_ops)
+        # Bounded change-only pending snapshots; always retain final timeout.
+        if when!="WAIT" or (snapshot!=last_pause and pause_emitted<8):
+            print("LAB_PAUSE:"+when+":"+":".join(snapshot),flush=True);pause_emitted+=1
+        last_pause=snapshot
     def wait(text,name,seconds=90,*,exact=False,predicate=None,down=False):
         deadline=time.monotonic()+seconds;scrolls=0
         while time.monotonic()<deadline:
             observed=safe_state()
-            if observed is None:time.sleep(.5);continue
+            if observed is None:
+                if name=="paused":emit_pause("WAIT")
+                time.sleep(.5);continue
             tree,raw=observed;visible=texts(tree)
+            if name=="paused":emit_pause("WAIT",tree)
             if any(exact_status(tree,state) for state in ("REVIEW REQUIRED","INTERRUPTED","RELEASE UNKNOWN","NOT STARTED")) or any(s.startswith("HOLD ·") for s in visible):
                 stage(current_stage,"FAILED")
                 emit_hold_diagnostic(tree)
@@ -265,6 +303,7 @@ def main():
             elif down and scrolls<8:
                 if swipe(tree,scrolls>=4):scrolls+=1
             time.sleep(.5)
+        if name=="paused":emit_pause("TIMEOUT",fetch=True)
         stage(current_stage,"TIMEOUT");raise RuntimeError("Timed out waiting for exact stage evidence")
     def observe_screen():
         try:
@@ -325,7 +364,7 @@ def main():
             stage("LOCK_APP_OP_ACTIVE");operation(True,"after-lock");stage("LOCK_APP_OP_ACTIVE","PASS")
         else:
             time.sleep(10)
-        stage("PAUSE_TAP");tap("Pause / release microphone");stop1=time.monotonic();stage("PAUSE_TAP","PASS")
+        stage("PAUSE_TAP");emit_pause("BEFORE_TAP",fetch=True);tap("Pause / release microphone");stop1=time.monotonic();stage("PAUSE_TAP","PASS");emit_pause("AFTER_TAP",fetch=True)
         stage("PAUSED");paused=wait("PAUSED","paused",seconds=120,exact=True);stage("PAUSED","PASS")
         stage("PAUSE_APP_OP_INACTIVE");operation(False,"paused");stage("PAUSE_APP_OP_INACTIVE","PASS")
         stage("FIRST_SEGMENT");detail=next((re.search(r"1 verified segment\(s\); ([0-9.]+) s decoded AAC; ([0-9]+) bytes",s) for s in paused if "1 verified segment(s);" in s),None)

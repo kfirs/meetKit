@@ -51,7 +51,21 @@ if ! "$ANDROID_HOME/emulator/emulator" -accel-check >"$base/accel.log" 2>&1 || !
 echo "KVM hardware acceleration usable."
 python "$lab/tests/test_source_boundaries.py"
 python "$lab/tests/test_emulator_journey_parser.py"
+python "$lab/tests/test_codec_probe.py"
 if ! MEETKIT_CAPTURE_LAB_TOOLS="$base/tools" bash "$lab/build.sh" >"$base/build.log" 2>&1; then echo "HOLD: source APK build failed"; exit 1; fi
+if ! MEETKIT_CAPTURE_LAB_TOOLS="$base/tools" bash "$lab/codec/build.sh" >"$base/codec-build.log" 2>&1; then echo "HOLD: isolated codec probe build failed"; exit 1; fi
+codec_apk="$lab/build/MeetKit-Synthetic-AAC-Probe.apk"
+codec_digest=$(sha256sum "$codec_apk" | cut -d' ' -f1)
+"$base/build-tools/android-15/apksigner" verify "$codec_apk" >/dev/null
+"$base/build-tools/android-15/zipalign" -c -P 16 4 "$codec_apk"
+[[ "$("$aapt" dump permissions "$codec_apk")" == "package: com.inpersonmeetkit.capturetest.codecprobe" ]] || exit 1
+"$aapt" dump xmltree "$codec_apk" AndroidManifest.xml > "$base/codec-manifest.txt"
+python - "$base/codec-manifest.txt" <<'VERIFY_CODEC'
+import pathlib,re,sys
+m=pathlib.Path(sys.argv[1]).read_text()
+if re.findall(r"^      E: (activity|service|provider|receiver)\b",m,re.M)!=["activity"]:raise SystemExit(1)
+VERIFY_CODEC
+printf 'Codec probe APK SHA256 %s; bytes %s\n' "$codec_digest" "$(stat -c '%s' "$codec_apk")"
 apk="$lab/build/MeetKit-Capture-Recorder-Check.apk"
 digest=$(sha256sum "$apk" | cut -d' ' -f1)
 "$base/build-tools/android-15/apksigner" verify "$apk" >/dev/null
@@ -113,7 +127,16 @@ done
 ((boot==1)) || { echo "HOLD: emulator boot timed out"; exit 1; }
 [[ "$(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r')" == 1 && "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" == 35 ]] || { echo "HOLD: unexpected Android runtime"; exit 1; }
 adb -s emulator-5554 shell wm dismiss-keyguard >/dev/null 2>&1 || true
-echo "Official isolated API35 emulator booted; starting consented virtual silence journey."
+echo "Official isolated API35 emulator booted; starting file-only codec preflight."
+if timeout 190 python "$lab/codec/verify.py" --serial emulator-5554 --apk "$codec_apk" --sha256 "$codec_digest" --aapt "$aapt" 2>"$base/codec-probe.err"; then
+  echo "LAB_CODEC_PREFLIGHT:PASS"
+  printf 'Independent synthetic file-only AAC preflight PASS; no microphone. APK SHA256 %s.\n' "$codec_digest" >>"${GITHUB_STEP_SUMMARY:?}"
+else
+  echo "LAB_CODEC_PREFLIGHT:HOLD"
+  printf 'Independent synthetic file-only AAC preflight HOLD; capture not attempted.\n' >>"${GITHUB_STEP_SUMMARY:?}"
+  exit 1
+fi
+echo "Starting consented virtual silence journey after independent codec preflight."
 # Each journey owns a fresh install and independent evidence. A lock
 # failure must not erase the prior affirmative foreground seal.
 run_journey(){
@@ -125,7 +148,7 @@ run_journey(){
    | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import safe_progress,STAGES; n=0
 for line in sys.stdin:
     for marker in safe_progress([line]):
-        if n<len(STAGES)*2+8: print(marker,flush=True); n+=1'
+        if n<len(STAGES)*2+24: print(marker,flush=True); n+=1'
   local journey_statuses=("${PIPESTATUS[@]}")
   set -e
   if [[ "${journey_statuses[*]}" == "0 0 0" ]]; then

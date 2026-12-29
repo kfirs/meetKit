@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, screen_evidence, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
+from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, screen_evidence, pause_snapshot, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
 class ParserTests(unittest.TestCase):
     def test_exact(self):
         self.assertFalse(exact_status(ET.fromstring('<root><node package="com.inpersonmeetkit.capturetest.recordercheck" class="android.widget.TextView" text="NOT RECORDING"/></root>'),"RECORDING"))
@@ -69,6 +69,17 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(diagnostic_codes(tree(receipt.replace("result: INTERRUPTED","result: PAUSED")),receipt_only=True),(None,None))
         self.assertEqual(diagnostic_codes(tree("Observed journal state: INTERRUPTED"),receipt_only=True),(None,None))
         self.assertEqual(safe_progress(["private /raw/path","LAB_HOLD:INPUT_CONFIRM:OWN_INPUT_NULL","LAB_HOLD:INPUT_CONFIRM:PRIVATE_ID","LAB_JOURNAL:INTERRUPTED","LAB_JOURNAL:INTERRUPTED raw"]),["LAB_HOLD:INPUT_CONFIRM:OWN_INPUT_NULL","LAB_JOURNAL:INTERRUPTED"])
+    def test_pause_snapshot(self):
+        tree=ET.Element("root")
+        for text in ["FINALIZING","Microphone released. Verifying local audio.\nPhase: AAC_PCM","private /raw/path"]:
+            ET.SubElement(tree,"node",{"package":PACKAGE,"class":"android.widget.TextView","text":text})
+        self.assertEqual(pause_snapshot(tree,b"RECORD_AUDIO: allow; duration=+4s"),("FINALIZING","AAC_PCM","INACTIVE"))
+        self.assertEqual(pause_snapshot(None,None),("UI_UNKNOWN","UNKNOWN","UNKNOWN"))
+        ET.SubElement(tree,"node",{"package":"external.app","class":"android.widget.TextView","text":"Phase: JOURNAL_SEAL"})
+        self.assertEqual(pause_snapshot(tree,b"RECORD_AUDIO: allow; running"),("FINALIZING","AAC_PCM","ACTIVE"))
+        ET.SubElement(tree,"node",{"package":PACKAGE,"class":"android.widget.TextView","text":"Last stopped UI result: PAUSED\nPhase: COMPLETE"})
+        self.assertEqual(pause_snapshot(tree,None),("FINALIZING","AAC_PCM","UNKNOWN"))
+        self.assertEqual(safe_progress(["LAB_PAUSE:WAIT:FINALIZING:AAC_PCM:INACTIVE","LAB_PAUSE:WAIT:FINALIZING:AAC_PCM:INACTIVE raw","LAB_PAUSE:WAIT:FINALIZING:SECRET:INACTIVE"]),["LAB_PAUSE:WAIT:FINALIZING:AAC_PCM:INACTIVE"])
     def test_diagnostic_enum_parity(self):
         import pathlib,re
         source=pathlib.Path(__file__).resolve().parents[1]/"src/com/inpersonmeetkit/app/CaptureLabDiagnostics.java"
