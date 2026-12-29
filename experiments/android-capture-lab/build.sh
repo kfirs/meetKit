@@ -19,7 +19,7 @@ lab=src/com/inpersonmeetkit/app
 mkdir -p "$stage/classes" "$stage/apk"
 java -jar "$tools/ecj.jar" -source 1.8 -target 1.8 -proc:none -nowarn -classpath "$sdk" -d "$stage/classes" \
  "$core"/{CanonicalCaptureLifecycle,CanonicalMeetingStore,CaptureOwnership,NativeTimeline,MeetingStore,FoundationPolicy}.java \
- "$lab"/{CaptureLabActivity,CaptureLabService,CaptureLabSession,CaptureLabRecorder,CaptureLabValidator,CaptureLabInputSignals,CaptureLabDiagnostics,CaptureLabDiagnosticReceipt,CaptureLabProvisioningSelfTest,CaptureLabRecorderTeardown}.java
+ "$lab"/{CaptureLabActivity,CaptureLabService,CaptureLabSession,CaptureLabRecorder,CaptureLabValidator,CaptureLabPacketTimeline,CaptureLabInputSignals,CaptureLabDiagnostics,CaptureLabDiagnosticReceipt,CaptureLabProvisioningSelfTest,CaptureLabRecorderTeardown}.java
 "$bt/aapt2" link -I "$sdk" --manifest AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 35 --version-code 5 --version-name 0.5-recorder-check -o "$stage/apk/base.apk"
 mapfile -t classes < <(find "$stage/classes" -name '*.class' -type f)
 "$bt/d8" --min-api 29 --lib "$sdk" --output "$stage/apk" "${classes[@]}"

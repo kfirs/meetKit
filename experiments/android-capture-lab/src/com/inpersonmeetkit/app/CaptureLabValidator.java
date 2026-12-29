@@ -33,7 +33,8 @@ final class CaptureLabValidator implements CanonicalCaptureLifecycle.Validator {
             x.selectTrack(0);
             format.setInteger(MediaFormat.KEY_PCM_ENCODING,AudioFormat.ENCODING_PCM_16BIT);
             diagnostic.at(Step.AAC_CODEC);codec=MediaCodec.createDecoderByType("audio/mp4a-latm");codec.configure(format,null,null,0);codec.start();started=true;
-            long frames=0,lastInput=-1,lastOutput=-1,progress=System.nanoTime(),start=progress;
+            long frames=0,lastOutput=-1,progress=System.nanoTime(),start=progress;
+            CaptureLabPacketTimeline timeline=new CaptureLabPacketTimeline(rate,declared);
             int outputRate=0;boolean inputDone=false,outputDone=false;
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             while(!outputDone){
@@ -44,16 +45,17 @@ final class CaptureLabValidator implements CanonicalCaptureLifecycle.Validator {
                     int i=codec.dequeueInputBuffer(10000);
                     if(i>=0){
                         ByteBuffer b=codec.getInputBuffer(i);need(b!=null,"missing_input_buffer");b.clear();
-                        long size=x.getSampleSize(),pts=x.getSampleTime();
-                        if(size<0){codec.queueInputBuffer(i,0,0,Math.max(0,lastInput),MediaCodec.BUFFER_FLAG_END_OF_STREAM);inputDone=true;}
-                        else{
-                            if(lastInput<0)diagnostic.fact(Fact.FIRST_PACKET_PTS_US,pts);
-                            boolean validPacket=size>0&&size<=262144&&size<=b.remaining()&&pts>=0&&pts>lastInput&&(lastInput<0||pts-lastInput<=500000);
-                            if(!validPacket){diagnostic.fact(Fact.LAST_PACKET_PTS_US,pts);diagnostic.fact(Fact.LAST_PACKET_BYTES,size);}
-                            need(validPacket,"invalid_aac_packet");
-                            need((x.getSampleFlags()&(MediaExtractor.SAMPLE_FLAG_ENCRYPTED|MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME))==0,"unsupported_packet");
-                            need(x.readSampleData(b,0)==size,"truncated_packet");codec.queueInputBuffer(i,0,(int)size,pts,0);lastInput=pts;x.advance();
-                        }moved=true;
+                        long size=x.getSampleSize(),pts=x.getSampleTime();int track=x.getSampleTrackIndex();
+                        try{
+                            if(size<0){
+                                codec.queueInputBuffer(i,0,0,timeline.end(size,track,pts),MediaCodec.BUFFER_FLAG_END_OF_STREAM);inputDone=true;
+                            }else{
+                                if(!timeline.seen())diagnostic.fact(Fact.FIRST_PACKET_PTS_US,pts);
+                                long codecPts=timeline.packet(size,b.remaining(),track,pts);
+                                need((x.getSampleFlags()&(MediaExtractor.SAMPLE_FLAG_ENCRYPTED|MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME))==0,"unsupported_packet");
+                                need(x.readSampleData(b,0)==size,"truncated_packet");codec.queueInputBuffer(i,0,(int)size,codecPts,0);x.advance();
+                            }
+                        }catch(Exception invalid){diagnostic.fact(Fact.LAST_PACKET_PTS_US,pts);diagnostic.fact(Fact.LAST_PACKET_BYTES,size);throw invalid;}moved=true;
                     }
                 }
                 diagnostic.at(Step.AAC_PCM);int o=codec.dequeueOutputBuffer(info,10000);
@@ -71,7 +73,7 @@ final class CaptureLabValidator implements CanonicalCaptureLifecycle.Validator {
                             ByteBuffer pcm=codec.getOutputBuffer(o);
                             need(outputRate>0&&pcm!=null&&info.offset>=0&&info.size<=262144&&(info.size&1)==0&&(long)info.offset+info.size<=pcm.capacity(),"invalid_pcm_buffer");
                             if(info.presentationTimeUs<0||info.presentationTimeUs<lastOutput)diagnostic.fact(Fact.LAST_PCM_PTS_US,info.presentationTimeUs);
-                            need(info.presentationTimeUs>=0&&info.presentationTimeUs>=lastOutput,"nonmonotonic_pcm");
+                            need(timeline.outputTimeAllowed(info.presentationTimeUs)&&info.presentationTimeUs>=lastOutput,"nonmonotonic_pcm");
                             lastOutput=info.presentationTimeUs;frames+=info.size/2;
                             need(frames<=outputRate*3600L+outputRate,"decoded_audio_too_long");
                         }
@@ -82,8 +84,8 @@ final class CaptureLabValidator implements CanonicalCaptureLifecycle.Validator {
                 }
                 if(moved)progress=System.nanoTime();else need(System.nanoTime()-progress<10_000_000_000L,"decoder_stalled");
             }
-            diagnostic.at(Step.AAC_DURATION);diagnostic.fact(Fact.DECODED_FRAMES,frames);diagnostic.fact(Fact.LAST_PACKET_PTS_US,lastInput);diagnostic.fact(Fact.LAST_PCM_PTS_US,lastOutput);
-            need(outputRate>0&&frames>0&&lastInput>=0,"empty_decode");
+            diagnostic.at(Step.AAC_DURATION);diagnostic.fact(Fact.DECODED_FRAMES,frames);diagnostic.fact(Fact.LAST_PACKET_PTS_US,timeline.lastRaw());diagnostic.fact(Fact.LAST_PCM_PTS_US,lastOutput);
+            need(outputRate>0&&frames>0&&timeline.seen(),"empty_decode");
             // Decoded frames, not wall clock. Padding/compressed-frame timing
             // discrepancies are held by strict canonical close validation.
             long decodedUs=(frames*1_000_000L)/outputRate;diagnostic.fact(Fact.DECODED_MS,decodedUs/1000L);

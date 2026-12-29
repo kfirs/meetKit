@@ -16,7 +16,7 @@ public final class CodecProbeActivity extends Activity {
     private TextView status,details;
     private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){
-        status.setText(result);details.setText("Probe phase: "+phase+"\n"+diag.brief());
+        status.setText(result);details.setText("Probe phase: "+phase+"\n"+diag.display());
         if("CODEC_RUNNING".equals(result))ui.postDelayed(this,250);
     }};
     @Override public void onCreate(Bundle state){

@@ -35,6 +35,24 @@ def observation(tree):
     if state=="CODEC_HOLD" and len(hold)==1:step,cause=next(iter(hold))
     return (state,next(iter(phase)) if len(phase)==1 else "UNKNOWN",step,cause)
 
+def packet_failure_facts(tree):
+    # Only the known synthetic fixture, exact own probe TextView, bounded
+    # numeric packet diagnostics; never dump any UI or raw encoded data.
+    if observation(tree)[:2]!=("CODEC_HOLD","VALID_FIXTURE"):return {}
+    values={}
+    for node in tree.iter("node"):
+        if node.attrib.get("package")!=PACKAGE or node.attrib.get("class")!="android.widget.TextView":continue
+        for line in node.attrib.get("text","").splitlines():
+            m=re.fullmatch(r"(FIRST_PACKET_PTS_US|LAST_PACKET_PTS_US|LAST_PACKET_BYTES): (-?[0-9]{1,11})",line)
+            if not m:continue
+            v=int(m[2])
+            if m[1] in values:return {}
+            if m[1]=="LAST_PACKET_BYTES":
+                if not -1<=v<=64*1024*1024:continue
+            elif not -1_000_000<=v<=3_602_000_000:continue
+            values[m[1]]=v
+    return values
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--serial",required=True);p.add_argument("--apk",required=True,type=pathlib.Path)
@@ -64,7 +82,9 @@ def main():
                 print("LAB_CODEC:"+":".join(current),flush=True);emitted+=1
             previous=current
             if state=="CODEC_PASS" and phase=="COMPLETE":return 0
-            if state=="CODEC_HOLD":return 1
+            if state=="CODEC_HOLD":
+                for key,val in sorted(packet_failure_facts(tree).items()):print("LAB_CODEC_PACKET:"+key+":"+str(val),flush=True)
+                return 1
             time.sleep(.5)
         print("LAB_CODEC:TIMEOUT",flush=True);return 1
     except Exception:

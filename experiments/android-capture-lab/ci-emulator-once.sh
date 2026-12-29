@@ -52,6 +52,9 @@ echo "KVM hardware acceleration usable."
 python "$lab/tests/test_source_boundaries.py"
 python "$lab/tests/test_emulator_journey_parser.py"
 python "$lab/tests/test_codec_probe.py"
+mkdir -p "$base/packet-timeline-host"
+java -jar "$base/tools/ecj.jar" -source 1.8 -target 1.8 -proc:none -nowarn -d "$base/packet-timeline-host" "$lab/src/com/inpersonmeetkit/app/CaptureLabPacketTimeline.java" "$lab/tests/CaptureLabPacketTimelineTest.java"
+java -cp "$base/packet-timeline-host" com.inpersonmeetkit.app.CaptureLabPacketTimelineTest
 if ! MEETKIT_CAPTURE_LAB_TOOLS="$base/tools" bash "$lab/build.sh" >"$base/build.log" 2>&1; then echo "HOLD: source APK build failed"; exit 1; fi
 if ! MEETKIT_CAPTURE_LAB_TOOLS="$base/tools" bash "$lab/codec/build.sh" >"$base/codec-build.log" 2>&1; then echo "HOLD: isolated codec probe build failed"; exit 1; fi
 codec_apk="$lab/build/MeetKit-Synthetic-AAC-Probe.apk"
