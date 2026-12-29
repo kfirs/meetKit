@@ -29,10 +29,13 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF")
-MEDIA_ERRORS=("PREDICATE","COMMAND","READ","PARSE","IMPORT","CONTRACT")
+MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","SHELL_V2","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF")
+MEDIA_ERRORS=("PREDICATE","COMMAND","READ","PARSE","IMPORT","CONTRACT","SHELL_V2_UNAVAILABLE","PATH_SCOPE","WRITE_RECEIPT","READ_STDERR","SIZE_FORMAT","SIZE_MISMATCH","HASH_FORMAT","HASH_MISMATCH","BYTE_MISMATCH")
+
+class MediaTransferHold(Exception):pass
 
 def media_error(exc):
+    if isinstance(exc,MediaTransferHold):return str(exc) if str(exc) in MEDIA_ERRORS else "CONTRACT"
     if isinstance(exc,ImportError):return "IMPORT"
     if isinstance(exc,subprocess.SubprocessError):return "COMMAND"
     if isinstance(exc,OSError):return "READ"
@@ -77,6 +80,52 @@ def verify_local_fixture(media,meeting_id,title,audio_id,photo6_id,photo8_id):
             prepared.append((role,name,data,digest))
         prepared.append(("MANIFEST","meeting.json",raw,hashlib.sha256(raw).hexdigest()))
     return tuple(prepared)
+
+# Exact synthetic fixture namespace and role mapping. No caller-selected paths.
+MEDIA_FIXTURE_DIR="files/meetings/9f564a10-46bc-4cde-8ce1-004ab0000001"
+MEDIA_FIXTURE_NAMES={"AUDIO":"9f564a10-46bc-4cde-8ce1-004ab0000002.m4a","PHOTO6":"9f564a10-46bc-4cde-8ce1-004ab0000003.jpg","PHOTO8":"9f564a10-46bc-4cde-8ce1-004ab0000004.jpg","MANIFEST":"meeting.json"}
+
+def transfer_need(value,reason):
+    if not value:raise MediaTransferHold(reason)
+
+def media_adb(serial,*args,data=b"",runner=subprocess.run):
+    transfer_need(serial=="emulator-5554","PATH_SCOPE")
+    result=runner(["adb","-s",serial,*args],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=15)
+    transfer_need(not result.stderr,"READ_STDERR")
+    return result.stdout
+
+def shell_v2_required(serial,runner=subprocess.run):
+    # ADB shell -T disables PTY; shell_v2 retains remote exit status.
+    # Legacy exec-in does not establish the same remote command completion.
+    out=media_adb(serial,"features",runner=runner)
+    # ADB client prints one common feature name per line (not the
+    # comma-separated transport handshake string).
+    lines=out.splitlines()
+    transfer_need(len(out)<=4096 and all(re.fullmatch(rb"[a-zA-Z0-9_]+",x) for x in lines) and lines.count(b"shell_v2")==1,"SHELL_V2_UNAVAILABLE")
+
+def fixture_target(role,name,data,digest):
+    transfer_need(MEDIA_FIXTURE_NAMES.get(role)==name and type(data) is bytes and 0<len(data)<= (8192 if role=="MANIFEST" else 2*1024*1024) and hashlib.sha256(data).hexdigest()==digest,"PATH_SCOPE")
+    return MEDIA_FIXTURE_DIR+"/"+name
+
+def copy_fixture(serial,role,name,data,digest,runner=subprocess.run):
+    target=fixture_target(role,name,data,digest)
+    # One new private file, exact path, shell noclobber. No retries.
+    out=media_adb(serial,"shell","-T",f"run-as {PACKAGE} sh -c 'umask 077; set -C; cat > {target}'",data=data,runner=runner)
+    transfer_need(out==b"","WRITE_RECEIPT")
+
+def readback_fixture(serial,role,name,data,digest,runner=subprocess.run):
+    target=fixture_target(role,name,data,digest)
+    size=media_adb(serial,"shell","-T","run-as",PACKAGE,"stat","-c","%s",target,runner=runner).strip()
+    transfer_need(re.fullmatch(rb"[0-9]{1,7}",size) is not None,"SIZE_FORMAT")
+    transfer_need(int(size)==len(data),"SIZE_MISMATCH")
+    checksum=media_adb(serial,"shell","-T","run-as",PACKAGE,"sha256sum",target,runner=runner).strip()
+    match=re.fullmatch(rb"([0-9a-f]{64}) +"+re.escape(target.encode()),checksum)
+    transfer_need(match is not None,"HASH_FORMAT")
+    transfer_need(match[1].decode()==digest,"HASH_MISMATCH")
+    # Read no more than expected+1 bytes, exact compare catches any
+    # shell/transport transformations despite matching on-device receipt.
+    received=media_adb(serial,"shell","-T","run-as",PACKAGE,"head","-c",str(len(data)+1),target,runner=runner)
+    transfer_need(received==data,"BYTE_MISMATCH")
 
 def last_number(output, label):
     values = re.findall(rf"{label}:\s*(\d+)", output)
@@ -871,10 +920,11 @@ def main():
     scope=parser.add_mutually_exclusive_group()
     scope.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
     scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
+    scope.add_argument("--observe-media-only",action="store_true",help="Independent actual local-media journey; notes history not re-exercised")
     scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
-    require(not args.observe_history or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(not (args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -921,7 +971,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.observe_media_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1058,7 +1108,7 @@ def main():
             elif state!='HIDDEN':raise FieldHold('IME_UNKNOWN')
             if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
 
-    def observe_local_history():
+    def observe_local_history(media_only=False):
         from dataclasses import asdict
         from product_usability_observer import observed_touch,app_semantic_node,box,Hold,OBSERVED_STAGES
         stages=[]
@@ -1095,32 +1145,38 @@ def main():
         advance("HISTORY_EMPTY")
         observe("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
         advance("FIXTURE");offline("before synthetic fixture")
-        folder="files/meetings/"+FIXTURE_ID
-        sh("run-as",PACKAGE,"mkdir",folder)
-        subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],input=json.dumps(fixture()).encode(),check=True,timeout=15)
-        tap("Refresh local meetings");reveal("Synthetic prior meeting")
-        advance("HISTORY_DETAIL")
-        title="Synthetic prior meeting";description="Open meeting: "+title
-        observe("OPEN","history_row",description,lambda t:seen(t,"history_selected_heading",title),True)
-        fixture_zone=fixture_locale_and_timezone(sh("am","get-config"),sh("getprop","persist.sys.locale"),sh("getprop","persist.sys.timezone"))
-        reveal("Evidence 1–10 of 12","contains");reveal(fixture_note_label(1,fixture_zone),"normalized")
-        observe("NEXT","history_evidence_next","Next evidence page",lambda t:seen(t,"history_evidence_range","Evidence 11–12 of 12"))
-        reveal(fixture_note_label(12,fixture_zone),"normalized")
-        observe("PREVIOUS","history_evidence_prev","Previous evidence page",lambda t:seen(t,"history_evidence_range","Evidence 1–10 of 12"))
-        observe("BACK","history_back","Back to previous meetings",lambda t:seen(t,"history_row",description,True))
-        observe("REOPEN","history_row",description,lambda t:seen(t,"history_selected_heading",title),True)
+        if not media_only:
+            folder="files/meetings/"+FIXTURE_ID
+            sh("run-as",PACKAGE,"mkdir",folder)
+            subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],input=json.dumps(fixture()).encode(),check=True,timeout=15)
+            tap("Refresh local meetings");reveal("Synthetic prior meeting")
+            advance("HISTORY_DETAIL")
+            title="Synthetic prior meeting";description="Open meeting: "+title
+            observe("OPEN","history_row",description,lambda t:seen(t,"history_selected_heading",title),True)
+            fixture_zone=fixture_locale_and_timezone(sh("am","get-config"),sh("getprop","persist.sys.locale"),sh("getprop","persist.sys.timezone"))
+            reveal("Evidence 1–10 of 12","contains");reveal(fixture_note_label(1,fixture_zone),"normalized")
+            observe("NEXT","history_evidence_next","Next evidence page",lambda t:seen(t,"history_evidence_range","Evidence 11–12 of 12"))
+            reveal(fixture_note_label(12,fixture_zone),"normalized")
+            observe("PREVIOUS","history_evidence_prev","Previous evidence page",lambda t:seen(t,"history_evidence_range","Evidence 1–10 of 12"))
+            observe("BACK","history_back","Back to previous meetings",lambda t:seen(t,"history_row",description,True))
+            observe("REOPEN","history_row",description,lambda t:seen(t,"history_selected_heading",title),True)
         # Novel second fixture only; exact bytes already verified on host.
         # Never inspect or overwrite existing meetings. Each transfer and
         # digest readback reports a distinct finite synthetic role.
-        folder="files/meetings/"+MEETING_ID
-        with media_step("CREATE_DIR"):sh("run-as",PACKAGE,"mkdir",folder)
+        require("files/meetings/"+MEETING_ID==MEDIA_FIXTURE_DIR,"Synthetic fixture path")
+        boundary()
+        with media_step("SHELL_V2"):shell_v2_required(args.serial)
+        with media_step("CREATE_DIR"):sh("run-as",PACKAGE,"mkdir",MEDIA_FIXTURE_DIR)
         for role,name,data,digest in prepared:
-            with media_step("COPY_"+role):
-                subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/{name}'"],input=data,check=True,timeout=15)
-            with media_step("READ_"+role):
-                require(sh("run-as",PACKAGE,"sha256sum",folder+"/"+name).split()[0]==digest,"Synthetic fixture copy hash")
-        # Return through real Back, then explicitly refresh the exact private list.
-        observe("MEDIA_LIST","history_back","Back to previous meetings",lambda t:seen(t,"history_row",description,True))
+            with media_step("COPY_"+role):copy_fixture(args.serial,role,name,data,digest)
+            with media_step("READ_"+role):readback_fixture(args.serial,role,name,data,digest)
+        boundary()
+        if media_only:
+            advance("HISTORY_DETAIL")
+        else:
+            # Combined scope returns through real Back; media-only is already
+            # on the exact observed fresh Meetings list.
+            observe("MEDIA_LIST","history_back","Back to previous meetings",lambda t:seen(t,"history_row",description,True))
         with media_step("LIST_REFRESH"):tap("Refresh local meetings");reveal(MEDIA_TITLE)
         med_desc="Open meeting: "+MEDIA_TITLE
         observe("MEDIA_OPEN","history_row",med_desc,lambda t:seen(t,"history_selected_heading",MEDIA_TITLE),True)
@@ -1164,8 +1220,9 @@ def main():
             observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
         observe("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after observed history");boundary()
-        require(tuple(stages)==OBSERVED_STAGES,"Incomplete observed stages")
-        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:OBSERVED_HISTORY_MEDIA_PASS",flush=True)
+        expected=tuple(x for x in OBSERVED_STAGES if x not in {"OPEN","NEXT","PREVIOUS","BACK","REOPEN","MEDIA_LIST"}) if media_only else OBSERVED_STAGES
+        require(tuple(stages)==expected,"Incomplete observed stages")
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:"+("OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS"),flush=True)
 
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
@@ -1198,8 +1255,8 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
-        if args.observe_history:
-            observe_local_history();return
+        if args.observe_history or args.observe_media_only:
+            observe_local_history(media_only=args.observe_media_only);return
         if args.settings_only:
             print("PRODUCT_UI_SCOPE:HISTORY_NOT_TESTED",flush=True)
         else:

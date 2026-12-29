@@ -2,10 +2,12 @@
 import json,re,sys
 from pathlib import Path
 STAGES=('MEETINGS','OPEN','NEXT','PREVIOUS','BACK','REOPEN','MEDIA_LIST','MEDIA_OPEN','MEDIA_AUDIO','MEDIA_PLAY','MEDIA_PAUSE','MEDIA_SEEK','MEDIA_STOP','MEDIA_AUDIO_REOPEN','MEDIA_CLOSE','PHOTO6_OPEN','PHOTO6_CLOSE','PHOTO8_OPEN','PHOTO8_CLOSE','SETTINGS')
+MEDIA_ONLY_STAGES=tuple(x for x in STAGES if x not in {"OPEN","NEXT","PREVIOUS","BACK","REOPEN","MEDIA_LIST"})
 PROOFS=('PLAY_PROGRESS','PAUSED_STABLE','SEEK_POSITION','EXIF6','EXIF8')
+TRANSFER_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","SHELL_V2","CREATE_DIR","COPY_AUDIO","READ_AUDIO","COPY_PHOTO6","READ_PHOTO6","COPY_PHOTO8","READ_PHOTO8","COPY_MANIFEST","READ_MANIFEST")
 MAX=1048576
 
-def receipts(raw):
+def receipts(raw,*,media_only=False):
     if not isinstance(raw,str) or len(raw.encode())>MAX:raise ValueError('BOUNDED')
     rows=[];proofs=[]
     for line in raw.splitlines():
@@ -19,14 +21,23 @@ def receipts(raw):
             if not all(type(value[k]) is str and re.fullmatch(r'[0-9a-f]{64}',value[k]) for k in ('before_png','after_png')) or value['before_png']==value['after_png']:raise ValueError('HASH')
             rows.append(value['stage'])
         elif line.startswith('PRODUCT_UI_MEDIA_PROOF:'):proofs.append(line.removeprefix('PRODUCT_UI_MEDIA_PROOF:'))
-        elif line.startswith('PRODUCT_UI_OBSERVED_HOLD:'):raise ValueError('HOLD')
-    if tuple(rows)!=STAGES or tuple(proofs)!=PROOFS:raise ValueError('STAGES')
-    if raw.splitlines().count('PRODUCT_UI_SCOPE:OBSERVED_HISTORY_MEDIA_PASS')!=1 or raw.splitlines().count('PRODUCT_UI_STAGE:CLEANUP:PASS')!=1:raise ValueError('SCOPE')
+        elif line.startswith(("PRODUCT_UI_OBSERVED_HOLD:","PRODUCT_UI_OBSERVED_PHASE_HOLD:","PRODUCT_UI_MEDIA_STEP_HOLD:")):raise ValueError("HOLD")
+    expected=MEDIA_ONLY_STAGES if media_only else STAGES
+    if tuple(rows)!=expected or tuple(proofs)!=PROOFS:raise ValueError("STAGES")
+    scope="PRODUCT_UI_SCOPE:"+("OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS")
+    other="PRODUCT_UI_SCOPE:"+("OBSERVED_HISTORY_MEDIA_PASS" if media_only else "OBSERVED_MEDIA_ONLY_PASS")
+    if raw.splitlines().count(scope)!=1 or other in raw.splitlines() or raw.splitlines().count("PRODUCT_UI_STAGE:CLEANUP:PASS")!=1:raise ValueError("SCOPE")
+    if media_only:
+        steps=[line for line in raw.splitlines() if line.startswith("PRODUCT_UI_MEDIA_STEP:") and line.split(":")[1] in TRANSFER_STEPS]
+        expected_steps=["PRODUCT_UI_MEDIA_STEP:"+step+":"+state for step in TRANSFER_STEPS for state in ("BEGIN","PASS")]
+        if steps!=expected_steps:raise ValueError("TRANSFER")
+        if any(raw.splitlines().count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1 for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","HISTORY_EMPTY","FIXTURE","HISTORY_DETAIL","FINAL")):raise ValueError("PREFLIGHT_SCOPE")
     return tuple(rows)
 
 if __name__=='__main__':
     try:
         with Path(sys.argv[1]).open('rb') as f:data=f.read(MAX+1)
-        receipts(data.decode('utf-8'))
-        print('PRODUCT_UI_OBSERVED_RECEIPT:PASS')
+        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2]!='--media-only':raise ValueError('MODE')
+        receipts(data.decode('utf-8'),media_only=len(sys.argv)==3)
+        print('PRODUCT_UI_OBSERVED_RECEIPT:'+('MEDIA_ONLY_PASS' if len(sys.argv)==3 else 'PASS'))
     except (ValueError,OSError,UnicodeError,TypeError,KeyError):raise SystemExit(1)

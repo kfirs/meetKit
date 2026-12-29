@@ -39,6 +39,46 @@ class SmokeTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(AssertionError):smoke.verify_local_fixture(media,meeting,title,*ids)
             (media/"extra").unlink();manifest["automatic_upload"]=True;path.write_text(json.dumps(manifest))
             with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(AssertionError):smoke.verify_local_fixture(media,meeting,title,*ids)
+    def test_binary_fixture_shell_v2_no_clobber_and_remote_receipts(self):
+        import hashlib,types,subprocess
+        role="PHOTO8";name=smoke.MEDIA_FIXTURE_NAMES[role];path=smoke.MEDIA_FIXTURE_DIR+"/"+name
+        data=b"\x00\xff\r\nABC\x00";digest=hashlib.sha256(data).hexdigest()
+        calls=[];scenario="good"
+        def runner(args,**kwargs):
+            calls.append((args,kwargs))
+            self.assertEqual(args[:3],["adb","-s","emulator-5554"])
+            self.assertTrue(kwargs["check"]);self.assertEqual(kwargs["timeout"],15)
+            cmd=args[3:]
+            if cmd==["features"]:
+                output=b"shell_v2\ncmd\n" if scenario!="no_v2" else b"cmd\n"
+            elif len(cmd)==3 and cmd[:2]==["shell","-T"]:
+                self.assertEqual(cmd[2],f"run-as {smoke.PACKAGE} sh -c 'umask 077; set -C; cat > {path}'")
+                self.assertEqual(kwargs["input"],data)
+                if scenario=="command":raise subprocess.CalledProcessError(1,args)
+                output=b"" if scenario!="write_extra" else b"unexpected"
+            elif cmd[4:]==["stat","-c","%s",path]:
+                output=(b"bad" if scenario=="size_format" else b"1" if scenario=="size" else str(len(data)).encode())+b"\n"
+            elif cmd[4:]==["sha256sum",path]:
+                output=(b"wrong" if scenario=="hash_format" else (b"0"*64 if scenario=="hash" else digest.encode())+b"  "+path.encode())+b"\n"
+            elif cmd[4:]==["head","-c",str(len(data)+1),path]:
+                output=b"bad" if scenario=="bytes" else data
+            else:self.fail(str(cmd))
+            return types.SimpleNamespace(stdout=output,stderr=b"error" if scenario=="stderr" else b"")
+        smoke.shell_v2_required("emulator-5554",runner)
+        smoke.copy_fixture("emulator-5554",role,name,data,digest,runner)
+        smoke.readback_fixture("emulator-5554",role,name,data,digest,runner)
+        for scenario,reason in (("size_format","SIZE_FORMAT"),("size","SIZE_MISMATCH"),("hash_format","HASH_FORMAT"),("hash","HASH_MISMATCH"),("bytes","BYTE_MISMATCH"),("stderr","READ_STDERR")):
+            with self.assertRaisesRegex(smoke.MediaTransferHold,"^"+reason+"$"):smoke.readback_fixture("emulator-5554",role,name,data,digest,runner)
+        scenario="no_v2"
+        with self.assertRaisesRegex(smoke.MediaTransferHold,"SHELL_V2_UNAVAILABLE"):smoke.shell_v2_required("emulator-5554",runner)
+        scenario="write_extra"
+        with self.assertRaisesRegex(smoke.MediaTransferHold,"WRITE_RECEIPT"):smoke.copy_fixture("emulator-5554",role,name,data,digest,runner)
+        scenario="command"
+        with self.assertRaises(subprocess.CalledProcessError):smoke.copy_fixture("emulator-5554",role,name,data,digest,runner)
+        old=len(calls)
+        for serial,bad in (("OTHER",name),("emulator-5554","../other.jpg")):
+            with self.assertRaisesRegex(smoke.MediaTransferHold,"PATH_SCOPE"):smoke.copy_fixture(serial,role,bad,data,digest,runner)
+        self.assertEqual(len(calls),old)
     def test_media_step_exception_is_finite(self):
         import contextlib,io,subprocess
         for exc,expected in ((AssertionError("PRIVATE"),"PREDICATE"),(subprocess.CalledProcessError(1,["PRIVATE"]),"COMMAND"),(OSError("PRIVATE"),"READ"),(ValueError("PRIVATE"),"PARSE"),(ImportError("PRIVATE"),"IMPORT"),(RuntimeError("PRIVATE"),"CONTRACT")):

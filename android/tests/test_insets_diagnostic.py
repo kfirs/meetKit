@@ -44,7 +44,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertIn("items=$(ls -A files/meetings) || exit 1",branch)
         self.assertNotIn('tap(',branch);self.assertNotIn('reveal(',branch)
         host=(ROOT/"experiments/product-ui-smoke/ci-product-ui-once.sh").read_text()
-        deps=host[host.index('if [[ "$mode" == history-media ]]; then'):host.index('# New private Linux')]
+        deps=host[host.index('if [[ "$mode" == history-media || "$mode" == media-only ]]; then'):host.index('# New private Linux')]
         self.assertIn("pillow_setup_host",deps);self.assertIn("decoder_setup_host",deps);self.assertIn("local_media_fixture.py",deps)
         child=(ROOT/"experiments/product-ui-smoke/run-in-namespace.sh").read_text()
         diagnostic=child[child.index('if [[ "$mode" == insets-diagnostic-only ]];then'):child.index('echo "PRODUCT_UI_CHILD:SMOKE"')]

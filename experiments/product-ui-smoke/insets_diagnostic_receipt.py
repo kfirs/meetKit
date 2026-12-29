@@ -15,7 +15,7 @@ def receipts(raw,*,child=False):
     if not 10<=len(rows)<=96 or any(not ROW.fullmatch(x[len(PREFIX):]) for x in rows):raise ValueError("ROWS")
     if not rows[0].startswith(PREFIX+"VIEWPORT:") or sum(x.startswith(PREFIX+"VIEWPORT:") for x in rows)!=1:raise ValueError("VIEWPORT")
     if not rows[-1].startswith((PREFIX+"PARSER_SAFE:",PREFIX+"PARSER_HOLD:")) or sum(x.startswith((PREFIX+"PARSER_SAFE:",PREFIX+"PARSER_HOLD:")) for x in rows)!=1:raise ValueError("PARSER")
-    if any(x.startswith(("PRODUCT_UI_OBSERVATION:","PRODUCT_UI_MEDIA_PROOF:")) or x=="PRODUCT_UI_SCOPE:OBSERVED_HISTORY_MEDIA_PASS" for x in lines):raise ValueError("SCOPE")
+    if any(x.startswith(("PRODUCT_UI_OBSERVATION:","PRODUCT_UI_MEDIA_PROOF:")) or x in {"PRODUCT_UI_SCOPE:OBSERVED_HISTORY_MEDIA_PASS","PRODUCT_UI_SCOPE:OBSERVED_MEDIA_ONLY_PASS"} for x in lines):raise ValueError("SCOPE")
     if child:
         if lines.count("PRODUCT_UI_CHILD:INSETS_DIAGNOSTIC_ONLY_COMPLETE")!=1:raise ValueError("CHILD")
     else:

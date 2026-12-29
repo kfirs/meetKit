@@ -100,6 +100,17 @@ pillow_setup_host "/fixture/official.sources"
         for bad in (good.replace(row('BACK')+'\n',''),good+'\n'+row('BACK'),good.replace('"point": [315, 160]','"point": [1, 1]',1),good.replace('b'*64,'a'*64,1),good.replace('PRODUCT_UI_STAGE:CLEANUP:PASS','PRODUCT_UI_STAGE:CLEANUP:HOLD'),good+'\nPRODUCT_UI_OBSERVED_HOLD:OPEN:TARGET'):
             with self.assertRaises(ValueError):receipts(bad)
 
+    def test_media_only_receipt_never_promotes_history(self):
+        from observed_receipt import receipts,MEDIA_ONLY_STAGES,TRANSFER_STEPS,PROOFS
+        import json
+        def row(stage):return 'PRODUCT_UI_OBSERVATION:'+json.dumps({'stage':stage,'safe':[0,48,720,1184],'target':[30,100,600,220],'point':[457 if stage=='MEDIA_SEEK' else 315,160],'before_png':'a'*64,'after_png':'b'*64})
+        steps=['PRODUCT_UI_MEDIA_STEP:'+x+':'+y for x in TRANSFER_STEPS for y in ('BEGIN','PASS')]
+        preflight=['PRODUCT_UI_STAGE:'+x+':PASS' for x in ('PREFLIGHT','LAUNCH','INITIAL_CAPTURE','UNCONSENTED_START','HISTORY_EMPTY','FIXTURE','HISTORY_DETAIL','FINAL')]
+        good='\n'.join([row(x) for x in MEDIA_ONLY_STAGES]+steps+preflight+['PRODUCT_UI_MEDIA_PROOF:'+x for x in PROOFS]+['PRODUCT_UI_SCOPE:OBSERVED_MEDIA_ONLY_PASS','PRODUCT_UI_STAGE:CLEANUP:PASS'])
+        self.assertEqual(receipts(good,media_only=True),MEDIA_ONLY_STAGES)
+        for bad in (good.replace('PRODUCT_UI_MEDIA_STEP:READ_PHOTO8:PASS',''),good+'\n'+row('REOPEN'),good.replace('PRODUCT_UI_SCOPE:OBSERVED_MEDIA_ONLY_PASS','PRODUCT_UI_SCOPE:OBSERVED_HISTORY_MEDIA_PASS'),good+'\nPRODUCT_UI_SCOPE:OBSERVED_HISTORY_MEDIA_PASS',good+'\nPRODUCT_UI_MEDIA_STEP_HOLD:READ_PHOTO8:HASH_MISMATCH',good.replace('PRODUCT_UI_MEDIA_PROOF:EXIF8',''),good.replace('PRODUCT_UI_STAGE:PREFLIGHT:PASS','')):
+            with self.assertRaises(ValueError):receipts(bad,media_only=True)
+        with self.assertRaises(ValueError):receipts(good)
     def test_strict_build_fails_early(self):
         # Invoke actual standalone build script only with fake tools; ensure
         # early failure cannot continue to Java/signing stages.

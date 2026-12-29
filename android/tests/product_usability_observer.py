@@ -116,7 +116,7 @@ def observed_touch(stage,*,width,height,dpi,read_insets,read_own_tree,own_window
  must have individual timeouts. Target returns unique exact app-owned enabled
  visible control bounds and stable semantic identity. Postcondition proves
  changed state, not original control presence. No blind touch or retries."""
- need(re.fullmatch(r"[A-Z_]{1,48}",stage) is not None and 160<=dpi<=640,"STAGE")
+ need(stage in OBSERVED_STAGES and 160<=dpi<=640,"STAGE")
  check_boundary();need(own_window() is True,"WINDOW")
  safe=source_safe(read_insets(),width,height)
  initial=read_own_tree();need(postcondition(initial) is not True,"POSTCONDITION_ALREADY_TRUE")

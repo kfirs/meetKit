@@ -90,6 +90,13 @@ class Tests(unittest.TestCase):
   pts=[];p=iter((png(1),png(2))); boundaries=[]
   o=observed_touch("OPEN",width=720,height=1280,dpi=320,read_insets=lambda:RAW,read_own_tree=lambda:len(pts),own_window=lambda:True,screenshot=lambda:next(p),exact_target=lambda _:((30,100,600,220),"open"),touch=lambda *x:pts.append(x),postcondition=lambda n:n==1,check_boundary=lambda:boundaries.append(1))
   self.assertEqual(pts,[(315,160)]);self.assertEqual(len(boundaries),2);self.assertNotEqual(o.before_png,o.after_png)
+ def test_exact_photo_stage_names(self):
+  for stage in ("PHOTO6_OPEN","PHOTO6_CLOSE","PHOTO8_OPEN","PHOTO8_CLOSE"):
+   pts=[];p=iter((png(1),png(2)))
+   o=observed_touch(stage,width=720,height=1280,dpi=320,read_insets=lambda:RAW,read_own_tree=lambda:len(pts),own_window=lambda:True,screenshot=lambda:next(p),exact_target=lambda _:((30,100,600,220),"exact"),touch=lambda *x:pts.append(x),postcondition=lambda n:n==1,check_boundary=lambda:None)
+   self.assertEqual(o.stage,stage);self.assertEqual(pts,[(315,160)])
+  with self.assertRaisesRegex(Hold,"STAGE"):
+   observed_touch("PHOTO7_OPEN",width=720,height=1280,dpi=320,read_insets=self.fail,read_own_tree=self.fail,own_window=self.fail,screenshot=self.fail,exact_target=self.fail,touch=self.fail,postcondition=self.fail,check_boundary=self.fail)
  def test_overlap(self):
   with self.assertRaisesRegex(Hold,"TARGET_OCCLUDED"):observed_touch("OPEN",width=720,height=1280,dpi=320,read_insets=lambda:RAW,read_own_tree=lambda:0,own_window=lambda:True,screenshot=lambda:self.fail(),exact_target=lambda _:((30,1100,600,1220),"open"),touch=lambda *x:self.fail(),postcondition=lambda _:False,check_boundary=lambda:None)
  def test_crc(self):

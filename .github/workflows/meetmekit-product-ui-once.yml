@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == 'cac114ef2a5f9947f93103617e04010dbfe295d9'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '96ec2fe7226cd11a7f9865ada68480a915c27131'
     env:
-      MEETKIT_APPROVED_PARENT: cac114ef2a5f9947f93103617e04010dbfe295d9
+      MEETKIT_APPROVED_PARENT: 96ec2fe7226cd11a7f9865ada68480a915c27131
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -25,4 +25,4 @@ jobs:
           fetch-depth: 2
       - name: Actual product isolated no-mic smoke
         shell: bash
-        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh history-media
+        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh media-only
