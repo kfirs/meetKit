@@ -77,7 +77,12 @@ digest=$(sha256sum "$base/apk/product-debug.apk"|cut -d' ' -f1)
 certs=$("$bt/apksigner" verify --print-certs "$base/apk/product-debug.apk") || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SIGNER";exit 1; }
 signer=$(printf '%s\n' "$certs"|python "$lane/receipt_filter.py" --signer) || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SIGNER";exit 1; }
 printf 'PRODUCT_VIRTUAL_CAPTURE:PACKAGE_PASS SHA256=%s SIGNER_SHA256=%s\n' "$digest" "$signer"
-command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_DECODER";exit 1; }
+# Official signed Ubuntu ffmpeg package if absent; provision on disposable host before namespace.
+# Prefer exact /usr/bin tools in both parent and child; no third-party downloader.
+export PATH="/usr/bin:/bin:$PATH"
+source "$lane/decoder_preflight.sh"
+decoder_setup_host "$base/decoder-ubuntu.sources" || exit 1
+decoder_version=$(decoder_package_version) || { decoder_marker PRODUCT_VIRTUAL_CAPTURE HOLD_DECODER_PACKAGE;exit 1; }
 mkdir -p "$base/tmp"
 # Host-only deterministic capture harness tests, separate from device journey.
 test -f android/tests/test_product_capture_smoke.py && python android/tests/test_product_capture_smoke.py >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CAPTURE_PARSER";exit 1; }
@@ -101,17 +106,18 @@ echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-wave2-3-adapters bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-wave2-3-adapters bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.
 python "$lane/receipt_filter.py" "$base/child.log" --filter || true
+grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(DECODER_READY|DECODER_VERSION:[0-9A-Za-z.+:~_-]{1,64})$' "$base/child.log" | tail -2 || true
 if [[ "${child_status[*]}" == "0 0" ]]; then
   if grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass >/dev/null; then
     qualified=1
   else echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_MISSING_RECEIPT";exit 1;fi
 else
   # Public receipt allows only literal bounded enum stage markers.
-  grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(BOOT|GUEST_ISOLATED|INSTALL|SMOKE|HOLD_[A-Z_]+)$' "$base/child.log" | head -12 || true
+  grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(BOOT|GUEST_ISOLATED|INSTALL|SMOKE|SETUP_[A-Z_]{1,32}|HOLD_[A-Z_]{1,32})$' "$base/child.log" | tail -32 || true
   echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_PRODUCT_SYNTHETIC";exit 1
 fi

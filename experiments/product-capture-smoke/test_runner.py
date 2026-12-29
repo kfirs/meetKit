@@ -36,17 +36,74 @@ class CaptureRunnerTest(unittest.TestCase):
         for bad in ("","Signer #2 certificate SHA-256 digest: "+sha,"Signer #1 certificate SHA-256 digest: "+sha+"\nSigner #2 certificate SHA-256 digest: "+sha):
             with self.assertRaises(ValueError):r.signer_digest(bad)
 
+    def test_decoder_provenance_complete_status_and_exact_version(self):
+        # Shell function mocks; never install packages locally or access network.
+        shell=ROOT/"decoder_preflight.sh"
+        prelude=r"""
+set -euo pipefail
+source "$1"
+decoder_executable(){ [[ "${MODE:-}" != missing ]]; }
+decoder_owner_output(){ printf 'ffmpeg: /usr/bin/%s\n' "$1"; }
+decoder_status_output(){ printf 'install ok installed\t7:6.1.1-3ubuntu5'; }
+decoder_version_output(){
+  printf '%s version 6.1.1-3ubuntu5 Copyright\nconfiguration: fixture\n' "$1"
+  [[ "${MODE:-}" != failed_version ]]
+}
+"""
+        def run(body,mode=""):
+            import os
+            return subprocess.run(["bash","-c",prelude+"\n"+body,"_",str(shell)],env=dict(os.environ,MODE=mode),capture_output=True,text=True,timeout=5)
+        ok=run('decoder_check PRODUCT_VIRTUAL_CAPTURE "7:6.1.1-3ubuntu5"')
+        self.assertEqual(ok.returncode,0);self.assertIn("DECODER_READY",ok.stdout);self.assertIn("DECODER_VERSION:7:6.1.1-3ubuntu5",ok.stdout)
+        for mode,marker in [("missing","HOLD_DECODER_BINARY"),("failed_version","HOLD_DECODER_VERSION")]:
+            result=run('decoder_check PRODUCT_VIRTUAL_CAPTURE',mode)
+            self.assertNotEqual(result.returncode,0);self.assertIn(marker,result.stdout);self.assertNotIn("DECODER_READY",result.stdout)
+        self.assertNotEqual(run('decoder_check PRODUCT_VIRTUAL_CAPTURE_CHILD "7:6.1.1-3ubuntu6"').returncode,0)
+        body=r"""
+decoder_policy(){ printf 'ffmpeg:\n  Candidate: 7:6.1.1-3ubuntu5\n'; }
+decoder_madison(){ printf ' ffmpeg | 7:6.1.1-3ubuntu5 | https://archive.ubuntu.com/ubuntu/ noble/universe amd64 Packages\n'; }
+decoder_candidate /unused
+"""
+        self.assertEqual(run(body).stdout.strip(),"7:6.1.1-3ubuntu5")
+        self.assertNotEqual(run(body.replace("archive.ubuntu.com","example.invalid")).returncode,0)
+        self.assertNotEqual(run(body.replace("noble/universe","jammy/universe")).returncode,0)
+        self.assertNotEqual(run(body.replace("noble/universe","noble/universe").replace(" | 7:6.1.1-3ubuntu5 |"," | 7:6.1.1-3ubuntu6 |")).returncode,0)
+        # Full fallback mock: initial missing tools, pinned signed metadata and
+        # exact package version installed; failed stage never reports READY.
+        fallback=r"""
+installed=0
+decoder_executable(){ [[ "$installed" == 1 ]]; }
+decoder_write_official_source(){ :; }
+decoder_update(){ [[ "${MODE:-}" != bad_update ]]; }
+decoder_candidate(){ printf '7:6.1.1-3ubuntu5\n'; }
+decoder_install(){ [[ "$2" == 7:6.1.1-3ubuntu5 ]] || return 1; installed=1; }
+decoder_setup_host /unused
+"""
+        result=run(fallback);self.assertEqual(result.returncode,0);self.assertIn("DECODER_INSTALL_REQUIRED",result.stdout);self.assertIn("DECODER_READY",result.stdout)
+        result=run(fallback,"bad_update");self.assertNotEqual(result.returncode,0);self.assertIn("HOLD_DECODER_UPDATE",result.stdout);self.assertNotIn("DECODER_READY",result.stdout)
+
     def test_static_guard_scope(self):
         outer=(ROOT/"ci-product-capture-once.sh").read_text()
         inner=(ROOT/"run-in-namespace.sh").read_text()
-        for f in ("ci-product-capture-once.sh","run-in-namespace.sh"):subprocess.run(["bash","-n",str(ROOT/f)],check=True)
+        for f in ("ci-product-capture-once.sh","run-in-namespace.sh","decoder_preflight.sh"):subprocess.run(["bash","-n",str(ROOT/f)],check=True)
         for text in ("MEETKIT_CAPTURE_APPROVED_PARENT","MEETKIT_CAPTURE_LAB_RUN_ID","MEETKIT_CAPTURE_LAB_SHA","git show -s --format=%P","ip netns add","verify_isolated_network","env -i","runuser","shared/build-product-package.sh","shared/bounded_log.py","HOLD_TEARDOWN","--require-pass","bt/apksigner","bt/aapt","$ns","$signer"):
             self.assertIn(text,outer)
-        for text in ("hw.audioInput=yes","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","QEMU_AUDIO_DRV=none","PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio","env -i","adb_local unroot","verify_isolated_network","--emulator-pid","--netns","--sha256","--signer-sha256","--virtual-silence-host-mic-disabled","480","ffmpeg","ffprobe"):
+        for text in ("hw.audioInput=yes","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","QEMU_AUDIO_DRV=none","PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio","env -i","guest_adbd_transition unroot","verify_isolated_network","--emulator-pid","--netns","--sha256","--signer-sha256","--virtual-silence-host-mic-disabled","480","ffmpeg","ffprobe"):
             self.assertIn(text,inner)
         self.assertNotRegex(inner,r"(?m)^\s*adb_local shell pm (?:grant|revoke)\b|^\s*adb_local install\b|\bulimit\s+-f")
         self.assertNotIn("-no-audio",inner)
         self.assertNotIn("upload-artifact",outer)
+        helper=(ROOT/"decoder_preflight.sh").read_text()
+        self.assertIn('decoder_setup_host "$base/decoder-ubuntu.sources"',outer)
+        self.assertLess(outer.index("decoder_setup_host"),outer.index("sudo ip netns add"))
+        self.assertLess(inner.index("decoder_check PRODUCT_VIRTUAL_CAPTURE_CHILD"),inner.index("env -i"))
+        self.assertNotIn("decoder_setup_host",inner)
+        for t in ('MEETKIT_SETUP_MARKER_PREFIX=PRODUCT_VIRTUAL_CAPTURE_CHILD','source "$shared/guest_setup.sh"','guest_adbd_transition root','guest_adbd_transition unroot','setup_step AIRPLANE','setup_step PROOF_NETWORK','setup_capture LINK_PARSE','setup_receipt PROOF_AIRPLANE'):
+            self.assertIn(t,inner)
+        self.assertNotRegex(inner,r"(?m)^adb_local (?:root|unroot|wait-for-device)\b")
+        self.assertIn("SETUP_[A-Z_]{1,32}",outer)
+        for required in ('https://archive.ubuntu.com/ubuntu/','https://security.ubuntu.com/ubuntu/','Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg','noble-updates','noble-security','APT::Get::AllowUnauthenticated=false','ffmpeg=$version','--no-upgrade'):
+            self.assertIn(required,helper)
         pins=lambda s:set(re.findall(r"^download (https://\S+).*?\b([0-9a-f]{40})\b",s,re.M))
         self.assertEqual(pins(outer),pins((REPO/"experiments/product-ui-smoke/ci-product-ui-once.sh").read_text()))
         t=(ROOT/"workflow.template.yml").read_text()
@@ -57,7 +114,7 @@ class CaptureRunnerTest(unittest.TestCase):
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","4bfdf8e22ec57720ab61db744c42cbff068b216a")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","c39930e93f2406077f52cb9b93af5f74585f9659")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)

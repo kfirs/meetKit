@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 # Executed only in the fresh loopback-only host namespace by ci-product-ui-once.sh.
 set -euo pipefail
-repo=$1;base=$2;aapt=$3;apksigner=$4;python=$5;netns=$6;digest=$7;signer=$8
+repo=$1;base=$2;aapt=$3;apksigner=$4;python=$5;netns=$6;digest=$7;signer=$8;decoder_version=$9
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] && ! compgen -G "/dev/video*" >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/product-capture-smoke";shared="$repo/experiments/product-ui-smoke"
 source "$shared/receipt_helpers.sh"
+MEETKIT_SETUP_MARKER_PREFIX=PRODUCT_VIRTUAL_CAPTURE_CHILD
+source "$shared/guest_setup.sh"
+# Check exact parent-provisioned ffmpeg/ffprobe inside the isolated child before emulator startup. No package installation here.
+source "$lane/decoder_preflight.sh"
+[[ "$decoder_version" =~ ^[0-9A-Za-z.+:~_-]{1,64}$ ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_DECODER_VERSION";exit 1; }
+decoder_check PRODUCT_VIRTUAL_CAPTURE_CHILD "$decoder_version" || exit 1
 adb_local(){ timeout -k 2 12 adb -s emulator-5554 "$@"; }
+adb_probe(){ timeout -k 1 3 adb -s emulator-5554 "$@"; }
 # Independent proof the child actually inherited a one-interface loopback namespace.
 links=$(ip -o link show)
 [[ $(printf '%s\n' "$links"|wc -l) == 1 && "$links" =~ ^[0-9]+:\ lo:\ \<LOOPBACK,UP,LOWER_UP\> ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_NAMESPACE";exit 1; }
@@ -84,24 +91,22 @@ done
 ((boot)) || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_BOOT";exit 1; }
 sole(){
   local qemu sdk inventory
-  qemu=$(read_receipt adb_local shell getprop ro.kernel.qemu) || return 1
-  sdk=$(read_receipt adb_local shell getprop ro.build.version.sdk) || return 1
-  inventory=$(read_receipt timeout -k 2 5 adb devices) || return 1
+  qemu=$(read_receipt adb_probe shell getprop ro.kernel.qemu) || return 1
+  sdk=$(read_receipt adb_probe shell getprop ro.build.version.sdk) || return 1
+  inventory=$(read_receipt timeout -k 1 3 adb devices) || return 1
   [[ "$qemu" == 1 && "$sdk" == 35 && "$inventory" == $'List of devices attached\nemulator-5554\tdevice' ]]
 }
 sole || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_DEVICE";exit 1; }
 echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:BOOT"
 # Root guest only to disable networking in this brand-new disposable AOSP image.
 # Never grant the app or privileged credentials. Drop root before installation.
-adb_local root >/dev/null
-adb_local wait-for-device
-sole && guest_uid=$(read_receipt adb_local shell id -u) && [[ "$guest_uid" == 0 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_GUEST_ROOT";exit 1; }
-adb_local shell cmd connectivity airplane-mode enable >/dev/null
-adb_local shell svc wifi disable >/dev/null
-adb_local shell svc data disable >/dev/null
+guest_adbd_transition root
+setup_step AIRPLANE adb_local shell cmd connectivity airplane-mode enable
+setup_step WIFI adb_local shell svc wifi disable
+setup_step DATA adb_local shell svc data disable
 # No interface name from the guest may be interpreted as a shell command.
-adb_local shell ip -o link show >"$base/guest-links.txt"
-"$python" - "$base/guest-links.txt" <<'PY' >"$base/guest-interface-names.txt"
+setup_capture LINKS "$base/guest-links.txt" adb_local shell ip -o link show
+setup_capture LINK_PARSE "$base/guest-interface-names.txt" "$python" - "$base/guest-links.txt" <<'PYLINK'
 import re,sys,pathlib
 lines=pathlib.Path(sys.argv[1]).read_text().splitlines()
 assert lines
@@ -115,39 +120,32 @@ for line in lines:
 assert "lo" in names
 for name in names:
     if name!="lo":print(name)
-PY
+PYLINK
 while IFS= read -r iface; do
-  [[ "$iface" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$ && "$iface" != lo ]] || exit 1
-  adb_local shell ip link set dev "$iface" down
-  adb_local shell ip -4 address flush dev "$iface"
-  adb_local shell ip -6 address flush dev "$iface"
-  adb_local shell ip -4 route flush table all dev "$iface"
-  adb_local shell ip -6 route flush table all dev "$iface"
+  [[ "$iface" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$ && "$iface" != lo ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_LINK_PARSE";exit 1; }
+  setup_step LINK_DOWN adb_local shell ip link set dev "$iface" down
+  setup_step ADDR4_FLUSH adb_local shell ip -4 address flush dev "$iface"
+  setup_step ADDR6_FLUSH adb_local shell ip -6 address flush dev "$iface"
+  setup_step ROUTE4_FLUSH adb_local shell ip -4 route flush table all dev "$iface"
+  setup_step ROUTE6_FLUSH adb_local shell ip -6 route flush table all dev "$iface"
 done <"$base/guest-interface-names.txt"
-adb_local unroot >/dev/null
-adb_local wait-for-device
-sole && guest_uid=$(read_receipt adb_local shell id -u) && [[ "$guest_uid" == 2000 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_GUEST_SHELL";exit 1; }
+guest_adbd_transition unroot
 # V2 exact strict guest isolation proof before installation and app launch.
-for mode in link addr4 addr6 route4 route6; do
-  case "$mode" in
-    link) adb_local shell ip -o link show ;;
-    addr4) adb_local shell ip -o -4 address show ;;
-    addr6) adb_local shell ip -o -6 address show ;;
-    route4) adb_local shell ip -o -4 route show table all ;;
-    route6) adb_local shell ip -o -6 route show table all ;;
-  esac >"$base/$mode.txt"
-done
-airplane=$(read_receipt adb_local shell settings get global airplane_mode_on) || exit 1
-wifi=$(read_receipt adb_local shell settings get global wifi_on) || exit 1
-mobile=$(read_receipt adb_local shell settings get global mobile_data) || exit 1
+setup_capture PROOF_LINK "$base/link.txt" adb_local shell ip -o link show
+setup_capture PROOF_ADDR4 "$base/addr4.txt" adb_local shell ip -o -4 address show
+setup_capture PROOF_ADDR6 "$base/addr6.txt" adb_local shell ip -o -6 address show
+setup_capture PROOF_ROUTE4 "$base/route4.txt" adb_local shell ip -o -4 route show table all
+setup_capture PROOF_ROUTE6 "$base/route6.txt" adb_local shell ip -o -6 route show table all
+airplane=$(setup_receipt PROOF_AIRPLANE adb_local shell settings get global airplane_mode_on) || exit 1
+wifi=$(setup_receipt PROOF_WIFI adb_local shell settings get global wifi_on) || exit 1
+mobile=$(setup_receipt PROOF_MOBILE adb_local shell settings get global mobile_data) || exit 1
 [[ "$airplane" == 1 && "$wifi" == 0 && "$mobile" == 0 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_GUEST_SETTINGS";exit 1; }
-PYTHONPATH="$repo/android/tests" "$python" - "$base" <<'PY'
+setup_step PROOF_NETWORK env PYTHONPATH="$repo/android/tests" "$python" - "$base" <<'PYNET'
 import pathlib,sys
 from product_settings_smoke import verify_isolated_network
 root=pathlib.Path(sys.argv[1])
 verify_isolated_network(*[(root/(n+".txt")).read_text() for n in ("link","addr4","addr6","route4","route6")])
-PY
-command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_DECODER";exit 1; }
+PYNET
 echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:GUEST_ISOLATED"
 pkg=com.inpersonmeetkit.app
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
