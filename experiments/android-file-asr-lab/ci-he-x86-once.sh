@@ -5,7 +5,7 @@ cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-ui-smoke"; lab="$repo/experiments/android-file-asr-lab"
 [[ $# == 0 ]] || exit 1
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-hebrew-x86-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "HE_FILE_LAB_RUN:HOLD_CONTEXT"; exit 1; }
-[[ "${MEETKIT_APPROVED_PARENT:-}" == 2b4269f27b5d93b57b8042cb26edc4533b1d42c2 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "HE_FILE_LAB_RUN:HOLD_REVISION"; exit 1; }
+[[ "${MEETKIT_APPROVED_PARENT:-}" == 7f6f43257acf9c3a6a63c897c4190f1913b2a1f2 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "HE_FILE_LAB_RUN:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PYGUARD'
 import json,sys
 e=json.load(open(sys.argv[1]));

@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-native-x86-hebrew-file:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-hebrew-x86-qualification' && github.event.before == '2b4269f27b5d93b57b8042cb26edc4533b1d42c2'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-hebrew-x86-qualification' && github.event.before == '7f6f43257acf9c3a6a63c897c4190f1913b2a1f2'
     env:
-      MEETKIT_APPROVED_PARENT: 2b4269f27b5d93b57b8042cb26edc4533b1d42c2
+      MEETKIT_APPROVED_PARENT: 7f6f43257acf9c3a6a63c897c4190f1913b2a1f2
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

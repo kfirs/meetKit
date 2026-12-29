@@ -1,4 +1,4 @@
-import runpy,unittest,pathlib
+import runpy,unittest,pathlib,xml.etree.ElementTree as ET
 m=runpy.run_path(str(pathlib.Path(__file__).with_name('run-file-lab.py')))
 class Tests(unittest.TestCase):
  def test_reference(self):
@@ -37,4 +37,28 @@ class Tests(unittest.TestCase):
   def adb(*args,**kw):calls.append(args);return "Success"
   with self.assertRaises(RuntimeError):m['cleanup_install_attempt'](lambda:None,sh,adb)
   self.assertEqual(calls,[("uninstall",m['PKG'])])
+ def start_tree(self,**changes):
+  a={'package':m['PKG'],'content-desc':m['START_DESC'],'text':m['START'],'class':'android.widget.Button','clickable':'true','enabled':'true','bounds':'[0,0][120,120]'};a.update(changes)
+  root=ET.Element('hierarchy');ET.SubElement(root,'node',a);return root
+ def test_exact_start(self):
+  self.assertEqual(m['start_target'](self.start_tree(),lambda b:b),'[0,0][120,120]')
+ def test_caps_wrong_label(self):
+  with self.assertRaisesRegex(m['Hold'],'LAB_START_LABEL'):m['start_target'](self.start_tree(text=m['START'].upper()),lambda b:b)
+ def test_foreign_wrong_desc_rejected(self):
+  for a in ({'package':'foreign'},{'content-desc':'wrong'}):
+   with self.assertRaisesRegex(m['Hold'],'LAB_START_MISSING'):m['start_target'](self.start_tree(**a),lambda b:b)
+ def test_duplicate_start_rejected(self):
+  t=self.start_tree();ET.SubElement(t,'node',dict(t[0].attrib))
+  with self.assertRaisesRegex(m['Hold'],'LAB_START_AMBIGUOUS'):m['start_target'](t,lambda b:b)
+ def test_readiness_wait_is_read_only_finite(self):
+  t=iter((self.start_tree(enabled='false'),self.start_tree()));delays=[]
+  self.assertEqual(m['wait_start'](lambda:next(t),lambda b:b,clock=lambda:0,sleep=lambda n:delays.append(n)),'[0,0][120,120]');self.assertEqual(delays,[.35])
+ def test_readiness_never_action(self):
+  calls=[]
+  with self.assertRaisesRegex(m['Hold'],'LAB_START_NOT_READY'):m['wait_start'](lambda:(calls.append(1),self.start_tree(enabled='false'))[1],lambda b:b,clock=lambda:0,sleep=lambda _:None)
+  self.assertEqual(len(calls),4)
+ def test_wrong_label_is_not_retried(self):
+  calls=[]
+  with self.assertRaisesRegex(m['Hold'],'LAB_START_LABEL'):m['wait_start'](lambda:(calls.append(1),self.start_tree(text='other'))[1],lambda b:b,clock=lambda:0,sleep=lambda _:None)
+  self.assertEqual(len(calls),1)
 if __name__=='__main__':unittest.main()

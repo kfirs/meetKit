@@ -8,6 +8,7 @@ SERIAL="emulator-5554"
 REFERENCE="דנה תבדוק את המסמך ביום שישי. לא לפרסם את השירות לפני יום שלישי. התקציב הוא ארבעים ושניים שקלים. מאיה תבדוק את הגיבוי ואת מסד הנתונים."
 CRITICAL=("דנה","ביום שישי","לא לפרסם","יום שלישי","42 שקלים","מאיה","הגיבוי","מסד הנתונים")
 START="Stage pack and run synthetic Hebrew probe"
+START_DESC="Start synthetic Hebrew file probe"
 class Hold(RuntimeError):pass
 def need(ok,code):
  if not ok:raise Hold(code)
@@ -46,6 +47,25 @@ def cleanup_install_attempt(boundary,sh,adb):
  boundary()
  need(sh("pm","list","packages",PKG)=="","UNINSTALL_PROOF")
  print("HE_FILE_LAB_CLEANUP:PASS",flush=True)
+def start_target(t,box):
+ nodes=[n for n in t.iter("node") if n.get("package")==PKG and n.get("content-desc")==START_DESC]
+ need(len(nodes)<=1,"LAB_START_AMBIGUOUS")
+ need(len(nodes)==1,"LAB_START_MISSING")
+ n=nodes[0]
+ need(n.get("class")=="android.widget.Button" and n.get("text")==START,"LAB_START_LABEL")
+ need(n.get("clickable")=="true","LAB_START_NOT_ACTION")
+ need(n.get("enabled")=="true" and n.get("visible-to-user")!="false","LAB_START_NOT_READY")
+ return box(n.get("bounds",""))
+def wait_start(read_tree,box,clock=time.monotonic,sleep=time.sleep):
+ deadline=clock()+15;reason="LAB_START_MISSING"
+ for attempt in range(4):
+  if clock()>=deadline:break
+  try:return start_target(read_tree(),box)
+  except Hold as e:
+   if str(e) not in ("LAB_START_MISSING","LAB_START_NOT_READY"):raise
+   reason=str(e)
+  if attempt<3:sleep(.35)
+ raise Hold(reason)
 def main():
  p=argparse.ArgumentParser()
  p.add_argument("--repo",type=pathlib.Path,required=True)
@@ -73,15 +93,11 @@ def main():
   sh("rm","-f",path);sh("uiautomator","dump",path,timeout=8)
   text=sh("cat",path);need(0<len(text)<=1024*1024 and own(),"LAB_UI")
   return ET.fromstring(text)
- def target(t):
-  nodes=[n for n in t.iter("node") if n.get("package")==PKG and n.get("text")==START and n.get("class")=="android.widget.Button" and n.get("enabled")=="true" and n.get("clickable")=="true" and n.get("visible-to-user")!="false"]
-  need(len(nodes)==1,"LAB_START")
-  return box(nodes[0].get("bounds",""))
  def touch_start():
   boundary();w,h,dpi,_=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
-  first=target(tree());safe=source_safe(sh("dumpsys","window","displays"),w,h)
+  first=wait_start(tree,box);safe=source_safe(sh("dumpsys","window","displays"),w,h)
   need(inside(first,safe) and (first[2]-first[0])*160>=48*dpi and (first[3]-first[1])*160>=48*dpi,"LAB_TOUCH")
-  need(target(tree())==first and source_safe(sh("dumpsys","window","displays"),w,h)==safe and own(),"LAB_STALE")
+  need(start_target(tree(),box)==first and source_safe(sh("dumpsys","window","displays"),w,h)==safe and own(),"LAB_STALE")
   sh("input","tap",str((first[0]+first[2])//2),str((first[1]+first[3])//2))
  def wait_result():
   end=time.monotonic()+180
