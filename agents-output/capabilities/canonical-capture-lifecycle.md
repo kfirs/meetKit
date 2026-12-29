@@ -5,11 +5,11 @@ description: "Disabled Android canonical store binding with trusted hardware por
 ---
 # Overview
 
-CanonicalCaptureLifecycle is an isolated, disabled native binding using the existing canonical journal and owner record. It does not register an Activity, agent start, microphone/camera, ASR, transport, or device workflow. Legacy app, demo and history projection remain unchanged.
+CanonicalCaptureLifecycle is an isolated, disabled native binding using the existing canonical journal and owner record. It does not register an Activity, agent start, microphone, ASR, transport, or device workflow. A separate unactivated companion source adapter supports owner-initiated notes, highlights and exactly one requested photo while live or paused (microphone stopped). The private staging provider is registered non-exported; no production or lab UI instantiates the companion. Legacy app, demo and history projection remain unchanged.
 
 # Boundaries and evidence
 
-140 host assertions with synthetic hardware and local bytes; 33 canonical store, 49 ownership, 45 legacy store, 91 timeline regressions passed. Full Android API35 source compiled. Actual foreground-service hardware, camera grants, validator implementation, device crash and pause/lock/thermal/battery behavior remain unverified. No auto-resume or background start; preserve raw on uncertainty, no publication.
+Prior 140 host assertions plus paused-photo and staging regressions with synthetic hardware/local bytes; 33 canonical store, 49 ownership, 45 legacy store, 91 timeline regressions passed. Full Android API35 source compiled. Actual foreground-service hardware, camera grants, validator implementation, device crash and pause/lock/thermal/battery behavior remain unverified. No auto-resume or background start; preserve raw on uncertainty, no publication.
 
 # Open these files
 - `android/app/src/main/java/com/inpersonmeetkit/app/CanonicalCaptureLifecycle.java`
@@ -17,6 +17,11 @@ CanonicalCaptureLifecycle is an isolated, disabled native binding using the exis
 - `android/app/src/main/java/com/inpersonmeetkit/app/CaptureOwnership.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/NativeTimeline.java`
 - `android/tests/CanonicalCaptureLifecycleTest.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/AndroidCanonicalCompanion.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/CanonicalPhotoProvider.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/CanonicalPhotoStaging.java`
+- `android/tests/CanonicalPhotoStagingTest.java`
+- `android/CANONICAL_COMPANION.md`
 - `android/CANONICAL_CAPTURE_LIFECYCLE.md`
 
 # Related

@@ -6,7 +6,7 @@ description: "Deliberately record microphone audio, photos and notes into an app
 
 # Overview
 
-A native Android foreground service captures segmented AAC audio. The meeting UI starts, pauses/resumes, finishes, adds a photo, quick note or highlight, and requires explicit participant consent. An approved upload destination is optional per session.
+Actual product navigation organizes existing explicit-consent capture, previous local meetings and separate private server/agent settings; unavailable canonical owner and verified agent returns are explicitly labeled. A native Android foreground service captures segmented AAC audio. The meeting UI starts, pauses/resumes, finishes, adds a photo, quick note or highlight, and requires explicit participant consent. An approved upload destination is optional per session.
 
 # Interfaces and data
 
@@ -27,6 +27,9 @@ A native Android foreground service captures segmented AAC audio. The meeting UI
 # Open these files
 
 - `android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/LivingProductState.java`
+- `android/tests/LivingProductStateTest.java`
+- `android/LIVING_PRODUCT_UI.md`
 - `android/app/src/main/java/com/inpersonmeetkit/app/CaptureService.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/MeetingStore.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/FoundationPolicy.java`

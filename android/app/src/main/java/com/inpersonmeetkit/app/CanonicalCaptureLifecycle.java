@@ -180,6 +180,18 @@ final class CanonicalCaptureLifecycle {
     }
     Photo requestPhoto(String meeting,boolean foregroundConfirmed,boolean userRequested)throws Exception{
         onWorker();requireRuntime(meeting);require(foregroundConfirmed&&userRequested&&pendingPhoto==null,"photo_consent_or_pending");
+        // Paused companion capture is explicitly owner-initiated; it never opens
+        // the microphone. Keep the existing live-capture stop-race path below.
+        if("PAUSED".equals(status(meeting))){
+            synchronized(hardwareMonitor){require(hardware==null&&!recorder.microphoneActive(),"paused_photo_requires_stopped_mic");}
+            try{
+                String photo=newId(),media=newId();
+                JSONObject opened=store.beforePhotoAt(meeting,revision(meeting),photo,media,observePoint());
+                File f=allocate(meeting,media,".jpg");
+                Photo ticket=new Photo(meeting,photo,media,f,opened.getLong("monotonic_end_ms"));pendingPhoto=ticket;
+                camera.request(ticket);return ticket;
+            }catch(Exception failure){failClosed(meeting,failure);throw failure;}
+        }
         long observed;
         synchronized(hardwareMonitor){
             require(hardware!=null&&hardware.meeting.equals(meeting)&&!hardware.stopped&&recorder.microphoneActive(),"photo_requires_live_capture");

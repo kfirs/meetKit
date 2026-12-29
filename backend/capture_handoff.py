@@ -7,7 +7,7 @@ test boundaries; this local contract is not production authentication.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from hashlib import sha256
 from enum import Enum
@@ -23,6 +23,7 @@ from .control_store import DurableControlStore
 from . import event_journal as journal
 from .capture_ready import CAPTURE_SCOPES, CaptureGrant, CaptureReadyReceipt, CaptureReadyStore
 from .capture_returns import CaptureReturnStore, InsightsPayload
+from .capture_transcript import TranscriptRef, read_selected_transcript
 
 
 class CaptureHandoffRejected(ValueError):
@@ -117,7 +118,7 @@ class CaptureHandshake:
 
 
 def capture_selection_digest(doorbell: Doorbell, sealed_digest: str, scopes: tuple[str, ...],
-                             item_ids: tuple[str, ...]) -> str:
+                             item_ids: tuple[str, ...], transcript: TranscriptRef | None = None) -> str:
     """Versioned ID-only commitment to the exact immutable approved selection.
 
     Correlation is already bound to the full canonical CaptureGrant job key.
@@ -125,10 +126,12 @@ def capture_selection_digest(doorbell: Doorbell, sealed_digest: str, scopes: tup
     UUID allowlist verify it before acknowledgment or any content response.
     No title, text, artifact IDs, URLs or media bytes appear in the handshake.
     """
-    return journal.digest({"contract":"capture-selection-v1",
+    value={"contract":"capture-selection-v1",
                            "event":doorbell.event,"correlation_id":doorbell.correlation_id,
                            "meeting_id":doorbell.meeting_id,"sealed_revision":doorbell.sealed_revision,
-                           "sealed_digest":sealed_digest,"scopes":scopes,"item_ids":item_ids})
+                           "sealed_digest":sealed_digest,"scopes":scopes,"item_ids":item_ids}
+    if transcript is not None:value["transcript"]=asdict(transcript)
+    return journal.digest(value)
 
 
 @dataclass(frozen=True)
@@ -517,8 +520,7 @@ class CaptureHandoffCoordinator:
         except Exception:
             reject("capture_seal_invalid")
 
-    @staticmethod
-    def _verify_items(manifest, scopes, item_ids):
+    def _verify_items(self, manifest, scopes, item_ids, transcript=None):
         if type(item_ids) is not tuple or not item_ids:
             reject("explicit_capture_artifacts_required")
         try:
@@ -532,6 +534,11 @@ class CaptureHandoffCoordinator:
                     if row[key] in known:
                         reject("duplicate_capture_artifact")
                     known[row[key]] = scope
+            if transcript is not None:
+                if transcript.version_id in known:reject("duplicate_capture_artifact")
+                known[transcript.version_id]="capture_transcript"
+                ctx=journal.CaptureContext(manifest["tenant_id"],manifest["capture_source_id"])
+                with self._journal.connect() as c:read_selected_transcript(c,ctx,manifest["meeting_id"],manifest,transcript)
             if (item_ids != tuple(sorted(set(item_ids))) or
                     any(iid not in known or known[iid] not in scopes for iid in item_ids)):
                 reject("capture_artifact_scope_denied")
@@ -557,15 +564,16 @@ class CaptureHandoffCoordinator:
 
     def prepare_manual_capture(self, owner: Actor, meeting_id: str, *, config_id: str, scopes: tuple[str, ...],
                                item_ids: tuple[str, ...], owner_approved: bool,
-                               finish_command_id: str | None = None) -> Doorbell:
+                               finish_command_id: str | None = None, transcript: TranscriptRef | None = None) -> Doorbell:
         """Separate explicit first postseal transfer, not automatic fallback."""
         return self._prepare(owner, meeting_id, config_id, scopes, item_ids, owner_approved,
-                             finish_command_id, mode="manual")
+                             finish_command_id, mode="manual",transcript=transcript)
 
-    def _prepare(self, owner, meeting_id, config_id, scopes, item_ids, owner_approved, finish_command_id, *, mode):
+    def _prepare(self, owner, meeting_id, config_id, scopes, item_ids, owner_approved, finish_command_id, *, mode, transcript=None):
         if not isinstance(owner, Actor) or owner.role is not Role.OWNER or owner_approved is not True:
             reject("explicit_capture_artifact_approval_required")
         scopes = _capture_scopes(scopes)
+        if ("capture_transcript" in scopes)!=(transcript is not None) or (transcript is not None and (mode!="manual" or not isinstance(transcript,TranscriptRef))):reject("explicit_transcript_selection_required")
         with self._lock:
             key = (owner.owner_id, meeting_id)
             if key in self._revoked:
@@ -573,7 +581,7 @@ class CaptureHandoffCoordinator:
             prior = self._by_meeting.get(key)
             if prior is not None:
                 if (prior.consent.config_id, prior.consent.scopes, prior.consent.mode, prior.grant.item_ids,
-                        prior.finish_command_id) != (config_id, scopes, mode, item_ids, finish_command_id):
+                        prior.finish_command_id,prior.grant.transcript) != (config_id, scopes, mode, item_ids, finish_command_id,transcript):
                     reject("capture_handoff_frozen")
                 self._expire(prior)
                 if prior.phase in {Phase.FAILED, Phase.TIMED_OUT, Phase.BLOCKED}:
@@ -588,11 +596,11 @@ class CaptureHandoffCoordinator:
             context, view, manifest = self._seal(owner, route, consent, mode)
             if view["transfer_state"] != "local_only" or view["delivery_selection"] is not None:
                 reject("capture_transfer_requires_reconciliation")
-            self._verify_items(manifest, scopes, item_ids)
+            self._verify_items(manifest, scopes, item_ids,transcript)
             try:
                 grant = CaptureGrant(context.tenant_id, meeting_id, context.capture_source_id,
                                      manifest["sealed_revision"], view["sealed_digest"], view["transfer_generation"]+1,
-                                     config_id, scopes, item_ids)
+                                     config_id, scopes, item_ids,transcript)
                 self._route(owner, meeting_id, config_id, scopes)
                 event = {"schema_version":1, "tenant_id": context.tenant_id, "meeting_id": meeting_id,
                          "event_id": str(uuid4()), "sequence": view["revision"]+1,
@@ -650,7 +658,7 @@ class CaptureHandoffCoordinator:
                 not delivery or delivery["selection"] != expected_selection or delivery["destination_id"] != g.destination_id or
                 tuple(delivery["scopes"]) != g.scopes or delivery["manifest_digest"] != g.sealed_digest):
             reject("capture_grant_changed")
-        self._verify_items(manifest, g.scopes, g.item_ids)
+        self._verify_items(manifest, g.scopes, g.item_ids,g.transcript)
         try:
             raw = self._ready_store(g).read_manifest(g)
             if sha256(raw).hexdigest() != session.ready.manifest_digest:
@@ -764,7 +772,7 @@ class CaptureHandoffCoordinator:
                 reject("capture_correlation_denied")
             self._agent_session(agent,correlation_id,sealed_revision,s.grant.sealed_digest)
             return CaptureHandshake(s.doorbell,s.grant.sealed_digest,s.grant.scopes,
-                                    capture_selection_digest(s.doorbell,s.grant.sealed_digest,s.grant.scopes,s.grant.item_ids))
+                                    capture_selection_digest(s.doorbell,s.grant.sealed_digest,s.grant.scopes,s.grant.item_ids,s.grant.transcript))
 
     def acknowledge(self, agent: Actor, correlation_id: str, *, sealed_revision: int, sealed_digest: str):
         with self._lock:

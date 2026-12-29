@@ -102,7 +102,7 @@ final class NativeTimeline {
             case "segment_closed":state("OPEN_MEDIA");JSONObject a=p.getJSONObject("media");require(p.getString("segment_id").equals(segment)&&a.getString("media_id").equals(segmentMedia),"media_identity_conflict");validateMedia(a,true);require(hi-segmentStart>=a.getLong("duration_ms"),"invalid_media_duration");segment=null;segmentMedia=null;closedSegments++;evidence++;status="CAPTURE_READY";break;
             case "capture_paused":state("CAPTURE_READY");require(segment==null&&closedSegments>0&&p.getBoolean("microphone_released"),"no_closed_capture");status="PAUSED";break;
             case "capture_resumed":state("PAUSED","RECOVERY_READY");require(photo==null&&p.getBoolean("foreground_confirmed"),"foreground_confirmation_required");status="CAPTURE_READY";break;
-            case "photo_requested":state("CAPTURE_READY","OPEN_MEDIA");require(photo==null,"photo_pending");photo=p.getString("photo_id");photoMedia=p.getString("media_id");photoStart=lo;addIds(photo,photoMedia);break;
+            case "photo_requested":state("CAPTURE_READY","OPEN_MEDIA","PAUSED");require(photo==null,"photo_pending");photo=p.getString("photo_id");photoMedia=p.getString("media_id");photoStart=lo;addIds(photo,photoMedia);break;
             case "photo_saved":case "photo_canceled":
                 state("CAPTURE_READY","OPEN_MEDIA","PAUSED");require(p.getString("photo_id").equals(photo)&&lo>=photoStart,"media_identity_conflict");
                 if(type.equals("photo_saved")){JSONObject m=p.getJSONObject("media");validateMedia(m,false);require(m.getString("media_id").equals(photoMedia),"media_identity_conflict");evidence++;}

@@ -14,6 +14,28 @@ final class LocalTranscriptVersions {
     private static final String SCHEMA="meetkit-local-transcript-versions-v1";
     private static final int MAX_FILES=1024,MAX_ATTEMPTS=100;
     interface Gate {void check()throws Exception;}
+    interface ControlWork<T> {T run()throws Exception;}
+    private static <T>T control(File dir,Selection s,ControlWork<T> work)throws Exception{
+        File p=child(dir,s.key+".control");safe(p);
+        try(RandomAccessFile file=new RandomAccessFile(p,"rw")){
+            FileLock lock;
+            try{lock=file.getChannel().tryLock();}catch(OverlappingFileLockException e){throw new IOException("job_control_busy");}
+            require(lock!=null,"job_control_busy");
+            try{return work.run();}finally{lock.release();}
+        }
+    }
+    private static File cancelFile(File dir,Selection s,String version)throws Exception{return child(dir,s.key+"."+uid(version)+".cancel");}
+    private static boolean cancelled(File dir,Selection s,String version)throws Exception{
+        File f=cancelFile(dir,s,version);if(!f.exists())return false;
+        require(f.isFile()&&"cancelled".equals(readText(f,32)),"invalid_cancel_marker");return true;
+    }
+    private static JSONObject snapshot(File path,Selection s)throws Exception{
+        safe(path);if(!path.exists())return null;
+        String raw=readText(path,MAX_JSON);JSONObject state;
+        try{state=new JSONObject(raw);}catch(JSONException e){throw new IOException("invalid_transcript_state");}
+        require(NativeTimeline.canonical(state).equals(raw),"noncanonical_transcript_state");
+        Lease.validate(s,state);return state;
+    }
 
     static final class Store {
         private final File root;
@@ -61,6 +83,48 @@ final class LocalTranscriptVersions {
                 JSONObject meta=copy(state);meta.remove("payload");return meta;
             }
         }
+        interface SettingsOwner {boolean currentOwner(String tenant)throws Exception;}
+        private void authorizeSettings(String tenant,SettingsOwner owner)throws Exception{
+            uid(tenant);require(owner!=null&&owner.currentOwner(tenant),"settings_owner_required");
+        }
+        /** Explicit owner-scoped preference only; no job creation or download. */
+        void selectLanguage(String tenant,String language,boolean explicitOwnerChoice,SettingsOwner authority)throws Exception{
+            authorizeSettings(tenant,authority);require(explicitOwnerChoice,"explicit_language_choice_required");
+            OfflineProcessingOptions.validateLanguage(language);schema();
+            File owner=child(root,uid(tenant));mkdir(owner);
+            File dest=child(owner,"offline-language"),temp=child(owner,"language."+UUID.randomUUID()+".part");
+            try{
+                require(temp.createNewFile(),"language_temp_exists");
+                try(FileOutputStream out=new FileOutputStream(temp)){out.write(language.getBytes(StandardCharsets.UTF_8));out.flush();out.getFD().sync();}
+                safe(dest);authorizeSettings(tenant,authority);Files.move(temp.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            }finally{if(temp.exists()){safe(temp);Files.deleteIfExists(temp.toPath());}}
+        }
+        String selectedLanguage(String tenant,SettingsOwner authority)throws Exception{
+            authorizeSettings(tenant,authority);schema();File owner=child(root,uid(tenant)),pref=child(owner,"offline-language");
+            if(!pref.exists())return null;
+            String language=readText(pref,16);OfflineProcessingOptions.validateLanguage(language);authorizeSettings(tenant,authority);return language;
+        }
+        private File existingMeeting(Selection s)throws Exception{
+            schema();File owner=child(root,uid(s.tenant)),meeting=child(owner,uid(s.meeting));
+            require(owner.isDirectory()&&meeting.isDirectory(),"transcript_not_found");return meeting;
+        }
+        /** UI metadata only, atomic snapshot without waiting on the long-running inference lease. */
+        JSONObject progress(Selection s,Authority authority,SealedAacPcm.Cancellation stop)throws Exception{
+            authorize(s,authority,stop);File dir=existingMeeting(s);JSONObject state=snapshot(child(dir,s.key+".json"),s);
+            require(state!=null,"transcript_not_found");state.remove("payload");
+            state.put("cancel_requested","RUNNING".equals(state.getString("state"))&&cancelled(dir,s,state.getString("version_id")));
+            authorize(s,authority,stop);return state;
+        }
+        /** Exact version cancellation; no cancel of a newer retry or accepted transcript. */
+        void requestCancel(Selection s,String version,Authority authority,SealedAacPcm.Cancellation stop)throws Exception{
+            uid(version);authorize(s,authority,stop);File dir=existingMeeting(s);
+            control(dir,s,()->{
+                authorize(s,authority,stop);JSONObject state=snapshot(child(dir,s.key+".json"),s);
+                require(state!=null&&"RUNNING".equals(state.getString("state"))&&version.equals(state.getString("version_id")),"job_attempt_not_running");
+                File marker=cancelFile(dir,s,version);if(!marker.exists())writeNew(marker,"cancelled".getBytes(StandardCharsets.UTF_8));
+                require(cancelled(dir,s,version),"cancel_marker_failed");return null;
+            });
+        }
         /** Explicit recovery only; lock ownership proves no other cooperating processor currently holds it. */
         JSONObject recoverAbandoned(Selection s,Authority authority,SealedAacPcm.Cancellation stop)throws Exception{
             authorize(s,authority,stop);
@@ -93,16 +157,12 @@ final class LocalTranscriptVersions {
         }
         JSONObject load()throws Exception{
             require(!closed&&lock.isValid(),"lost_transcript_lease");
-            if(!statePath.exists()){safe(statePath);return null;}
-            String raw=readText(statePath,MAX_JSON);JSONObject state;
-            try{state=new JSONObject(raw);}catch(JSONException ex){throw new IOException("invalid_transcript_state");}
-            require(NativeTimeline.canonical(state).equals(raw),"noncanonical_transcript_state");
-            validate(state);return state;
+            return snapshot(statePath,selection);
         }
-        private Set<String> keys(JSONObject o){
+        private static Set<String> keys(JSONObject o){
             Set<String> result=new HashSet<>();Iterator<String> it=o.keys();while(it.hasNext())result.add(it.next());return result;
         }
-        private void validate(JSONObject state)throws Exception{
+        private static void validate(Selection selection,JSONObject state)throws Exception{
             require(SCHEMA.equals(state.optString("schema"))&&selection.key.equals(state.optString("request_key"))&&
                     selection.tenant.equals(state.optString("tenant_id"))&&selection.meeting.equals(state.optString("meeting_id"))&&
                     selection.source.equals(state.optString("capture_source_id")),"transcript_scope_mismatch");
@@ -122,7 +182,13 @@ final class LocalTranscriptVersions {
                 validatePayload(selection,state.getString("version_id"),p);
             }else if(Arrays.asList("CANCELLED","FAILED","INTERRUPTED").contains(stage)){
                 expected.add("reason");require(Arrays.asList("cancelled","processing_failed","authorization_lost","process_interrupted").contains(state.optString("reason")),"invalid_transcript_reason");
-            }else require("RUNNING".equals(stage),"invalid_transcript_state");
+            }else{
+                require("RUNNING".equals(stage),"invalid_transcript_state");
+                if(state.has("completed_samples")){
+                    expected.add("completed_samples");Object count=state.get("completed_samples");
+                    require((count instanceof Integer||count instanceof Long)&&((Number)count).longValue()>=0&&((Number)count).longValue()<=selection.frames,"invalid_progress");
+                }
+            }
             require(expected.equals(keys(state)),"invalid_transcript_state");
         }
         private JSONObject metadata(String version,int attempt,String stage)throws Exception{
@@ -135,7 +201,7 @@ final class LocalTranscriptVersions {
             require(current!=null&&prior!=null&&NativeTimeline.canonical(current).equals(NativeTimeline.canonical(prior)),"transcript_state_changed");
         }
         private void write(JSONObject next,Gate gate)throws Exception{
-            validate(next);require(!closed&&lock.isValid(),"lost_transcript_lease");
+            validate(selection,next);require(!closed&&lock.isValid(),"lost_transcript_lease");
             byte[] bytes=NativeTimeline.canonical(next).getBytes(StandardCharsets.UTF_8);require(bytes.length<=MAX_JSON,"transcript_state_limit");
             File temp=child(directory,selection.key+"."+UUID.randomUUID()+".part");
             try{
@@ -162,7 +228,13 @@ final class LocalTranscriptVersions {
             }
             int attempt=current==null?1:Math.addExact(current.getInt("attempt"),1);
             require(attempt<=MAX_ATTEMPTS,"transcript_attempt_limit");
-            JSONObject running=metadata(UUID.randomUUID().toString(),attempt,"RUNNING");write(running,null);return copy(running);
+            JSONObject running=metadata(UUID.randomUUID().toString(),attempt,"RUNNING").put("completed_samples",0);write(running,null);return copy(running);
+        }
+        boolean cancellationRequested(String version)throws Exception{return cancelled(directory,selection,version);}
+        JSONObject reportProgress(JSONObject prior,long samples)throws Exception{
+            JSONObject now=load();same(now,prior);
+            require("RUNNING".equals(now.getString("state"))&&samples>=now.optLong("completed_samples",0)&&samples<=selection.frames,"invalid_progress");
+            JSONObject next=copy(now).put("completed_samples",samples);write(next,null);return next;
         }
         void interruptAbandoned(JSONObject prior)throws Exception{
             JSONObject now=load();same(now,prior);require("RUNNING".equals(now.getString("state")),"transcript_not_running");
@@ -174,10 +246,14 @@ final class LocalTranscriptVersions {
             require("RUNNING".equals(now.getString("state")),"transcript_not_running");
             JSONObject ready=metadata(now.getString("version_id"),now.getInt("attempt"),"READY")
                     .put("payload",copy(payload)).put("payload_digest",NativeTimeline.digest(payload));
-            write(ready,gate);return ready(ready);
+            return control(directory,selection,()->{
+                if(cancelled(directory,selection,running.getString("version_id")))throw new InterruptedIOException("job_cancel_requested");
+                write(ready,()->{if(cancelled(directory,selection,running.getString("version_id")))throw new InterruptedIOException("job_cancel_requested");gate.check();});
+                return ready(ready);
+            });
         }
         JSONObject ready(JSONObject state)throws Exception{
-            validate(state);require("READY".equals(state.getString("state")),"transcript_not_ready");return copy(state);
+            validate(selection,state);require("READY".equals(state.getString("state")),"transcript_not_ready");return copy(state);
         }
         void failUnlessReady(JSONObject running,String stage,String reason)throws Exception{
             JSONObject now=load();if(now!=null&&"READY".equals(now.getString("state")))return;

@@ -83,10 +83,34 @@ final class CanonicalCaptureLifecycleTest {
      // Pause/resume a second meeting with fresh single-use permit.
      Session y=new Session(path.resolve("resume"),true);y.start(u(4));y.clock.t=200;y.lane.pause(u(4));check("PAUSED".equals(y.state(u(4)))&&!y.mic.active);
      y.lane.pause(u(4));check("PAUSED".equals(y.state(u(4))));y.clock.t=210;check(y.lane.note(u(4),"synthetic break note").getString("type").equals("note_added"));check(y.lane.bookmark(u(4),"synthetic marker").getString("type").equals("bookmark_added"));denied(()->y.lane.note(u(999),"stale"));
+     y.clock.t=220;
+     denied(()->y.lane.requestPhoto(u(4),false,true));
+     denied(()->y.lane.requestPhoto(u(4),true,false));
+     Photo pausedPhoto=y.lane.requestPhoto(u(4),true,true);
+     check(!y.mic.active&&y.mic.starts==1&&"PAUSED".equals(y.state(u(4))));
+     denied(()->y.lane.requestPhoto(u(4),true,true));
+     denied(()->y.lane.resume(new Permit(u(4),true,true,()->true)));
+     Files.write(pausedPhoto.file.toPath(),new byte[]{5,6,7});
+     y.clock.t=225;y.lane.photoResult(pausedPhoto,true,false,225);
+     denied(()->y.lane.photoResult(pausedPhoto,true,false,225));
+     check(!y.mic.active&&y.mic.starts==1&&"PAUSED".equals(y.state(u(4))));
+     y.clock.t=230;Photo pausedCancel=y.lane.requestPhoto(u(4),true,true);
+     y.clock.t=240;y.lane.photoResult(pausedCancel,false,true,240);
+     check(!y.mic.active&&y.mic.starts==1&&"PAUSED".equals(y.state(u(4))));
      CanonicalCaptureLifecycle competing=new CanonicalCaptureLifecycle(y.store,y.clock,new Mic(),new Cam(),new Valid(new Mic()),Thread.currentThread());
      denied(()->competing.resume(new Permit(u(4),true,true,()->true)));check("PAUSED".equals(y.state(u(4))));denied(()->y.lane.detachStoppedForRecovery(u(999)));
      Permit resume=new Permit(u(4),true,true,()->true);y.clock.t=250;y.lane.resume(resume);check(y.mic.starts==2&&y.mic.active);
      denied(()->y.lane.resume(resume));y.clock.t=350;check(y.lane.finish(u(4))==Finish.SEALED);
+     // Lost paused photo preserves uncertain raw bytes, never restarts mic or seals.
+     Session lostPaused=new Session(path.resolve("paused-photo-recovery"),true);
+     lostPaused.start(u(31));lostPaused.clock.t=200;lostPaused.lane.pause(u(31));lostPaused.clock.t=220;
+     Photo lostTicket=lostPaused.lane.requestPhoto(u(31),true,true);Files.write(lostTicket.file.toPath(),new byte[]{7,8,9});
+     lostPaused.clock.t=240;denied(()->lostPaused.lane.photoResult(lostTicket,false,false,240));
+     check("INTERRUPTED".equals(lostPaused.state(u(31)))&&!lostPaused.mic.active&&lostPaused.mic.starts==1&&lostTicket.file.length()==3);
+     denied(()->lostPaused.lane.finish(u(31)));
+     lostPaused.lane.recover(u(31),java.util.Collections.singletonList(lostTicket.media),true);
+     check("RECOVERY_READY".equals(lostPaused.state(u(31)))&&!lostPaused.mic.active&&lostPaused.mic.starts==1);
+     check(lostPaused.lane.finish(u(31))==Finish.SEALED&&lostTicket.file.length()==3);
      // During photo validation, a separate safety caller releases actual mic without waiting for journal worker.
      Session race=new Session(path.resolve("race"),true);race.start(u(5));race.clock.t=120;Photo rp=race.lane.requestPhoto(u(5),true,true);Files.write(rp.file.toPath(),new byte[]{8,9});race.clock.t=140;
      CountDownLatch validating=new CountDownLatch(1),released=new CountDownLatch(1);java.util.concurrent.atomic.AtomicReference<Throwable> threadFailure=new java.util.concurrent.atomic.AtomicReference<>();

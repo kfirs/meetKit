@@ -13,8 +13,10 @@ from uuid import NAMESPACE_URL, uuid5
 from . import event_journal as j
 from .media import validate_media
 
-CAPTURE_SCOPES={"capture_manifest","capture_audio","capture_photo","capture_note"}
-KIND_SCOPE={"audio":"capture_audio","photo":"capture_photo","note":"capture_note","highlight":"capture_note"}
+from .capture_transcript import TranscriptRef, read_selected_transcript
+
+CAPTURE_SCOPES={"capture_manifest","capture_audio","capture_photo","capture_note","capture_transcript"}
+KIND_SCOPE={"audio":"capture_audio","photo":"capture_photo","note":"capture_note","highlight":"capture_note","transcript":"capture_transcript"}
 MAX_ITEMS=1000
 MAX_TOTAL_MEDIA=256*1024**2
 MAX_MANIFEST_BYTES=2*1024**2
@@ -94,6 +96,7 @@ class CaptureGrant:
     destination_id:str
     scopes:tuple[str,...]
     item_ids:tuple[str,...]
+    transcript:TranscriptRef|None=None
 
     def __post_init__(self):
         for val in (self.tenant_id,self.meeting_id,self.capture_source_id,self.destination_id):j.uid(val)
@@ -104,9 +107,17 @@ class CaptureGrant:
         if type(self.item_ids) is not tuple or not 1<=len(self.item_ids)<=MAX_ITEMS:reject("invalid_artifact_selection")
         for val in self.item_ids:j.uid(val)
         if self.item_ids!=tuple(sorted(set(self.item_ids))):reject("invalid_artifact_selection")
+        if ("capture_transcript" in self.scopes)!=(self.transcript is not None):reject("transcript_scope_required")
+        if self.transcript is not None and (not isinstance(self.transcript,TranscriptRef) or self.transcript.version_id not in self.item_ids or (self.transcript.sealed_revision,self.transcript.sealed_digest)!=(self.sealed_revision,self.sealed_digest)):reject("transcript_scope_required")
+
+    def wire(self):
+        from dataclasses import asdict
+        value=asdict(self)
+        if self.transcript is None:value.pop("transcript")
+        return value
 
     @property
-    def job_key(self):return j.digest({"contract":"capture-ready-v1",**self.__dict__})
+    def job_key(self):return j.digest({"contract":"capture-ready-v1",**self.wire()})
 
 
 @dataclass(frozen=True)
@@ -162,7 +173,8 @@ class CaptureReadyStore:
                 iid=item[id_key]
                 if iid in lookup:reject("duplicate_artifact")
                 lookup[iid]=(kind if kind!="note" or item["kind"]!="bookmark_added" else "highlight",item)
-        if not set(g.item_ids)<=lookup.keys():reject("artifact_outside_seal")
+        selected_ids=set(g.item_ids)-({g.transcript.version_id} if g.transcript else set())
+        if not selected_ids<=lookup.keys():reject("artifact_outside_seal")
         chosen={};order=[]
         for event in m["events"]:
             typ=event["type"];p=event["payload"]
@@ -181,9 +193,12 @@ class CaptureReadyStore:
                 entry.update({"monotonic_ms":item["monotonic_ms"],"timing":item["timing"],"text":item.get("text",item.get("label"))})
             # Excluded evidence and references to other items are not exposed.
             chosen[iid]=entry;order.append(entry)
+        if g.transcript:
+            entry=read_selected_transcript(c,self.context,g.meeting_id,m,g.transcript)
+            chosen[g.transcript.version_id]=entry;order.append(entry)
         if len(order)!=len(g.item_ids) or len(chosen)!=len(g.item_ids):reject("incomplete_artifact_selection")
         output={"schema_version":1,"meeting_id":g.meeting_id,"sealed_revision":g.sealed_revision,"sealed_digest":g.sealed_digest,"items":order,
-                "timing_note":"capture clock only; no decoded replay or inferred speech"}
+                "timing_note":("original capture clock only; selected derived transcript text is unqualified and review-required; native model and token timing verification depends on the trusted fixture resolver, not independent backend inference" if g.transcript else "capture clock only; no decoded replay or inferred speech")}
         raw=j.canonical(output).encode("utf-8")
         if len(raw)>MAX_MANIFEST_BYTES:reject("manifest_budget")
         if sum(x.get("size_bytes",0) for x in order)>MAX_TOTAL_MEDIA:reject("media_budget")
@@ -193,7 +208,7 @@ class CaptureReadyStore:
         return c.execute("SELECT * FROM capture_ready_jobs WHERE tenant_id=? AND meeting_id=?",(g.tenant_id,g.meeting_id)).fetchone()
 
     def _receipt(self,c,g,row,raw):
-        if (row["job_key"]!=g.job_key or row["grant_json"]!=j.canonical(g.__dict__)):reject("capture_allowlist_conflict")
+        if (row["job_key"]!=g.job_key or row["grant_json"]!=j.canonical(g.wire())):reject("capture_allowlist_conflict")
         digest=hashlib.sha256(raw).hexdigest()
         if row["manifest_json"]!=raw or row["manifest_digest"]!=digest:reject("capture_manifest_integrity_failed")
         event_id=str(uuid5(NAMESPACE_URL,"inpersonmeetkit:capture.ready:"+g.job_key))
@@ -256,7 +271,7 @@ class CaptureReadyStore:
                 if row:
                     receipt=self._receipt(c,g,row,raw);self._check_files(g,items2,json.loads(row["fingerprints"]));c.commit();return receipt
                 digest=hashlib.sha256(raw).hexdigest();event_id=str(uuid5(NAMESPACE_URL,"inpersonmeetkit:capture.ready:"+g.job_key))
-                c.execute("INSERT INTO capture_ready_jobs VALUES(?,?,?,?,?,?,?,?)",(g.tenant_id,g.meeting_id,g.job_key,j.canonical(g.__dict__),raw,digest,j.canonical(fps),"capture_ready"))
+                c.execute("INSERT INTO capture_ready_jobs VALUES(?,?,?,?,?,?,?,?)",(g.tenant_id,g.meeting_id,g.job_key,j.canonical(g.wire()),raw,digest,j.canonical(fps),"capture_ready"))
                 c.execute("INSERT INTO capture_ready_outbox VALUES(?,?,?,?,?,?,?)",(g.tenant_id,g.meeting_id,g.job_key,event_id,"capture.ready",1,"disabled"));c.commit()
                 return CaptureReadyReceipt(g.meeting_id,event_id,digest)
         except sqlite3.Error:raise CaptureRejected("capture_ready_transaction_failed") from None

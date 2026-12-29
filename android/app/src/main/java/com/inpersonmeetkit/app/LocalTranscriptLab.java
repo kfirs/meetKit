@@ -290,42 +290,47 @@ final class LocalTranscriptLab {
                 if("RUNNING".equals(existing.getString("state")))lease.interruptAbandoned(existing);
             }
             JSONObject running=lease.start(existing);
+            final String version=running.getString("version_id");
+            final SealedAacPcm.Cancellation jobStop=()->{
+                try{return stop.canceled()||lease.cancellationRequested(version);}
+                catch(Exception e){return true;}
+            };
             try{
                 RawResult raw;long remaining=0;
-                authorize(selection,authority,stop);
-                try(Engine engine=factory.open(stop)){
-                    require(engine!=null,"asr_engine_unavailable");authorize(selection,authority,stop);
+                authorize(selection,authority,jobStop);
+                try(Engine engine=factory.open(jobStop)){
+                    require(engine!=null,"asr_engine_unavailable");authorize(selection,authority,jobStop);
                     for(Selected item:selection.selected){
-                        authorize(selection,authority,stop);require(item.streamStart==remaining,"stream_order");
+                        authorize(selection,authority,jobStop);require(item.streamStart==remaining,"stream_order");
                         final long[] count={0};final boolean[] accepted={false},began={false},aborted={false};
                         SealedAacPcm.Sink sink=new SealedAacPcm.Sink(){
                             public void begin(SealedAacPcm.Segment s)throws Exception{
-                                require(!began[0]&&!aborted[0]&&s==item.segment&&count[0]==0,"segment_begin_mismatch");check(stop);began[0]=true;
+                                require(!began[0]&&!aborted[0]&&s==item.segment&&count[0]==0,"segment_begin_mismatch");check(jobStop);began[0]=true;
                             }
                             public void write(long offset,long active,float[] mono)throws Exception{
-                                authorize(selection,authority,stop);require(began[0]&&!accepted[0]&&!aborted[0]&&mono!=null&&mono.length>0&&mono.length<=SealedAacPcm.CHUNK_FRAMES&&
+                                authorize(selection,authority,jobStop);require(began[0]&&!accepted[0]&&!aborted[0]&&mono!=null&&mono.length>0&&mono.length<=SealedAacPcm.CHUNK_FRAMES&&
                                         offset==count[0]&&active==item.segment.activeStartFrame()+offset&&
                                         offset+mono.length<=item.streamEnd-item.streamStart,"pcm_stream_mismatch");
                                 for(float f:mono)require(!Float.isNaN(f)&&!Float.isInfinite(f)&&f>=-1f&&f<=1f,"invalid_pcm_sample");
-                                engine.accept(item.streamStart+offset,mono);count[0]+=mono.length;authorize(selection,authority,stop);
+                                engine.accept(item.streamStart+offset,mono);count[0]+=mono.length;authorize(selection,authority,jobStop);
                             }
                             public void commit(SealedAacPcm.Receipt r)throws Exception{
                                 require(began[0]&&!accepted[0]&&!aborted[0]&&r!=null&&r.segment==item.segment&&count[0]==r.outputFrames&&
-                                        count[0]==item.streamEnd-item.streamStart,"pcm_receipt_mismatch");check(stop);accepted[0]=true;
+                                        count[0]==item.streamEnd-item.streamStart,"pcm_receipt_mismatch");check(jobStop);accepted[0]=true;
                             }
                             public void abort(){accepted[0]=false;aborted[0]=true;}
                         };
-                        SealedAacPcm.Receipt receipt=decoder.decode(mediaRoot,item.segment,stop,sink);
+                        SealedAacPcm.Receipt receipt=decoder.decode(mediaRoot,item.segment,jobStop,sink);
                         require(accepted[0]&&receipt!=null&&receipt.segment==item.segment&&receipt.outputFrames==count[0],"segment_uncommitted");
-                        remaining+=count[0];
+                        remaining+=count[0];running=lease.reportProgress(running,remaining);
                     }
                     require(remaining==selection.frames,"selected_stream_incomplete");
-                    authorize(selection,authority,stop);raw=engine.finish();check(stop);
+                    authorize(selection,authority,jobStop);raw=engine.finish();check(jobStop);
                 }
-                authorize(selection,authority,stop);JSONObject payload=transcript(selection,running.getString("version_id"),raw);
+                authorize(selection,authority,jobStop);JSONObject payload=transcript(selection,running.getString("version_id"),raw);
                 // All previous writes were metadata only. Local commit acceptance
                 // is checked immediately before atomic state replacement.
-                return lease.commit(running,payload,()->authorize(selection,authority,stop));
+                return lease.commit(running,payload,()->authorize(selection,authority,jobStop));
             }catch(Exception failure){
                 // No provider errors, paths, raw text or audio are persisted/logged.
                 boolean cancelled=failure instanceof InterruptedIOException||Thread.currentThread().isInterrupted();

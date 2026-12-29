@@ -14,6 +14,7 @@ from . import event_journal as j
 from .capture_handoff import Doorbell, ReturnKind, ReturnUpdate, FailureCode, capture_selection_digest
 from .capture_ready import CAPTURE_SCOPES, KIND_SCOPE, MAX_ITEMS
 from .capture_returns import InsightsPayload, MAX_REVISION
+from .capture_transcript import TranscriptRef
 from .capture_mcp import MAX_MCP_CHUNK
 
 
@@ -50,6 +51,7 @@ class DeliveryPlan:
     sealed_digest: str
     scopes: tuple[str,...]
     item_ids: tuple[str,...]
+    transcript: TranscriptRef | None = None
 
     def __post_init__(self):
         try:
@@ -57,6 +59,8 @@ class DeliveryPlan:
             j.uid(self.doorbell.meeting_id);j.uid(self.doorbell.correlation_id)
             j.number(self.doorbell.sealed_revision,j.MAX_EVENTS,minimum=1);_digest(self.sealed_digest)
             _ids(self.item_ids)
+            if ("capture_transcript" in self.scopes)!=(self.transcript is not None):_denied()
+            if self.transcript and (self.transcript.version_id not in self.item_ids or (self.transcript.sealed_revision,self.transcript.sealed_digest)!=(self.doorbell.sealed_revision,self.sealed_digest)):_denied()
             if (type(self.scopes) is not tuple or tuple(sorted(set(self.scopes)))!=self.scopes or
                 "capture_manifest" not in self.scopes or not set(self.scopes)<=CAPTURE_SCOPES):_denied()
         except Exception:raise DeliveryDenied("capture_delivery_denied") from None
@@ -153,7 +157,7 @@ class LocalCaptureDeliveryClient:
 
     async def resolve(self):
         data=self._receipt(await self._call("resolve_capture",self.plan.identity()))
-        expected=capture_selection_digest(self.plan.doorbell,self.plan.sealed_digest,self.plan.scopes,self.plan.item_ids)
+        expected=capture_selection_digest(self.plan.doorbell,self.plan.sealed_digest,self.plan.scopes,self.plan.item_ids,self.plan.transcript)
         if (data.get("sealed_digest")!=self.plan.sealed_digest or tuple(data.get("scopes",()))!=self.plan.scopes or
                 data.get("selection_digest")!=expected):
             _denied()
@@ -184,6 +188,7 @@ class LocalCaptureDeliveryClient:
                     n=e["size_bytes"];_digest(e["sha256"])
                     if type(n) is not int or not 1<=n<=MAX_CLIENT_ORIGINALS:_denied()
                     total+=n
+                elif kind=="transcript" and (not self.plan.transcript or e.get("payload_digest")!=self.plan.transcript.payload_digest or iid!=self.plan.transcript.version_id):_denied()
                 elif "text" not in e or type(e["text"]) is not str:_denied()
             if set(checked)!=set(self.plan.item_ids) or total>MAX_CLIENT_ORIGINALS:_denied()
         except Exception:raise DeliveryDenied("capture_delivery_denied") from None

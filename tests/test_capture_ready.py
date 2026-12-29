@@ -73,6 +73,8 @@ class CaptureReadyTests(unittest.TestCase):
         self.assertEqual(self.calls,[]);self.code("capture_not_ready",lambda:self.s.read_manifest(g))
         r=self.s.prepare_ready(g,owner_approved=True);self.assertEqual(r.delivery,"disabled")
         self.assertEqual(self.counts(),(1,1));manifest=json.loads(self.s.read_manifest(g))
+        self.assertEqual(manifest["timing_note"],"capture clock only; no decoded replay or inferred speech")
+        self.assertNotIn("transcript",g.wire())
         self.assertEqual([x["item_id"] for x in manifest["items"]],[self.audio,self.photo,self.note])
         self.assertNotIn("EXCLUDED PRIVATE TEXT",str(manifest));self.assertNotIn("DO NOT SHARE TITLE",str(manifest))
         raw=self.paths[self.audio].read_bytes()

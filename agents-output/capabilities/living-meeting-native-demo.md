@@ -6,7 +6,7 @@ description: "Separate synthetic native Android presentation prototype for captu
 
 # Overview
 
-A separate, non-exported Activity reachable via a clearly labelled demo-only button in the inactive real app. A separately built permission-free `com.inpersonmeetkit.demo` APK includes only the fictional presentation classes. Normal app launcher and real capture/transport code remain unchanged.
+A separate, non-exported fictional Activity; the real launcher now has actual Living Meeting navigation rather than a demo-entry button. A separately built permission-free `com.inpersonmeetkit.demo` APK includes only the fictional presentation classes. Real capture/transport code remains unchanged by the demo itself.
 
 # Interfaces and data
 

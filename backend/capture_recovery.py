@@ -188,6 +188,10 @@ class RecoverableCaptureHandoffCoordinator(CaptureHandoffCoordinator):
         item=c.execute("SELECT grant_json FROM capture_ready_jobs WHERE tenant_id=? AND meeting_id=? AND job_key=?",(owner.owner_id,row["meeting_id"],row["job_key"])).fetchone()
         if not item:reject("capture_recovery_not_found")
         raw=json.loads(item["grant_json"]);raw["scopes"]=tuple(raw["scopes"]);raw["item_ids"]=tuple(raw["item_ids"])
+
+        if raw.get("transcript") is not None:
+            from .capture_transcript import TranscriptRef
+            raw["transcript"]=TranscriptRef(**raw["transcript"])
         g=CaptureGrant(**raw);ready=self._ready_store(g);_,manifest,_=ready._approved(c,g)
         rr=ready._row(c,g);receipt=ready._receipt(c,g,rr,manifest)
         if (receipt.event_id,receipt.manifest_digest)!=(correlation,row["manifest_digest"]):reject("capture_recovery_identity_changed")

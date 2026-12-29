@@ -24,7 +24,7 @@ MAX_CLOCK = 2**53 - 1
 MAX_MEDIA_BYTES = 1024**3
 MAX_DESCRIPTOR_DURATION = 86_400_000
 SCOPES = {"report", "transcript", "selected_photo", "selected_clip",
-          "capture_manifest", "capture_audio", "capture_photo", "capture_note"}
+          "capture_manifest", "capture_audio", "capture_photo", "capture_note", "capture_transcript"}
 AUDIO = {"audio/mp4", "audio/x-m4a", "audio/aac", "audio/mp4a-latm", "audio/mpeg", "audio/webm", "audio/wav"}
 PHOTO = {"image/jpeg", "image/png", "image/webp"}
 REASONS = {"process_restart", "permission_lost", "storage_full", "recorder_failure", "unknown"}
@@ -86,7 +86,7 @@ def scopes(value):
         fail("invalid_scope")
     if len(set(value))!=len(value): fail("invalid_scope")
     # Raw capture consent is distinct from semantic report delivery consent.
-    capture={"capture_manifest","capture_audio","capture_photo","capture_note"}
+    capture={"capture_manifest","capture_audio","capture_photo","capture_note","capture_transcript"}
     if set(value)&capture and (not set(value)<=capture or "capture_manifest" not in value): fail("invalid_scope")
     return sorted(value)
 
