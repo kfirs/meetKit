@@ -37,6 +37,7 @@ final class CanonicalMeetingStore {
         synchronized(MeetingStore.class){
             require(explicitlyEnabled,"canonical_store_disabled");
             require(MeetingStore.active(context).isEmpty(),"legacy_capture_active");
+            CaptureOwnership.provision(context,explicitlyEnabled);
             File dir=root();if(!dir.exists())require(dir.mkdir(),"store_unavailable");
             require(dir.isDirectory(),"store_unavailable");
             if(anyFile(marker())){validateSchema();return;}
@@ -79,6 +80,17 @@ final class CanonicalMeetingStore {
         public JSONObject read()throws Exception{return json(file);} // missing/corrupt is NEVER an empty history
         public void replace(JSONObject value)throws Exception{save(file,value);}
     }
+    // Derive terminal proof from the persisted file, not a flag supplied by
+    // the caller. No clock or capture APIs are accessed during replay.
+    static boolean persistedSealed(Context c,String meeting)throws Exception{
+        File root=new File(c.getFilesDir(),"canonical-meetings-v1");
+        require(VERSION.equals(new String(read(new File(root,"schema"),64),StandardCharsets.UTF_8)),"unsupported_store_version");
+        File file=new File(root,id(meeting)+".json");JSONObject snapshot=json(file);
+        JSONObject created=snapshot.getJSONArray("events").getJSONObject(0);
+        NativeTimeline.Store readOnly=new NativeTimeline.Store(){public JSONObject read()throws Exception{return copy(snapshot);}public void replace(JSONObject ignored)throws Exception{throw new IOException("read_only");}};
+        NativeTimeline t=new NativeTimeline(readOnly,null,created.getString("tenant_id"),meeting,created.getString("capture_source_id"));
+        return t.revision()>=3&&"SEALED".equals(t.status());
+    }
     private NativeTimeline open(String meeting)throws Exception{
         validateSchema();File file=path(meeting);require(anyFile(file),"meeting_not_found");
         NativeTimeline timeline=new NativeTimeline(new Disk(file),clock,tenant,meeting,source);
@@ -108,7 +120,7 @@ final class CanonicalMeetingStore {
             NativeTimeline t=new NativeTimeline(stage,clock,tenant,meeting,source);
             t.create(title);t.consent(true);t.selectLocal();
             // No partially committed CREATED/consent-only meeting at successful creation.
-            save(file,stage.state);return view(open(meeting));
+            CaptureOwnership.reserve(context,CaptureOwnership.Mode.CANONICAL,meeting);save(file,stage.state);return view(open(meeting));
         }
     }
     private static JSONObject view(NativeTimeline t)throws Exception{
@@ -120,7 +132,7 @@ final class CanonicalMeetingStore {
     private interface Change {JSONObject apply(NativeTimeline t)throws Exception;}
     private JSONObject change(String meeting,int expected,Change operation)throws Exception{
         synchronized(MeetingStore.class){
-            require(MeetingStore.active(context).isEmpty(),"legacy_capture_active");
+            CaptureOwnership.requireOwner(context,CaptureOwnership.Mode.CANONICAL,meeting);
             NativeTimeline timeline=open(meeting);
             require(timeline.revision()==expected,"revision_conflict");
             return operation.apply(timeline);
@@ -137,6 +149,21 @@ final class CanonicalMeetingStore {
     JSONObject bookmark(String meeting,int rev,String item,String label)throws Exception{return change(meeting,rev,t->t.bookmark(item,label));}
     JSONObject interrupted(String meeting,int rev,String reason,boolean noMic)throws Exception{return change(meeting,rev,t->t.interrupt(reason,noMic));}
     JSONObject recovered(String meeting,int rev,Collection<String> excluded,boolean confirmed)throws Exception{return change(meeting,rev,t->t.recover(excluded,confirmed));}
-    JSONObject seal(String meeting,int rev,boolean stopped)throws Exception{return change(meeting,rev,t->t.seal(stopped));}
+    JSONObject seal(String meeting,int rev,boolean stopped)throws Exception{
+        synchronized(MeetingStore.class){JSONObject event=change(meeting,rev,t->t.seal(stopped));
+            require("SEALED".equals(open(meeting).status()),"unverified_seal");
+            CaptureOwnership.releaseTerminal(context,CaptureOwnership.Mode.CANONICAL,meeting);return event;}
+    }
+    void reconcileStopped(String meeting,boolean stopped)throws Exception{
+        synchronized(MeetingStore.class){
+            require(stopped,"microphone_not_released");CaptureOwnership.requireOwner(context,CaptureOwnership.Mode.CANONICAL,meeting);
+            NativeTimeline t=open(meeting);
+            if("SEALED".equals(t.status()))CaptureOwnership.releaseTerminal(context,CaptureOwnership.Mode.CANONICAL,meeting);
+            else {JSONArray events=t.localEvents();String lastEpoch=events.getJSONObject(events.length()-1).getString("clock_epoch");
+                if(!"INTERRUPTED".equals(t.status())||!clock.epoch().equals(lastEpoch))t.interrupt("process_restart",true);}
+            // Interruption never frees ownership or grants resume. Recovery must
+            // remain explicit and seal must still pass the canonical event rules.
+        }
+    }
     // No network, agent-selection or transfer methods exposed by this seam.
 }

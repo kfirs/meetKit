@@ -17,6 +17,7 @@ A native Android foreground service captures segmented AAC audio. The meeting UI
 
 # Invariants
 
+- Explicitly provisionable single-process owner reservation fences legacy and disabled canonical capture paths, exact terminal release and stopped recovery; no startup provisioning or canonical launch. Unprovisioned legacy behavior is unchanged. See [ownership contract](../../android/CAPTURE_OWNERSHIP.md).
 - No capture outside deliberate consented sessions. Pause releases the recorder, resume starts a new segment, and finish stops capture.
 - Interrupted raw files are retained even when not committed; explicit review/keep local, selected audio playback, and user-selected sanitized ZIP export are available. Unknown tails are not asserted playable and never become silently uploadable.
 - Recorder/hash work runs on the service worker, history/persistence/photo hashing on Activity workers; bounded recent history and explicit local export do not block the UI thread with full audio hashing. No measured performance gain or physical device behavior is claimed.

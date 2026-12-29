@@ -15,6 +15,7 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Configured-agent selection and frozen meeting handoff](agent-routing.md) | owner settings, initiating return, per-meeting consent and exact result authorization |
 | [Canonical event journal reference](event-journal.md) | isolated local recovery, immutable seal and explicit transfer intent |
 | [Structured evidence validation reference](evidence-validation.md) | scoped citations, literal support, human review requirement |
+| [Capture-ready handoff and returned insights reference](capture-handoff.md) | disabled ID-only handoff, exact returned revisions and owner history |
 
 | [Native canonical timeline adapter](native-canonical-timeline-adapter.md) | prospective event mapping and exact receipts; not wired |
 

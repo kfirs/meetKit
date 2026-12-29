@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
     private void toast(String s){if(!isDestroyed())Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void controls(boolean active,boolean live,String state,boolean ready){
         start.setEnabled(!active&&ready);title.setEnabled(!active&&ready);consent.setEnabled(!active&&ready);share.setEnabled(!active&&ready);endpoint.setEnabled(!active&&ready);token.setEnabled(!active&&ready);saveConfig.setEnabled(!active&&ready);
-        boolean microphoneActive=active&&live&&FoundationPolicy.pauseAvailable(activeId,CaptureService.microphoneMeeting);
+        boolean microphoneActive=live&&MeetingStore.validId(CaptureService.microphoneMeeting);
         // Pause is a safety control, not a normal edit action: photo/UI operations
         // never gate stopping an actual microphone. Resume remains gated.
         pause.setEnabled(microphoneActive||(active&&live&&ready&&state.equals("paused")&&pendingPhoto==null&&activePhotoId.isEmpty()));
@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
             try{
                 id=MeetingStore.active(this);if(!id.isEmpty()){
                     JSONObject m=MeetingStore.load(this,id);state=m.optString("state");
-                    if("finished".equals(state)&&!CaptureService.running&&!CaptureService.launchPending){MeetingStore.active(this,"");id="";state="";}
+                    if("finished".equals(state)&&!CaptureService.running&&!CaptureService.launchPending){MeetingStore.clearFinishedActive(this,id);id="";state="";}
                     else{
                         if(FoundationPolicy.abandoned(state,CaptureService.running,CaptureService.launchPending)){
                             MeetingStore.interrupt(this,id);m=MeetingStore.load(this,id);state="interrupted";
@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
                         display=state.toUpperCase(Locale.ROOT)+" • "+m.optString("title")+" • "+m.getJSONArray("items").length()+" saved items"+(photoId.isEmpty()?"":"\nPhoto pending — pause microphone any time; return from camera or resolve locally after pausing.");
                     }
                 }
+                if(id.isEmpty()&&CaptureOwnership.provisionedOrRequired(this)&&CaptureOwnership.current(this).mode==CaptureOwnership.Mode.CANONICAL){ok=false;display="Another local capture requires review. New recording is blocked."; }
                 if(readHistory)latest=MeetingStore.recent(this,limit);
             }catch(Exception e){ok=false;display="Meeting data unavailable. Local files retained.";}
             final String rid=id,rs=state,rp=photoId,rd=display;final List<JSONObject> rl=latest;final boolean good=ok;
@@ -151,15 +152,16 @@ public class MainActivity extends Activity {
         }catch(Exception e){toast("Enter a valid HTTPS server and writer token.");}
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] grant){super.onRequestPermissionsResult(r,p,grant);if(grant.length>0&&grant[0]==PackageManager.PERMISSION_GRANTED)toast("Permission granted. Tap Start meeting.");else toast("Microphone and visible recording notification required.");}
-    private void command(String action){
-        final String id=activeId;if(id.isEmpty()||!visible)return;lastCommand=SystemClock.elapsedRealtime();controls(true,CaptureService.running,activeState,false);
+    private void command(String action){command(action,activeId);}
+    private void command(String action,String id){
+        if(!MeetingStore.validId(id)||!visible)return;lastCommand=SystemClock.elapsedRealtime();controls(true,CaptureService.running,activeState,false);
         Intent i=new Intent(this,CaptureService.class).setAction(action).putExtra("meeting",id);
         try{if(action.equals("start"))startForegroundService(i);else startService(i);}
         catch(Exception e){CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
         refresh();
     }
     private void toggle(){
-        if(FoundationPolicy.pauseAvailable(activeId,CaptureService.microphoneMeeting)){command("pause");return;}
+        String actualMic=CaptureService.microphoneMeeting;if(MeetingStore.validId(actualMic)){command("pause",actualMic);return;}
         if(CaptureService.running&&!CaptureService.busy&&"paused".equals(activeState)&&activePhotoId.isEmpty()&&pendingPhoto==null)command("resume");
     }
     private void add(String kind,String text){String id=activeId;perform(()->{JSONObject m=MeetingStore.load(this,id);if(!"recording".equals(m.optString("state")))throw new IOException();MeetingStore.addText(this,id,kind,text);},()->{if(kind.equals("note")&&note.getText().toString().trim().equals(text))note.setText("");},"Could not save note.");}

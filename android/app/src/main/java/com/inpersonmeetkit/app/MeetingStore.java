@@ -25,13 +25,16 @@ final class MeetingStore {
     static synchronized void save(Context c,JSONObject j)throws Exception {
         File d=dir(c,j.getString("meeting_id"));if(!d.exists()&&!d.mkdirs())throw new IOException("Cannot create meeting");
         AtomicFile af=new AtomicFile(new File(d,"meeting.json"));FileOutputStream o=af.startWrite();
-        try{o.write(j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));af.finishWrite(o);}catch(Exception e){af.failWrite(o);throw e;}
+        byte[] bytes=j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);try{o.write(bytes);af.finishWrite(o);}catch(Exception e){af.failWrite(o);throw e;}
+        if(CaptureOwnership.provisionedOrRequired(c)&&!Arrays.equals(bytes,af.readFully()))throw new IOException("Meeting write not confirmed");
     }
     static synchronized JSONObject create(Context c,String title,String endpoint,String key,boolean upload)throws Exception{
         if(!active(c).isEmpty())throw new IOException("An active meeting already exists");
         JSONObject j=new JSONObject().put("meeting_id",id()).put("title",title).put("started_at",now()).put("consent",true)
           .put("items",new JSONArray()).put("state","starting").put("automatic_upload",upload).put("endpoint",endpoint).put("token_key",key);
-        save(c,j);active(c,j.getString("meeting_id"));return j;
+        String mid=j.getString("meeting_id");
+        if(CaptureOwnership.provisionedOrRequired(c)){CaptureOwnership.reserve(c,CaptureOwnership.Mode.LEGACY,mid);save(c,j);}
+        else{save(c,j);setLegacyPreference(c,mid);}return j;
     }
     static synchronized void add(Context c,String meeting,JSONObject item)throws Exception{
         JSONObject j=load(c,meeting);if("finished".equals(j.optString("state")))throw new IOException("Meeting sealed");
@@ -101,8 +104,24 @@ final class MeetingStore {
     static synchronized void addText(Context c,String meeting,String kind,String text)throws Exception{
         add(c,meeting,new JSONObject().put("id",id()).put("kind",kind).put("captured_at",now()).put("text",text));
     }
-    static String active(Context c){return c.getSharedPreferences("state",0).getString("active","");}
-    static void active(Context c,String id)throws IOException{if(!c.getSharedPreferences("state",0).edit().putString("active",id).commit())throw new IOException("Unable to persist active meeting");}
+    static String legacyPreference(Context c){return c.getSharedPreferences("state",0).getString("active","");}
+    private static void setLegacyPreference(Context c,String id)throws IOException{if(!c.getSharedPreferences("state",0).edit().putString("active",id).commit())throw new IOException("Unable to persist active meeting");}
+    static synchronized String active(Context c){
+        if(!CaptureOwnership.provisionedOrRequired(c))return legacyPreference(c);
+        try{CaptureOwnership.Owner owner=CaptureOwnership.current(c);return owner.mode==CaptureOwnership.Mode.LEGACY?owner.meeting:"";}
+        catch(Exception e){throw new IllegalStateException("Capture ownership unavailable",e);}
+    }
+    static synchronized boolean clearFinishedActive(Context c,String expected)throws Exception{
+        if(!expected.equals(active(c)))return false;
+        if(!"finished".equals(load(c,expected).optString("state")))throw new IOException("Meeting is not finished");
+        if(CaptureOwnership.provisionedOrRequired(c))CaptureOwnership.releaseTerminal(c,CaptureOwnership.Mode.LEGACY,expected);
+        else setLegacyPreference(c,"");return true;
+    }
+    static synchronized void reconcileStoppedLegacy(Context c,String expected,boolean stopped)throws Exception{
+        if(!stopped||!expected.equals(active(c)))throw new IOException("Capture recovery not authorized");
+        if("finished".equals(load(c,expected).optString("state")))clearFinishedActive(c,expected);
+        else interrupt(c,expected);
+    }
     static synchronized void state(Context c,String id,String state)throws Exception{JSONObject j=load(c,id);j.put("state",state);save(c,j);}
     /** Never infer a raw/uncommitted segment is uploadable, even when its bytes look playable. */
     static synchronized void interrupt(Context c,String id)throws Exception{
@@ -112,12 +131,12 @@ final class MeetingStore {
     static synchronized JSONObject finishInterrupted(Context c,String id)throws Exception{
         interrupt(c,id);JSONObject j=load(c,id);if(!"interrupted".equals(j.optString("state")))throw new IOException("Not interrupted");
         j.put("ended_at",now()).put("state","finished").put("delivery","local (interrupted)").put("recovery_required",true);save(c,j);
-        if(id.equals(active(c)))active(c,"");return j;
+        clearFinishedActive(c,id);return j;
     }
     static synchronized JSONObject finish(Context c,String id)throws Exception{
         JSONObject j=load(c,id);if(!"finishing".equals(j.optString("state"))||j.has("open_segment")||j.has("open_photo")||"interrupted".equals(j.optString("state")))throw new IOException("Unreviewed partial recording");
         j.put("ended_at",now()).put("state","finished").put("delivery",j.getBoolean("automatic_upload")?"pending":j.optBoolean("recovery_required")?"local (recovery)":"local");save(c,j);
-        if(id.equals(active(c)))active(c,"");return j;
+        clearFinishedActive(c,id);return j;
     }
     static synchronized void delivery(Context c,String id,String status)throws Exception{JSONObject j=load(c,id);j.put("delivery",status);save(c,j);}
     static synchronized boolean manifestAccepted(Context c,String id)throws Exception{return load(c,id).optBoolean("manifest_accepted");}

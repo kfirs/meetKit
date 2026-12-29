@@ -49,7 +49,13 @@ public class CaptureService extends Service {
         String failedId=meeting;
         try{
             if(shuttingDown)return;
-            if(!MeetingStore.validId(id)||!id.equals(MeetingStore.active(this))){if(meeting==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}return;}
+            if(!MeetingStore.validId(id)||!id.equals(MeetingStore.active(this))){
+                // Exact observed mic owner may always stop, even if the durable
+                // owner record is unavailable or disagrees. Never start/resume
+                // against a mismatched owner; release and retain local media.
+                if("pause".equals(action)&&id!=null&&id.equals(meeting)&&id.equals(microphoneMeeting)){interrupt(id);return;}
+                if(meeting==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}return;
+            }
             JSONObject m=MeetingStore.load(this,id);String state=m.optString("state");failure="";
             if(!"start".equals(action)&&!"resume".equals(action)&&meeting==null){interrupt(id);return;}
             if("start".equals(action)||"resume".equals(action)){
