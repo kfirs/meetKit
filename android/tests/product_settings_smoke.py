@@ -1111,7 +1111,7 @@ def main():
     def observe_local_history(media_only=False):
         from dataclasses import asdict
         from product_usability_observer import observed_touch,app_semantic_node,box,Hold,OBSERVED_STAGES
-        from playback_snapshot import snapshot,SnapshotHold
+        from playback_snapshot import snapshot_fresh,SnapshotHold
         stages=[]
         phase="BEFORE";active_stage=None
         def command_failure(kind,exc):
@@ -1134,7 +1134,7 @@ def main():
             except (subprocess.SubprocessError,OSError) as exc:command_failure("SCREENSHOT",exc);raise
         def playback_tree():
             require(own(),"Observed playback window not owned")
-            try:result=snapshot(args.serial)
+            try:result=snapshot_fresh(args.serial,own,on_retry=lambda code:print("PRODUCT_UI_PLAYBACK_SNAPSHOT_RETRY:"+(active_stage or "PROGRESS")+":"+phase+":"+code,flush=True))
             except SnapshotHold as exc:
                 print("PRODUCT_UI_PLAYBACK_SNAPSHOT_HOLD:"+(active_stage or "PROGRESS")+":"+phase+":"+exc.code,flush=True);raise
             require(own(),"Observed playback window changed")

@@ -2,7 +2,7 @@
 import base64,subprocess,types,unittest
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from playback_snapshot import parse_snapshot,snapshot,SnapshotHold,PRODUCT,COMPONENT
+from playback_snapshot import parse_snapshot,snapshot,snapshot_fresh,SnapshotHold,PRODUCT,COMPONENT
 ROOT=Path(__file__).resolve().parents[2]
 
 def example():
@@ -37,6 +37,46 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(len(calls),1)
         def failed(*a,**kw):raise subprocess.TimeoutExpired("PRIVATE",8)
         with self.assertRaisesRegex(SnapshotHold,"^SNAPSHOT_TIMEOUT$"):snapshot("emulator-5554",failed)
+    def test_finite_receipt_reasons(self):
+        base=receipt(example())
+        cases=[(b"","SNAPSHOT_OUTPUT_BOUND"),(b"\xff","SNAPSHOT_OUTPUT_ENCODING"),
+               (b"PRIVATE","SNAPSHOT_CODE_COUNT"),(base+base,"SNAPSHOT_CODE_COUNT"),
+               (base.replace(b"snapshot=",b"private="),"SNAPSHOT_RESULT_COUNT"),
+               (b"INSTRUMENTATION_RESULT: snapshot=!!!\nINSTRUMENTATION_CODE: -1\n","SNAPSHOT_BASE64"),
+               (base.replace(b"CODE: -1",b"CODE: 3"),"SNAPSHOT_EXIT_CODE"),
+               (b"INSTRUMENTATION_RESULT: status=PRIVATE\nINSTRUMENTATION_CODE: 0\n","SNAPSHOT_HELPER_UNKNOWN")]
+        for raw,code in cases:
+            with self.subTest(code=code),self.assertRaisesRegex(SnapshotHold,"^"+code+"$"):parse_snapshot(raw)
+        for reason in ("ROOT_NOT_READY","ROOT_SCOPE","NODES_MISSING","TRAVERSAL","CONNECT","HELPER_FAILURE"):
+            raw=("INSTRUMENTATION_RESULT: status="+reason+"\nINSTRUMENTATION_CODE: 0\n").encode()
+            with self.assertRaisesRegex(SnapshotHold,"^SNAPSHOT_HELPER_"+reason+"$"):parse_snapshot(raw)
+        def stderr(*a,**kw):return types.SimpleNamespace(stdout=base,stderr=b"PRIVATE")
+        with self.assertRaisesRegex(SnapshotHold,"^SNAPSHOT_STDERR$"):snapshot("emulator-5554",stderr)
+    def test_bounded_non_action_retry(self):
+        calls=[];checks=[];sleeps=[];retries=[]
+        def reader(serial):
+            calls.append(serial)
+            if len(calls)<3:raise SnapshotHold("SNAPSHOT_HELPER_ROOT_NOT_READY")
+            return example()
+        self.assertEqual(snapshot_fresh("emulator-5554",lambda:checks.append(1) or True,reader=reader,sleep=sleeps.append,on_retry=retries.append)[0].get("text"),"Playing")
+        self.assertEqual(len(calls),3);self.assertEqual(len(checks),6);self.assertEqual(sleeps,[.35,.35]);self.assertEqual(retries,["SNAPSHOT_HELPER_ROOT_NOT_READY"]*2)
+        def missing(serial):
+            calls.append(serial);raise SnapshotHold("SNAPSHOT_HELPER_NODES_MISSING")
+        with self.assertRaisesRegex(SnapshotHold,"^SNAPSHOT_HELPER_NODES_MISSING$"):
+            snapshot_fresh("emulator-5554",lambda:True,reader=missing,sleep=sleeps.append)
+        self.assertEqual(len(calls),6)
+    def test_no_retry_for_unknown_foreign_or_malformed(self):
+        for reason in ("SNAPSHOT_HELPER_ROOT_SCOPE","SNAPSHOT_HELPER_CONNECT","SNAPSHOT_HELPER_TRAVERSAL","SNAPSHOT_STDERR","SNAPSHOT_CODE_COUNT","SNAPSHOT_TIMEOUT","SNAPSHOT_VALUE"):
+            calls=[]
+            def fail(serial):
+                calls.append(serial);raise SnapshotHold(reason)
+            with self.assertRaisesRegex(SnapshotHold,"^"+reason+"$"):
+                snapshot_fresh("emulator-5554",lambda:True,reader=fail,sleep=lambda _:self.fail())
+            self.assertEqual(len(calls),1)
+        checks=iter([True,False])
+        def transient(serial):raise SnapshotHold("SNAPSHOT_HELPER_ROOT_NOT_READY")
+        with self.assertRaisesRegex(SnapshotHold,"^SNAPSHOT_WINDOW$"):
+            snapshot_fresh("emulator-5554",lambda:next(checks),reader=transient,sleep=lambda _:self.fail())
     def test_source_is_test_only_and_no_idle_wait_or_controls(self):
         java=(ROOT/"experiments/product-ui-smoke/observer/PlaybackSnapshot.java").read_text()
         self.assertIn("getRootInActiveWindow()",java)

@@ -31,6 +31,7 @@ public final class PlaybackSnapshot extends Instrumentation {
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
     @Override public void onStart(){
         Bundle result=new Bundle();
+        String failureCode="CONNECT";
         try {
             UiAutomation automation=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             AccessibilityServiceInfo info=automation.getServiceInfo();
@@ -39,19 +40,26 @@ public final class PlaybackSnapshot extends Instrumentation {
             info.flags&=~AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             automation.setServiceInfo(info);
             // Deliberately no waitForIdle(): a playing timeline changes every 500ms.
+            failureCode="HELPER_FAILURE";
             AccessibilityNodeInfo root=automation.getRootInActiveWindow();
-            if(root==null||!PRODUCT.contentEquals(root.getPackageName()))throw new IllegalStateException();
+            if(root==null){failureCode="ROOT_NOT_READY";throw new IllegalStateException();}
+            failureCode="ROOT_SCOPE";
+            if(!PRODUCT.contentEquals(root.getPackageName())) { root.recycle();throw new IllegalStateException(); }
+            failureCode="TRAVERSAL";
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();
             XmlSerializer xml=Xml.newSerializer();xml.setOutput(bytes,"UTF-8");
             xml.startDocument("UTF-8",true);xml.startTag(null,"hierarchy");
             try { walk(root,xml,0); } finally { root.recycle(); }
             xml.endTag(null,"hierarchy");xml.endDocument();xml.flush();
-            if(!seen.contains(PREFIX+"playback_status")||!seen.contains(PREFIX+"playback_time")||bytes.size()>16384)throw new IllegalStateException();
+            if(bytes.size()>16384)throw new IllegalStateException();
+            failureCode="NODES_MISSING";
+            if(!seen.contains(PREFIX+"playback_status")||!seen.contains(PREFIX+"playback_time"))throw new IllegalStateException();
+            failureCode="HELPER_FAILURE";
             result.putString("snapshot",Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP));
             finish(Activity.RESULT_OK,result);
         }catch(Exception failure){
             // Never return arbitrary framework exception text, windows, or raw hierarchy.
-            result.clear();result.putString("status","HOLD");finish(Activity.RESULT_CANCELED,result);
+            result.clear();result.putString("status",failureCode);finish(Activity.RESULT_CANCELED,result);
         }
     }
     private void walk(AccessibilityNodeInfo node,XmlSerializer xml,int depth)throws Exception {
