@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Executed only in the fresh loopback-only host namespace by ci-product-ui-once.sh.
 set -euo pipefail
-repo=$1;base=$2;aapt2=$3;python=$4
+repo=$1;base=$2;aapt2=$3;python=$4;ns=$5
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] || { echo "PRODUCT_UI_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/product-ui-smoke"
@@ -32,7 +32,7 @@ cleanup(){
   exit "$rc"
 }
 trap cleanup EXIT
-mkdir -p "$ANDROID_AVD_HOME/MeetMeKitUI.avd"
+mkdir -p "$ANDROID_AVD_HOME/MeetMeKitUI.avd" "$base/tmp"
 cat >"$ANDROID_AVD_HOME/MeetMeKitUI.ini" <<AVD
 avd.ini.encoding=UTF-8
 path=$ANDROID_AVD_HOME/MeetMeKitUI.avd
@@ -75,7 +75,7 @@ inventory=$(read_receipt timeout -k 2 5 adb devices) || { echo "PRODUCT_UI_CHILD
 mkfifo "$base/emulator-log.pipe"
 "$python" "$lane/bounded_log.py" "$base/emulator.log" 1048576 <"$base/emulator-log.pipe" &
 sinkpid=$!
-"$ANDROID_HOME/emulator/emulator" -avd MeetMeKitUI -no-metrics -no-window -no-audio -accel on -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -port 5554 >"$base/emulator-log.pipe" 2>&1 &
+ui_emulator_exec -avd MeetMeKitUI -no-metrics -no-window -no-audio -accel on -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -port 5554 >"$base/emulator-log.pipe" 2>&1 &
 epid=$!
 boot=0
 for _ in $(seq 1 45); do
@@ -93,39 +93,14 @@ sole(){
 }
 sole || { echo "PRODUCT_UI_CHILD:HOLD_DEVICE";exit 1; }
 echo "PRODUCT_UI_CHILD:BOOT"
-# Root guest only to disable networking in this brand-new disposable AOSP image.
-# Never grant the app or privileged credentials. Drop root before installation.
-guest_adbd_transition root
-setup_step AIRPLANE adb_local shell cmd connectivity airplane-mode enable
-setup_step WIFI adb_local shell svc wifi disable
-setup_step DATA adb_local shell svc data disable
-# No interface name from the guest may be interpreted as a shell command.
-setup_capture LINKS "$base/guest-links.txt" adb_local shell ip -o link show
-setup_capture LINK_PARSE "$base/guest-interface-names.txt" "$python" - "$base/guest-links.txt" <<'PY'
-import re,sys,pathlib
-lines=pathlib.Path(sys.argv[1]).read_text().splitlines()
-assert lines
-names=[]
-for line in lines:
-    m=re.match(r"^\d+: ([A-Za-z0-9][A-Za-z0-9_.-]{0,14})(?:@[A-Za-z0-9][A-Za-z0-9_.-]{0,14})?: <",line)
-    if not m:raise SystemExit(1)
-    name=m[1]
-    assert name not in names
-    names.append(name)
-assert "lo" in names
-for name in names:
-    if name!="lo":print(name)
-PY
-while IFS= read -r iface; do
-  [[ "$iface" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$ && "$iface" != lo ]] || { setup_hold LINK_PARSE;exit 1; }
-  setup_step LINK_DOWN adb_local shell ip link set dev "$iface" down
-  setup_step ADDR4_FLUSH adb_local shell ip -4 address flush dev "$iface"
-  setup_step ADDR6_FLUSH adb_local shell ip -6 address flush dev "$iface"
-  setup_step ROUTE4_FLUSH adb_local shell ip -4 route flush table all dev "$iface"
-  setup_step ROUTE6_FLUSH adb_local shell ip -6 route flush table all dev "$iface"
-done <"$base/guest-interface-names.txt"
-guest_adbd_transition unroot
-# V2 exact strict guest isolation proof before installation and app launch.
+# Host namespace is the egress boundary; no guest root transitions.
+setup_step HOST_BOUNDARY env PYTHONPATH="$repo/android/tests" "$python" - "$epid" "$ns" <<'PYHOST'
+import os,sys,pathlib
+from product_settings_smoke import verify_ui_host_boundary
+verify_ui_host_boundary(int(sys.argv[1]),sys.argv[2],"MeetMeKitUI","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]))
+PYHOST
+guest_rootless_setup
+# Guest network receipt plus exact radio state before installation.
 setup_capture PROOF_LINK "$base/link.txt" adb_local shell ip -o link show
 setup_capture PROOF_ADDR4 "$base/addr4.txt" adb_local shell ip -o -4 address show
 setup_capture PROOF_ADDR6 "$base/addr6.txt" adb_local shell ip -o -6 address show
@@ -136,13 +111,15 @@ wifi=$(setup_receipt PROOF_WIFI adb_local shell settings get global wifi_on)
 mobile=$(setup_receipt PROOF_MOBILE adb_local shell settings get global mobile_data)
 setup_marker PROOF_SETTINGS
 [[ "$airplane" == 1 && "$wifi" == 0 && "$mobile" == 0 ]] || { setup_hold PROOF_SETTINGS;exit 1; }
-setup_step PROOF_NETWORK env PYTHONPATH="$repo/android/tests" "$python" - "$base" <<'PY'
+classification=$(setup_receipt PROOF_NETWORK env PYTHONPATH="$repo/android/tests" "$python" - "$base" <<'PY'
 import pathlib,sys
-from product_settings_smoke import verify_isolated_network
+from product_settings_smoke import classify_guest_network
 root=pathlib.Path(sys.argv[1])
-verify_isolated_network(*[(root/(n+".txt")).read_text() for n in ("link","addr4","addr6","route4","route6")])
+print(classify_guest_network(*[(root/(n+".txt")).read_text() for n in ("link","addr4","addr6","route4","route6")]))
 PY
-echo "PRODUCT_UI_CHILD:GUEST_ISOLATED"
+)
+[[ "$classification" == GUEST_LOOPBACK_ONLY_HOST_BOUNDARY || "$classification" == GUEST_VIRTUAL_ROUTES_RETAINED ]] || { setup_hold PROOF_NETWORK;exit 1; }
+echo "PRODUCT_UI_CHILD:$classification"
 pkg=com.inpersonmeetkit.app
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_UI_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
 [[ -z "$packages" ]] || { echo "PRODUCT_UI_CHILD:HOLD_PREEXISTING_PACKAGE";exit 1; }
@@ -159,12 +136,13 @@ setup_step KEYGUARD adb_local shell wm dismiss-keyguard
 echo "PRODUCT_UI_CHILD:INSTALL"
 echo "PRODUCT_UI_CHILD:SMOKE"
 set +e
-timeout -k 5 420 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone 2>&1 | "$python" "$lane/bounded_log.py" "$base/smoke.log" 1048576
+timeout -k 5 420 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/smoke.log" 1048576
 smoke_status=("${PIPESTATUS[@]}")
 set -e
 if [[ "${smoke_status[*]}" == "0 0" ]]; then
   [[ $(grep -c '^OFFLINE verified:' "$base/smoke.log") == 11 ]] || { echo "PRODUCT_UI_CHILD:HOLD_ISOLATION_RECEIPT";exit 1; }
   grep -q '^PASS: exact product label/icon/launcher,' "$base/smoke.log" || { echo "PRODUCT_UI_CHILD:HOLD_SMOKE_RECEIPT";exit 1; }
   setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
+  setup_step SHELL_UID guest_shell_identity
   echo "PRODUCT_UI_CHILD:PASS"
 else echo "PRODUCT_UI_CHILD:HOLD_SMOKE";exit 1;fi

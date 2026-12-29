@@ -98,39 +98,16 @@ sole(){
 }
 sole || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_DEVICE";exit 1; }
 echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:BOOT"
-# Root guest only to disable networking in this brand-new disposable AOSP image.
-# Never grant the app or privileged credentials. Drop root before installation.
-guest_adbd_transition root
-setup_step AIRPLANE adb_local shell cmd connectivity airplane-mode enable
-setup_step WIFI adb_local shell svc wifi disable
-setup_step DATA adb_local shell svc data disable
-# No interface name from the guest may be interpreted as a shell command.
-setup_capture LINKS "$base/guest-links.txt" adb_local shell ip -o link show
-setup_capture LINK_PARSE "$base/guest-interface-names.txt" "$python" - "$base/guest-links.txt" <<'PYLINK'
-import re,sys,pathlib
-lines=pathlib.Path(sys.argv[1]).read_text().splitlines()
-assert lines
-names=[]
-for line in lines:
-    m=re.match(r"^\d+: ([A-Za-z0-9][A-Za-z0-9_.-]{0,14})(?:@[A-Za-z0-9][A-Za-z0-9_.-]{0,14})?: <",line)
-    if not m:raise SystemExit(1)
-    name=m[1]
-    assert name not in names
-    names.append(name)
-assert "lo" in names
-for name in names:
-    if name!="lo":print(name)
-PYLINK
-while IFS= read -r iface; do
-  [[ "$iface" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$ && "$iface" != lo ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_LINK_PARSE";exit 1; }
-  setup_step LINK_DOWN adb_local shell ip link set dev "$iface" down
-  setup_step ADDR4_FLUSH adb_local shell ip -4 address flush dev "$iface"
-  setup_step ADDR6_FLUSH adb_local shell ip -6 address flush dev "$iface"
-  setup_step ROUTE4_FLUSH adb_local shell ip -4 route flush table all dev "$iface"
-  setup_step ROUTE6_FLUSH adb_local shell ip -6 route flush table all dev "$iface"
-done <"$base/guest-interface-names.txt"
-guest_adbd_transition unroot
-# V2 exact strict guest isolation proof before installation and app launch.
+# Exact host process/netns proof before any guest radio command.
+setup_step HOST_BOUNDARY env PYTHONPATH="$repo/android/tests" "$python" - "$epid" "$netns" <<'PYHOST'
+import pathlib,sys,os
+from product_capture_smoke import verify_host_process
+assert verify_host_process(int(sys.argv[1]),sys.argv[2],"MeetMeKitVirtualCapture","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"])) is True
+PYHOST
+# Rootless guest: exact ordinary shell UID plus radio controls. The host's
+# newly created named loopback-only namespace, not guest NIC removal, prevents
+# external egress for this synthetic fixture. Never invoke adb root/unroot.
+guest_rootless_setup
 setup_capture PROOF_LINK "$base/link.txt" adb_local shell ip -o link show
 setup_capture PROOF_ADDR4 "$base/addr4.txt" adb_local shell ip -o -4 address show
 setup_capture PROOF_ADDR6 "$base/addr6.txt" adb_local shell ip -o -6 address show
@@ -139,14 +116,20 @@ setup_capture PROOF_ROUTE6 "$base/route6.txt" adb_local shell ip -o -6 route sho
 airplane=$(setup_receipt PROOF_AIRPLANE adb_local shell settings get global airplane_mode_on) || exit 1
 wifi=$(setup_receipt PROOF_WIFI adb_local shell settings get global wifi_on) || exit 1
 mobile=$(setup_receipt PROOF_MOBILE adb_local shell settings get global mobile_data) || exit 1
-[[ "$airplane" == 1 && "$wifi" == 0 && "$mobile" == 0 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_GUEST_SETTINGS";exit 1; }
-setup_step PROOF_NETWORK env PYTHONPATH="$repo/android/tests" "$python" - "$base" <<'PYNET'
-import pathlib,sys
-from product_settings_smoke import verify_isolated_network
+guest_uid=$(read_receipt adb_probe shell id -u) || exit 1
+[[ "$guest_uid" == 2000 && "$airplane" == 1 && "$wifi" == 0 && "$mobile" == 0 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_GUEST_SETTINGS";exit 1; }
+# Independent exact host process and loopback proof before guest classification.
+# Product harness checks it again before/during/after every stage and cleanup.
+setup_capture PROOF_NETWORK "$base/guest-boundary.txt" env PYTHONPATH="$repo/android/tests" "$python" - "$base" "$epid" "$netns" <<'PYNET'
+import pathlib,sys,os
+from product_capture_smoke import verify_host_process
+from product_settings_smoke import classify_guest_network
 root=pathlib.Path(sys.argv[1])
-verify_isolated_network(*[(root/(n+".txt")).read_text() for n in ("link","addr4","addr6","route4","route6")])
+verify_host_process(int(sys.argv[2]),sys.argv[3],"MeetMeKitVirtualCapture","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]))
+print(classify_guest_network(*[(root/(n+".txt")).read_text() for n in ("link","addr4","addr6","route4","route6")]))
 PYNET
-echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:GUEST_ISOLATED"
+guest_boundary=$(cat "$base/guest-boundary.txt")
+case "$guest_boundary" in GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:$guest_boundary";; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PROOF_NETWORK";exit 1;;esac
 pkg=com.inpersonmeetkit.app
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
 [[ -z "$packages" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PREEXISTING_PACKAGE";exit 1; }

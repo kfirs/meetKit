@@ -102,6 +102,10 @@ import sys
 from product_settings_smoke import verify_isolated_network
 verify_isolated_network(*sys.argv[1:])
 PYNET
+# Fresh namespace must contain no pre-existing services/processes before the
+# only child launcher. No backend or other real service is ever started there.
+existing_pids=$(timeout -k 2 5 sudo ip netns pids "$ns") || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_HOST_PROCESSES";exit 1; }
+[[ -z "$existing_pids" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_HOST_PROCESSES";exit 1; }
 echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
@@ -111,13 +115,28 @@ child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.
 python "$lane/receipt_filter.py" "$base/child.log" --filter || true
-grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(DECODER_READY|DECODER_VERSION:[0-9A-Za-z.+:~_-]{1,64})$' "$base/child.log" | tail -2 || true
+grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(DECODER_READY|DECODER_VERSION:[0-9A-Za-z.+:~_-]{1,64}|GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED)$' "$base/child.log" | tail -3 || true
 if [[ "${child_status[*]}" == "0 0" ]]; then
-  if grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass >/dev/null; then
+  guest_markers=$(grep -Ec '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED)$' "$base/child.log") || true
+  if [[ "$guest_markers" == 1 ]] && grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass >/dev/null; then
+    # After child exit and before namespace teardown, independently recheck
+    # host confinement. No missing or foreign interface can qualify.
+    post_links=$(timeout -k 2 5 sudo ip netns exec "$ns" ip -o link show) || exit 1
+    [[ $(printf '%s\n' "$post_links"|wc -l) == 1 && "$post_links" =~ ^[0-9]+:\ lo:\ \<LOOPBACK,UP,LOWER_UP\> ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_HOST_NETWORK";exit 1; }
+    post4=$(timeout -k 2 5 sudo ip netns exec "$ns" ip -o -4 route show table all) || exit 1
+    post6=$(timeout -k 2 5 sudo ip netns exec "$ns" ip -o -6 route show table all) || exit 1
+    postaddr4=$(timeout -k 2 5 sudo ip netns exec "$ns" ip -o -4 address show) || exit 1
+    postaddr6=$(timeout -k 2 5 sudo ip netns exec "$ns" ip -o -6 address show) || exit 1
+    PYTHONPATH="$repo/android/tests" python - "$post_links" "$postaddr4" "$postaddr6" "$post4" "$post6" <<'PYNET2' >/dev/null
+import sys
+from product_settings_smoke import verify_isolated_network
+verify_isolated_network(*sys.argv[1:])
+PYNET2
+    echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY_AFTER"
     qualified=1
   else echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_MISSING_RECEIPT";exit 1;fi
 else
   # Public receipt allows only literal bounded enum stage markers.
-  grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(BOOT|GUEST_ISOLATED|INSTALL|SMOKE|SETUP_[A-Z_]{1,32}|HOLD_[A-Z_]{1,32})$' "$base/child.log" | tail -32 || true
+  grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(BOOT|GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|INSTALL|SMOKE|SETUP_[A-Z_]{1,32}|HOLD_[A-Z_]{1,32})$' "$base/child.log" | tail -32 || true
   echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_PRODUCT_SYNTHETIC";exit 1
 fi

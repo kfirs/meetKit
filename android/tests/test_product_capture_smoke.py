@@ -4,7 +4,7 @@ import unittest
 import uuid
 import xml.etree.ElementTree as ET
 from product_capture_smoke import (PACKAGE,TITLE,NOTE,Hold,valid_id,exact_action,focus_package,appops,
- permissions,verify_offline,verify_manifest,media_facts,notification_present,parse_screen,verify_unconsented,strict_media_command,validate_audio,no_service,RECORD,NOTIFY)
+ permissions,verify_offline,verify_manifest,media_facts,notification_present,parse_screen,verify_capture_boundary,verify_host_links_only,same_host_namespace,verify_unconsented,strict_media_command,validate_audio,no_service,RECORD,NOTIFY)
 
 def ident(n):return str(uuid.UUID(int=n))
 def audio(n):
@@ -113,7 +113,9 @@ class ProductCaptureHostTests(unittest.TestCase):
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
   for forbidden in ('"startservice"','"start-foreground-service"','"grant"','"Take photo"','"Export local ZIP"','requests.post','urllib.request'):
    self.assertNotIn(forbidden,source)
-  self.assertIn('if stage=="COMPLETE":emit("COMPLETE","HOLD")',source)
+  self.assertIn('if journey_complete:emit("COMPLETE","HOLD")',source)
+  self.assertIn("except Exception:clean=False",source)
+  self.assertIn('stage_begin("COMPLETE");journey_complete=True;return 0',source)
  def test_unconsented_requires_explicit_negative_proof(self):
   tree=ET.Element("root")
   for label in ("Everyone agrees to recording and photos","Allow automatic upload for this meeting"):
@@ -165,9 +167,37 @@ class ProductCaptureHostTests(unittest.TestCase):
    self.assertEqual(validate_audio(src,audio(3),1,3,root),2000)
    damaged=root/"truncated.m4a";damaged.write_bytes(src.read_bytes()[:-37])
    with self.assertRaises(Hold):validate_audio(damaged,audio(3),1,3,root)
+ def test_rootless_boundary_requires_positive_host_and_guest_controls(self):
+  from types import SimpleNamespace
+  a=SimpleNamespace(st_dev=1,st_ino=2);b=SimpleNamespace(st_dev=1,st_ino=3)
+  same_host_namespace(a,a,a)
+  with self.assertRaises(Hold):same_host_namespace(a,b,a)
+  verify_host_links_only("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN")
+  with self.assertRaises(Hold):verify_host_links_only("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n2: eth0: <BROADCAST> mtu 1500 state DOWN")
+  with self.assertRaises(Hold):verify_host_links_only("")
+  host=lambda:True;guest=lambda:"2000";on=lambda:"1";off=lambda:"0"
+  reads=lambda:("links","addr4","addr6","route4","route6")
+  retained=lambda *args:"GUEST_VIRTUAL_ROUTES_RETAINED"
+  loopback=lambda *args:"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY"
+  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,reads,retained),"GUEST_VIRTUAL_ROUTES_RETAINED")
+  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,reads,loopback),"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY")
+  for args in [(lambda:False,guest,on,off,off,reads,retained),(host,lambda:"0",on,off,off,reads,retained),(host,guest,off,off,off,reads,retained),(host,guest,on,lambda:"1",off,reads,retained),(host,guest,on,off,lambda:"unknown",reads,retained),(host,guest,on,off,off,reads,lambda *a:"UNKNOWN")]:
+   with self.assertRaises(Hold):verify_capture_boundary(*args)
+  airplane_changes=iter(("1","0"))
+  with self.assertRaises(Hold):verify_capture_boundary(host,guest,lambda:next(airplane_changes),off,off,reads,retained)
+  checks=iter((True,False))
+  with self.assertRaises(Hold):verify_capture_boundary(lambda:next(checks),guest,on,off,off,reads,retained)
+  with self.assertRaises(Hold):verify_capture_boundary(host,guest,on,off,off,reads,lambda *a:(_ for _ in ()).throw(ValueError("invalid")))
+  from product_settings_smoke import classify_guest_network
+  links="1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n2: eth0: <BROADCAST,UP,LOWER_UP> mtu 1500 state UP"
+  a4="1: lo inet 127.0.0.1/8 scope host lo\n2: eth0 inet 10.0.2.15/24 scope global eth0"
+  a6="1: lo inet6 ::1/128 scope host"
+  routes4="local 127.0.0.1 dev lo\ndefault via 10.0.2.2 dev eth0"
+  routes6="local ::1 dev lo"
+  self.assertEqual(verify_capture_boundary(host,guest,on,off,off,lambda:(links,a4,a6,routes4,routes6),classify_guest_network),"GUEST_VIRTUAL_ROUTES_RETAINED")
  def test_actual_host_namespace_contract_is_not_env_flag_only(self):
   from pathlib import Path
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
-  for required in ('/proc/self/ns/net','proc/"ns/net"','Path("/run/netns")/netns','proc/"exe"','proc/"cmdline"','proc/"environ"','verify_host_process(a.emulator_pid','verify_offline(output'):
+  for required in ('/proc/self/ns/net','proc/"ns/net"','Path("/run/netns")/netns','proc/"exe"','proc/"cmdline"','proc/"environ"','verify_host_process(a.emulator_pid','verify_offline(host_links'):
    self.assertIn(required,source)
 if __name__=="__main__":unittest.main()

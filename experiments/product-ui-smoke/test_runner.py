@@ -42,9 +42,9 @@ class RunnerTest(unittest.TestCase):
             subprocess.run(["bash","-n",str(ROOT/f)],check=True)
         for text in ("GITHUB_EVENT_NAME","GITHUB_SHA","MEETKIT_APPROVED_PARENT","ip netns add","ip netns exec","verify_isolated_network","env -i","runuser","PRODUCT_UI:HOLD_TEARDOWN","build-product-package.sh","build_status=","child_status=","PIPESTATUS"):
             self.assertIn(text,outer)
-        for text in ("hw.audioInput=no","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","-no-audio","guest_adbd_transition unroot","ip link set dev","verify_isolated_network","pm revoke","--fresh-disposable-emulator","--profile phone","PRODUCT_UI_CHILD:PASS"):
+        for text in ("hw.audioInput=no","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","-no-audio","guest_rootless_setup","ui_emulator_exec -avd MeetMeKitUI","verify_ui_host_boundary","classify_guest_network","pm revoke","--fresh-disposable-emulator","--profile phone","PRODUCT_UI_CHILD:PASS"):
             self.assertIn(text,inner)
-        self.assertNotRegex(inner,r"\bpm grant\b|\binstall -[rg]\b|\bulimit\s+-f")
+        self.assertNotRegex(inner,r"\bpm grant\b|\binstall -[rg]\b|\bulimit\s+-f|adb_local (?:root|unroot)|ip link set dev|ip -[46] (?:address|route) flush")
         build=(ROOT/"build-product-package.sh").read_text()
         self.assertIn("set -euo pipefail",build);self.assertIn("--debug-mode",build);self.assertIn("apksigner",build)
         self.assertIn("smoke_status=",inner);self.assertIn("PIPESTATUS",inner)
@@ -104,48 +104,51 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(good.returncode,0)
         self.assertEqual(good.stdout,b"List of devices attached\nemulator-5554\tdevice\n")
 
-    def test_guest_restart_mock_receipts(self):
-        # No real adb: model restart read-only observations and stale/failed
-        # transport. Counter files survive command-substitution subprocesses.
+    def test_ui_emulator_inner_environment(self):
+        # Execute only a synthetic tiny mock that prints inherited keys. Use
+        # the actual launcher function and its async exec PID semantics.
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);mock=root/"sdk"/"emulator"/"emulator";mock.parent.mkdir(parents=True)
+            mock.write_text("#!/usr/bin/python3\nimport os,json\nprint(json.dumps({'pid':os.getpid(),'keys':sorted(os.environ),'audio':os.environ['QEMU_AUDIO_DRV'],'pulse':os.environ['PULSE_SERVER']}))\n");mock.chmod(0o700)
+            script=r"""
+set -euo pipefail
+source "$1"
+base=$2; export HOME="$base/home" ANDROID_HOME="$base/sdk" ANDROID_AVD_HOME="$base/avd"
+export UNEXPECTED_TEST_FIELD=synthetic PWD=wrong OLDPWD=wrong SHLVL=99
+ui_emulator_exec -avd MeetMeKitUI >"$base/out" &
+child=$!;wait "$child";printf '%s' "$child"
+"""
+            result=subprocess.run(["bash","-c",script,"_",str(ROOT/"guest_setup.sh"),td],capture_output=True,text=True,timeout=5)
+            self.assertEqual(result.returncode,0,result.stderr)
+            import json
+            data=json.loads((root/"out").read_text())
+            self.assertEqual(data["pid"],int(result.stdout))
+            self.assertEqual(set(data["keys"]),{"HOME","PATH","ANDROID_HOME","ANDROID_SDK_ROOT","ANDROID_USER_HOME","ANDROID_AVD_HOME","QEMU_AUDIO_DRV","PULSE_SERVER","LANG","TMPDIR"})
+            self.assertEqual(data["audio"],"none");self.assertEqual(data["pulse"],"unix:/nonexistent-meetmekit-ui-audio")
+
+    def test_guest_rootless_setup(self):
         script=r"""
 set -euo pipefail
 source "$1";source "$2"
-state=$3;scenario=$4;mode=$5
-sleep(){ :; }
-bump(){ local f="$state/$1" n=0;[[ ! -f "$f" ]]||n=$(cat "$f");n=$((n+1));printf '%s' "$n" >"$f";printf '%s' "$n"; }
-adb_local(){
-  bump request >/dev/null
-  if [[ "$scenario" == request_fail ]]; then printf 'restarting adbd as root';return 7;fi
-  if [[ "$scenario" == response_bad ]]; then printf 'adbd cannot run as root in production builds';return 0;fi
-  if [[ "$1" == root ]]; then printf 'restarting adbd as root\r\n';else printf 'restarting adbd as non root\r\n';fi
-}
+scenario=$3
 sole(){ [[ "$scenario" != identity_bad ]]; }
-adb_probe(){
-  if [[ "$1" == wait-for-device ]]; then
-    n=$(bump waits)
-    if [[ "$scenario" == wait_bad || "$scenario" == transient && "$n" == 1 ]]; then return 1;fi
-    return 0
-  fi
-  [[ "$*" == "shell id -u" ]] || return 1
-  n=$(bump proofs)
-  if [[ "$mode" == root ]]; then expect=0;wrong=2000;else expect=2000;wrong=0;fi
-  if [[ "$scenario" == uid_bad || "$scenario" == transient && "$n" == 1 ]];then printf '%s\n' "$wrong";else printf '%s\n' "$expect";fi
+adb_probe(){ [[ "$*" == "shell id -u" ]] || return 1; if [[ "$scenario" == uid_bad ]];then printf '0';else printf '2000';fi; }
+adb_local(){
+  case "$*" in
+    'shell cmd connectivity airplane-mode enable'|'shell svc wifi disable'|'shell svc data disable') [[ "$scenario" != radio_bad ]];;
+    *) return 9;;
+  esac
 }
-guest_adbd_transition "$mode"
+guest_rootless_setup
 """
-        for mode in ("root","unroot"):
-            for scenario,reason in (("transient",None),("request_fail","REQUEST"),("response_bad","RESPONSE"),("wait_bad","WAIT"),("uid_bad","PROOF"),("identity_bad","PROOF")):
-                with self.subTest(mode=mode,scenario=scenario),tempfile.TemporaryDirectory() as td:
-                    result=subprocess.run(["bash","-c",script,"_",str(ROOT/"receipt_helpers.sh"),str(ROOT/"guest_setup.sh"),td,scenario,mode],capture_output=True,text=True,timeout=5)
-                    output=result.stdout+result.stderr
-                    self.assertEqual((Path(td)/"request").read_text(),"1","mutation repeated")
-                    if reason:
-                        self.assertNotEqual(result.returncode,0);self.assertIn("PRODUCT_UI_CHILD:HOLD_"+mode.upper()+"_"+reason,output)
-                        self.assertNotIn("SETUP_"+mode.upper()+"_READY",output)
-                    else:
-                        self.assertEqual(result.returncode,0);self.assertIn("PRODUCT_UI_CHILD:SETUP_"+mode.upper()+"_READY",output)
-                        self.assertGreaterEqual(int((Path(td)/"proofs").read_text()),3)
-                    self.assertNotIn("production builds",output)
+        for scenario in ("good","identity_bad","uid_bad","radio_bad"):
+            with self.subTest(scenario=scenario):
+                result=subprocess.run(["bash","-c",script,"_",str(ROOT/"receipt_helpers.sh"),str(ROOT/"guest_setup.sh"),scenario],capture_output=True,text=True,timeout=5)
+                if scenario=="good":
+                    self.assertEqual(result.returncode,0);self.assertEqual(result.stdout.count("SETUP_SHELL_UID"),2)
+                    self.assertIn("SETUP_DATA",result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode,0);self.assertIn("HOLD_",result.stderr);self.assertNotIn("SETUP_DATA",result.stdout)
 
     def test_failed_setup_command_has_marker_and_stops(self):
         script=r"""
@@ -155,16 +158,16 @@ failing(){ printf 'raw output must not be public';return 7; }
 setup_step "$3" failing
 printf 'unexpected continuation'
 """
-        for stage in ("AIRPLANE","WIFI","DATA","LINK_DOWN","ADDR4_FLUSH","ROUTE6_FLUSH","PROOF_NETWORK","REVOKE_MIC"):
+        for stage in ("AIRPLANE","WIFI","DATA","HOST_BOUNDARY","SHELL_UID","PROOF_NETWORK","REVOKE_MIC"):
             with self.subTest(stage=stage):
                 r=subprocess.run(["bash","-c",script,"_",str(ROOT/"receipt_helpers.sh"),str(ROOT/"guest_setup.sh"),stage],capture_output=True,text=True,timeout=5)
                 self.assertNotEqual(r.returncode,0)
                 self.assertIn("PRODUCT_UI_CHILD:SETUP_"+stage,r.stdout)
                 self.assertIn("PRODUCT_UI_CHILD:HOLD_"+stage,r.stderr)
                 self.assertNotIn("raw output",r.stdout+r.stderr);self.assertNotIn("unexpected continuation",r.stdout)
-        prefix=subprocess.run(["bash","-c",'source "$1"; MEETKIT_SETUP_MARKER_PREFIX=PRODUCT_VIRTUAL_CAPTURE_CHILD setup_marker ROOT_READY',"_",str(ROOT/"guest_setup.sh")],capture_output=True,text=True,timeout=5)
-        self.assertEqual(prefix.stdout,"PRODUCT_VIRTUAL_CAPTURE_CHILD:SETUP_ROOT_READY\n")
-        invalid=subprocess.run(["bash","-c",'source "$1"; MEETKIT_SETUP_MARKER_PREFIX=VIOLATION setup_marker ROOT_READY',"_",str(ROOT/"guest_setup.sh")],capture_output=True,text=True,timeout=5)
+        prefix=subprocess.run(["bash","-c",'source "$1"; MEETKIT_SETUP_MARKER_PREFIX=PRODUCT_VIRTUAL_CAPTURE_CHILD setup_marker SHELL_UID',"_",str(ROOT/"guest_setup.sh")],capture_output=True,text=True,timeout=5)
+        self.assertEqual(prefix.stdout,"PRODUCT_VIRTUAL_CAPTURE_CHILD:SETUP_SHELL_UID\n")
+        invalid=subprocess.run(["bash","-c",'source "$1"; MEETKIT_SETUP_MARKER_PREFIX=VIOLATION setup_marker SHELL_UID',"_",str(ROOT/"guest_setup.sh")],capture_output=True,text=True,timeout=5)
         self.assertNotEqual(invalid.returncode,0);self.assertEqual(invalid.stdout,"")
 
     def test_inert_workflow(self):

@@ -88,7 +88,7 @@ decoder_setup_host /unused
         for f in ("ci-product-capture-once.sh","run-in-namespace.sh","decoder_preflight.sh"):subprocess.run(["bash","-n",str(ROOT/f)],check=True)
         for text in ("MEETKIT_CAPTURE_APPROVED_PARENT","MEETKIT_CAPTURE_LAB_RUN_ID","MEETKIT_CAPTURE_LAB_SHA","git show -s --format=%P","ip netns add","verify_isolated_network","env -i","runuser","shared/build-product-package.sh","shared/bounded_log.py","HOLD_TEARDOWN","--require-pass","bt/apksigner","bt/aapt","$ns","$signer"):
             self.assertIn(text,outer)
-        for text in ("hw.audioInput=yes","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","QEMU_AUDIO_DRV=none","PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio","env -i","guest_adbd_transition unroot","verify_isolated_network","--emulator-pid","--netns","--sha256","--signer-sha256","--virtual-silence-host-mic-disabled","480","ffmpeg","ffprobe"):
+        for text in ("hw.audioInput=yes","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","QEMU_AUDIO_DRV=none","PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio","env -i","guest_rootless_setup","classify_guest_network","--emulator-pid","--netns","--sha256","--signer-sha256","--virtual-silence-host-mic-disabled","480","ffmpeg","ffprobe"):
             self.assertIn(text,inner)
         self.assertNotRegex(inner,r"(?m)^\s*adb_local shell pm (?:grant|revoke)\b|^\s*adb_local install\b|\bulimit\s+-f")
         self.assertNotIn("-no-audio",inner)
@@ -98,9 +98,16 @@ decoder_setup_host /unused
         self.assertLess(outer.index("decoder_setup_host"),outer.index("sudo ip netns add"))
         self.assertLess(inner.index("decoder_check PRODUCT_VIRTUAL_CAPTURE_CHILD"),inner.index("env -i"))
         self.assertNotIn("decoder_setup_host",inner)
-        for t in ('MEETKIT_SETUP_MARKER_PREFIX=PRODUCT_VIRTUAL_CAPTURE_CHILD','source "$shared/guest_setup.sh"','guest_adbd_transition root','guest_adbd_transition unroot','setup_step AIRPLANE','setup_step PROOF_NETWORK','setup_capture LINK_PARSE','setup_receipt PROOF_AIRPLANE'):
+        for t in ('MEETKIT_SETUP_MARKER_PREFIX=PRODUCT_VIRTUAL_CAPTURE_CHILD','source "$shared/guest_setup.sh"','guest_rootless_setup','setup_capture PROOF_NETWORK','setup_receipt PROOF_AIRPLANE','verify_host_process','GUEST_VIRTUAL_ROUTES_RETAINED'):
             self.assertIn(t,inner)
         self.assertNotRegex(inner,r"(?m)^adb_local (?:root|unroot|wait-for-device)\b")
+        self.assertNotIn("guest_adbd_transition",inner)
+        self.assertNotRegex(inner,r"adb_local shell ip.*(?:flush|link set)")
+        self.assertNotIn("GUEST_ISOLATED",inner)
+        self.assertIn("sudo ip netns pids",outer)
+        self.assertIn("GUEST_VIRTUAL_ROUTES_RETAINED",outer)
+        self.assertIn("HOST_LOOPBACK_ONLY_AFTER",outer)
+        self.assertIn('[[ "$guest_markers" == 1 ]]',outer)
         self.assertIn("SETUP_[A-Z_]{1,32}",outer)
         for required in ('https://archive.ubuntu.com/ubuntu/','https://security.ubuntu.com/ubuntu/','Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg','noble-updates','noble-security','APT::Get::AllowUnauthenticated=false','ffmpeg=$version','--no-upgrade'):
             self.assertIn(required,helper)
@@ -114,7 +121,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","c39930e93f2406077f52cb9b93af5f74585f9659")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","19372a2ae67807471c7bb2716c3857e31e0df351")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)

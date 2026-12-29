@@ -2,7 +2,7 @@
 """Actual product capture qualification, NOT a lab recorder or physical-device tool.
 
 Run only on an authorized fresh isolated API35 KVM emulator with virtual silence,
-no host microphone/camera and no guest network. No raw data or UI dumps are logged.
+no host microphone/camera and explicit host-only egress confinement. No raw data or UI dumps are logged.
 The wrapper owns emulator startup/teardown; this script never starts an emulator.
 """
 import argparse
@@ -252,13 +252,39 @@ def verify_unconsented(tree,package_focus,grants,operation,service_dump,notifica
     require(len(consent)==len(share)==1 and consent[0].get("checked")=="false" and share[0].get("checked")=="false" and share[0].get("enabled")=="false","NEGATIVE_CONSENT")
     require(package_focus==PACKAGE and grants=={RECORD:False,NOTIFY:False} and operation is not True and no_service(service_dump) and notification is False,"NEGATIVE_CONSENT")
 
+GUEST_BOUNDARY_STATES={"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_VIRTUAL_ROUTES_RETAINED"}
+
+def same_host_namespace(current,actual,named):
+    require((current.st_dev,current.st_ino)==(actual.st_dev,actual.st_ino)==(named.st_dev,named.st_ino),"HOST_NAMESPACE")
+
+def verify_host_links_only(links):
+    rows=links.splitlines()
+    require(len(rows)==1 and re.match(r"^\d+:[ \t]+lo:[ \t]+<",rows[0].strip()) is not None,"HOST_LINKS")
+
+def verify_capture_boundary(host_check,guest_uid,airplane,wifi,mobile,read_guest,classify):
+    """The host namespace is the actual synthetic egress boundary. Never infer guest loopback."""
+    require(host_check() is True,"HOST_NAMESPACE")
+    require(guest_uid()=="2000","GUEST_UID")
+    require((airplane(),wifi(),mobile())==("1","0","0"),"GUEST_RADIO")
+    try:
+        state=classify(*read_guest())
+    except (AssertionError,ValueError,TypeError,OSError):
+        raise Hold("GUEST_NETWORK_UNKNOWN")
+    require(state in GUEST_BOUNDARY_STATES,"GUEST_NETWORK_UNKNOWN")
+    # Reaffirm host process/netns after the guest observations; no stale proof.
+    require(host_check() is True,"HOST_NAMESPACE")
+    require(guest_uid()=="2000","GUEST_UID")
+    require((airplane(),wifi(),mobile())==("1","0","0"),"GUEST_RADIO")
+    return state
+
 def verify_host_process(pid,netns,avd,serial,sdk):
     """Actual selected emulator process and named loopback-only host namespace, not flag-only proof."""
     require(type(pid) is int and pid>1 and re.fullmatch(r"[A-Za-z0-9_-]+",netns),"HOST_NAMESPACE")
     proc=Path("/proc")/str(pid)
     try:
         current=Path("/proc/self/ns/net").stat();actual=(proc/"ns/net").stat();named=(Path("/run/netns")/netns).stat()
-        require((current.st_dev,current.st_ino)==(actual.st_dev,actual.st_ino)==(named.st_dev,named.st_ino),"HOST_NAMESPACE")
+        same_host_namespace(current,actual,named)
+        require(not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA")
         executable=(proc/"exe").resolve(strict=True)
         require(executable.is_relative_to(sdk.resolve()/"emulator") and executable.name in {"emulator","qemu-system-x86_64","qemu-system-x86_64-headless"},"HOST_EMULATOR_EXECUTABLE")
         args=(proc/"cmdline").read_bytes().decode().rstrip("\0").split("\0")
@@ -275,9 +301,11 @@ def verify_host_process(pid,netns,avd,serial,sdk):
             require(sep==b"=" and key in allowed and key not in keys,"HOST_EMULATOR_ENV")
             keys[key]=v
         require(keys.get("QEMU_AUDIO_DRV")==b"none" and keys.get("PULSE_SERVER")==VIRTUAL_AUDIO.encode(),"HOST_AUDIO")
-        require(not any(os.environ.get(k) for k in ("ADB_SERVER_SOCKET","ANDROID_ADB_SERVER_ADDRESS","ANDROID_ADB_SERVER_PORT")),"HOST_ADB_OVERRIDE")
+        require(not any(os.environ.get(k) for k in ("ADB_SERVER_SOCKET","ANDROID_ADB_SERVER_ADDRESS","ANDROID_ADB_SERVER_PORT","ADB_SERVER_HOST","ADB_SERVER_PORT")),"HOST_ADB_OVERRIDE")
         output=lambda *args:run_cmd(["ip",*args],timeout=5).decode()
-        verify_offline(output("-o","link","show"),output("-o","-4","addr","show"),output("-o","-6","addr","show"),output("-4","route","show","table","all"),output("-6","route","show","table","all"))
+        host_links=output("-o","link","show");verify_host_links_only(host_links)
+        verify_offline(host_links,output("-o","-4","addr","show"),output("-o","-6","addr","show"),output("-4","route","show","table","all"),output("-6","route","show","table","all"))
+        return True
     except (OSError,UnicodeError,ValueError):raise Hold("HOST_NAMESPACE")
 
 def parse_screen(power,display):
@@ -307,7 +335,7 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--virtual-silence-host-mic-disabled",action="store_true",required=True)
     a=parser.parse_args()
-    stage="ISOLATION";installed=False
+    stage="ISOLATION";installed=False;journey_complete=False
     def adb(*args,timeout=8):return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
     def dump():
@@ -323,8 +351,21 @@ def main():
     def assert_op(expected):
         require(op() is expected,"APPOPS_UNCONFIRMED")
     def assert_offline():
-        require(sh("settings","get","global","airplane_mode_on").strip()=="1","AIRPLANE_MODE")
-        verify_offline(sh("ip","-o","link","show"),sh("ip","-o","-4","addr","show"),sh("ip","-o","-6","addr","show"),sh("ip","-4","route","show","table","all"),sh("ip","-6","route","show","table","all"))
+        # Shared rootless guest classifier: successful complete syntactic readback
+        # only; retained guest virtual routes are not guest-loopback proof.
+        from product_settings_smoke import classify_guest_network
+        def host_and_sole():
+            require(verify_host_process(a.emulator_pid,a.netns,a.avd,a.serial,Path(os.environ["ANDROID_HOME"])) is True,"HOST_NAMESPACE")
+            require(run_cmd(["adb","devices"]).decode().split()==["List","of","devices","attached",a.serial,"device"],"EMULATOR_SOLE")
+            return True
+        return verify_capture_boundary(
+            host_and_sole,
+            lambda:sh("id","-u").strip(),
+            lambda:sh("settings","get","global","airplane_mode_on").strip(),
+            lambda:sh("settings","get","global","wifi_on").strip(),
+            lambda:sh("settings","get","global","mobile_data").strip(),
+            lambda:(sh("ip","-o","link","show"),sh("ip","-o","-4","addr","show"),sh("ip","-o","-6","addr","show"),sh("ip","-4","route","show","table","all"),sh("ip","-6","route","show","table","all")),
+            classify_guest_network)
     def status(tree,label):return len(exact_nodes(tree,label,cls="android.widget.TextView",first_line=True))==1
     def scroll(tree,top):
         require(focus()==PACKAGE,"UI_FOCUS")
@@ -395,8 +436,8 @@ def main():
         data=adb("exec-out","run-as",PACKAGE,"head","-c",str(MAX_MANIFEST+1),"files/meetings/"+meeting+"/meeting.json",timeout=10)
         require(len(data)<=MAX_MANIFEST,"JOURNAL_LIMIT");return data
     def stage_begin(value):
-        nonlocal stage;stage=value;emit(stage,"BEGIN")
-    def stage_pass():emit(stage,"PASS")
+        nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
+    def stage_pass():assert_offline();emit(stage,"PASS")
     try:
         emit(stage,"BEGIN")
         require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-wave2-3-adapters","RUNNER_SCOPE")
@@ -410,7 +451,6 @@ def main():
         config_lines=config.splitlines()
         for item in ("hw.audioInput=yes","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none"):
             key=item.split("=")[0];require([line for line in config_lines if line.startswith(key+"=")]==[item],"AVD_MEDIA_SCOPE")
-        verify_host_process(a.emulator_pid,a.netns,a.avd,a.serial,Path(os.environ["ANDROID_HOME"]))
         assert_offline()
         require(sh("wm","size").strip()=="Physical size: 720x1280" and sh("wm","density").strip()=="Physical density: 320","VIEWPORT")
         require(SHA_RE.fullmatch(a.sha256) and SHA_RE.fullmatch(a.signer_sha256) and hashlib.sha256(a.apk.read_bytes()).hexdigest()==a.sha256,"APK_IDENTITY")
@@ -535,12 +575,12 @@ def main():
         sh("am","force-stop",PACKAGE,timeout=5);wait_op(False)
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity",timeout=20);history()
         require(manifest(meeting)==stored,"HISTORY_JOURNAL_CHANGED");assert_offline();stage_pass()
-        stage_begin("COMPLETE");return 0
+        stage_begin("COMPLETE");journey_complete=True;return 0
     except Hold as exc:
         emit(stage,"HOLD")
         code=str(exc);print("PRODUCT_CAPTURE_HOLD:"+stage+":"+(code if re.fullmatch(r"[A-Z_]+",code) else "CONTRACT_HOLD"),flush=True)
         return 1
-    except (KeyError,ValueError,UnicodeError,ET.ParseError,OSError,subprocess.SubprocessError,TypeError):
+    except (KeyError,ValueError,UnicodeError,ET.ParseError,OSError,subprocess.SubprocessError,TypeError,ImportError):
         emit(stage,"HOLD");print("PRODUCT_CAPTURE_HOLD:"+stage+":CONTRACT_HOLD",flush=True)
         return 1
     finally:
@@ -553,11 +593,12 @@ def main():
                 sh("am","force-stop",PACKAGE,timeout=5)
                 if op() is False:
                     time.sleep(1);clean=op() is False and not notification_present(sh("cmd","notification","list",timeout=5))
-            except Exception:pass
+                    if clean:assert_offline()
+            except Exception:clean=False
             print("PRODUCT_CAPTURE_CLEANUP:"+("INACTIVE" if clean else "UNKNOWN"),flush=True)
             if not clean:
-                if stage=="COMPLETE":emit("COMPLETE","HOLD")
+                if journey_complete:emit("COMPLETE","HOLD")
                 return 1
-            if stage=="COMPLETE":emit("COMPLETE","PASS")
+            if journey_complete:emit("COMPLETE","PASS")
 
 if __name__=="__main__":raise SystemExit(main())

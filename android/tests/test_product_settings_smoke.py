@@ -97,6 +97,23 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(AssertionError):smoke.verify_isolated_network(links,a4,a6,r4,r6+"\nfd00::/64 dev tun0 table 44")
         with self.assertRaises(AssertionError):smoke.verify_isolated_network(links+"\n2: eth0: <BROADCAST,UP,LOWER_UP> mtu 1500 state UP",a4,a6,r4,r6)
 
+    def test_guest_virtual_routes_classification(self):
+        links="1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN"
+        a4="1: lo inet 127.0.0.1/8 scope host lo"
+        a6="1: lo inet6 ::1/128 scope host"
+        r4="local 127.0.0.1 dev lo table local proto kernel scope host"
+        r6="local ::1 dev lo table local proto kernel metric 0 pref medium"
+        self.assertEqual(smoke.classify_guest_network(links,a4,a6,r4,r6),"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY")
+        virtual=(links+"\n2: eth0: <BROADCAST,UP,LOWER_UP> mtu 1500 state UP",a4+"\n2: eth0 inet 10.0.2.15/24 brd 10.0.2.255 scope global dynamic eth0 valid_lft 3600sec preferred_lft 1800sec",a6+"\n2: eth0 inet6 fe80::1/64 scope link",r4+"\ndefault via 10.0.2.2 dev eth0 table 1002",r6+"\nfe80::/64 dev eth0 proto kernel metric 256 pref medium")
+        self.assertEqual(smoke.classify_guest_network(*virtual),"GUEST_VIRTUAL_ROUTES_RETAINED")
+        with self.assertRaises(AssertionError):smoke.verify_isolated_network(*virtual)
+        for i,extra in ((0,"\nmalformed link"),(1,"\n7: eth0 inet 10.0.2.8/24 scope global"),(2,"\n2: eth0 inet6 invalid/64 scope link"),(3,"\ndefault via 10.0.2.2 dev unknown"),(4,"\nfe80::/64 dev eth0 unknown flag")):
+            bad=list(virtual);bad[i]+=extra
+            with self.subTest(i=i),self.assertRaises(AssertionError):smoke.classify_guest_network(*bad)
+        for i in range(5):
+            bad=list(virtual);bad[i]=""
+            with self.subTest(missing=i),self.assertRaises(AssertionError):smoke.classify_guest_network(*bad)
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>

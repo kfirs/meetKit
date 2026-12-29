@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual product no-mic smoke: exact APK, fresh offline disposable emulator.
+"""Actual product no-mic smoke: exact APK, fresh externally isolated emulator.
 Never installs, grants permissions, checks capture consent, authorizes upload,
 launches camera or accesses real data. No recording qualification is implied.
 """
@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -192,6 +193,89 @@ def _valid_network(value,version):
     except ValueError:return False
 
 
+
+def classify_guest_network(links,address4,address6,routes4,routes6):
+    """Describe guest networking only; caller independently proves host boundary.
+    Virtual routes may be present; malformed/missing receipt is never positive.
+    """
+    try:
+        verify_isolated_network(links,address4,address6,routes4,routes6)
+    except AssertionError:
+        pass
+    else:
+        return "GUEST_LOOPBACK_ONLY_HOST_BOUNDARY"
+    seen={};indices=set()
+    for line in network_lines(links,"guest links"):
+        m=re.fullmatch(r"([0-9]+):[ \t]+([A-Za-z0-9_.-]+)(?:@([A-Za-z0-9_.-]+))?:[ \t]+<([A-Z_,]+)>.*\bstate[ \t]+([A-Z_]+)(?:[ \t]+.*)?",line)
+        require(m is not None,"Malformed guest link receipt")
+        n=int(m[1]);name=m[2];flags=m[4].split(',')
+        require(n>0 and n not in indices and name not in seen and len(flags)==len(set(flags)),"Duplicate guest link")
+        if name=="lo":require(m[3] is None and "LOOPBACK" in flags and "UP" in flags,"Guest loopback missing")
+        seen[name]=n;indices.add(n)
+    require("lo" in seen,"Guest loopback missing")
+    lo_rows=[[],[],[],[],[]];lo_rows[0]=[line for line in network_lines(links,"guest links") if re.match(r"^\d+:[ \t]+lo:",line)]
+    for v,addresses,routes,ai,ri in ((4,address4,routes4,1,3),(6,address6,routes6,2,4)):
+        for line in network_lines(addresses,"guest addresses"):
+            m=re.fullmatch(r"([0-9]+):[ \t]+([^\s]+)[ \t]+(inet6?)[ \t]+([^\s]+)[ \t]+(.*)",line)
+            require(m is not None and m[2] in seen and seen[m[2]]==int(m[1]) and m[3]==("inet" if v==4 else "inet6") and '/' in m[4] and _valid_network(m[4],v),"Malformed guest address")
+            if m[2]=="lo":lo_rows[ai].append(line);continue
+            # Known stock Android iproute output; non-loopback address data is
+            # informational and never a grant of external connectivity.
+            suffix=re.fullmatch(r"(?:brd[ \t]+([^\s]+)[ \t]+)?scope[ \t]+(?:host|link|global|site)(?:[ \t]+(?:secondary|temporary|dynamic|deprecated|tentative|dadfailed|nodad|mngtmpaddr|noprefixroute|permanent))*"+r"(?:[ \t]+proto[ \t]+(?:kernel_ra|kernel_ll))?(?:[ \t]+"+re.escape(m[2])+r")?(?:(?:[ \t]*\\[ \t]+|[ \t]+)valid_lft[ \t]+(forever|[0-9]+sec)[ \t]+preferred_lft[ \t]+(forever|[0-9]+sec))?",m[5])
+            require(suffix is not None,"Unknown guest address metadata")
+            if suffix[1]:require(v==4 and '/' not in suffix[1] and _valid_network(suffix[1],4),"Malformed guest broadcast")
+            if suffix[2] and suffix[2]!="forever":require(suffix[3]!="forever" and int(suffix[3][:-3])<=int(suffix[2][:-3]),"Malformed guest lifetime")
+        for line in network_lines(routes,"guest routes"):
+            parts=line.split();kind="unicast"
+            if parts[0] in ("local","broadcast","unicast","multicast","unreachable","prohibit","blackhole","throw","anycast"):
+                kind=parts.pop(0)
+            require(bool(parts),"Missing guest route destination");target=parts.pop(0)
+            require(target=="default" or _valid_network(target,v),"Malformed guest route destination")
+            attrs={};flags=set()
+            while parts:
+                key=parts.pop(0)
+                if key in {"linkdown","onlink"}:
+                    require(key not in flags,"Duplicate guest route flag");flags.add(key);continue
+                require(key in {"dev","via","table","proto","scope","src","metric","pref","expires","mtu","uid"} and key not in attrs and bool(parts),"Unknown guest route metadata")
+                value=parts.pop(0);attrs[key]=value
+                if key=="dev":require(value in seen,"Unknown guest route interface")
+                elif key in {"via","src"}:require('/' not in value and _valid_network(value,v),"Malformed guest route address")
+                elif key in {"metric","mtu","uid"}:require(value.isdigit(),"Malformed guest route numeric value")
+                elif key=="expires":require(re.fullmatch(r"[0-9]+sec",value),"Malformed guest route expiry")
+                elif key=="pref":require(value in {"low","medium","high"},"Malformed guest preference")
+                else:require(re.fullmatch(r"[A-Za-z0-9_.-]+",value),"Malformed guest route attribute")
+            if attrs.get("dev")=="lo" and "via" not in attrs and loopback_network(target,v):lo_rows[ri].append(line)
+            else:require("dev" in attrs or kind in {"unreachable","prohibit","blackhole","throw"},"Missing guest route interface")
+    verify_isolated_network(*['\n'.join(rows) for rows in lo_rows])
+    return "GUEST_VIRTUAL_ROUTES_RETAINED"
+
+
+def verify_ui_host_boundary(pid,netns,avd,serial,sdk):
+    """Exact external-egress boundary proof; guest can reach local test controls."""
+    require(type(pid) is int and pid>1 and re.fullmatch(r"[A-Za-z0-9_-]+",netns),"Invalid host namespace")
+    proc=Path('/proc')/str(pid)
+    def identity(p):
+        st=p.stat();return st.st_dev,st.st_ino
+    require(identity(Path('/proc/self/ns/net'))==identity(proc/'ns/net')==identity(Path('/run/netns')/netns),"Host namespace identity mismatch")
+    executable=(proc/'exe').resolve(strict=True)
+    require(executable.is_relative_to(sdk.resolve()/'emulator') and executable.name in {'emulator','qemu-system-x86_64','qemu-system-x86_64-headless'},"Unexpected emulator executable")
+    args=(proc/'cmdline').read_bytes().decode().rstrip('\0').split('\0')
+    for flag,value in (('-avd',avd),('-port',serial.split('-')[-1]),('-camera-back','none'),('-camera-front','none')):
+        require(args.count(flag)==1 and args.index(flag)+1<len(args) and args[args.index(flag)+1]==value,"Emulator argument mismatch")
+    require(args.count('-no-audio')==1 and not set(args).intersection({'-qemu','-audio','-audio-in','-audio-out','-audiodev','-allow-host-audio','-webcam'}),"Unexpected media override")
+    with (proc/'environ').open('rb') as f:raw=f.read(65537)
+    require(len(raw)<=65536,"Emulator environment too large")
+    keys={};allowed={'HOME','PATH','ANDROID_HOME','ANDROID_SDK_ROOT','ANDROID_USER_HOME','ANDROID_AVD_HOME','QEMU_AUDIO_DRV','PULSE_SERVER','LANG','LC_ALL','TMPDIR','LD_LIBRARY_PATH','QT_QPA_PLATFORM'}
+    for field in raw.rstrip(b'\0').split(b'\0'):
+        k,sep,v=field.partition(b'=');key=k.decode()
+        require(sep==b'=' and key in allowed and key not in keys,"Unexpected emulator environment key");keys[key]=v
+    require(keys.get('QEMU_AUDIO_DRV')==b'none' and keys.get('PULSE_SERVER')==b'unix:/nonexistent-meetmekit-ui-audio',"Host audio not disabled")
+    require(not Path('/dev/snd').exists() and not list(Path('/dev').glob('video*')),"Unexpected host media device")
+    require(not any(os.environ.get(k) for k in ('ADB_SERVER_SOCKET','ANDROID_ADB_SERVER_ADDRESS','ANDROID_ADB_SERVER_PORT')),"ADB override forbidden")
+    output=lambda *a:subprocess.check_output(['ip',*a],text=True,timeout=5)
+    links=output('-o','link','show');require(len(network_lines(links,'host links'))==1,"Host must contain only loopback interface")
+    verify_isolated_network(links,output('-o','-4','addr','show'),output('-o','-6','addr','show'),output('-o','-4','route','show','table','all'),output('-o','-6','route','show','table','all'))
+
 def apk_identity(badging):
     require(re.search(r"^package: name='"+re.escape(PACKAGE)+r"'(?:\s|$)",badging,re.M),"Unexpected APK package")
     require(re.search(r"^application-label:'MeetMeKit'$",badging,re.M),"Unexpected APK label")
@@ -214,9 +298,11 @@ def main():
     parser.add_argument("--fresh-disposable-emulator",action="store_true",required=True)
     parser.add_argument("--apk",type=Path,required=True,help="Exact already-installed candidate APK")
     parser.add_argument("--aapt2",required=True,help="Verified Android SDK build-tools aapt2 executable")
+    parser.add_argument("--emulator-pid",type=int,required=True)
+    parser.add_argument("--netns",required=True)
     parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
     args=parser.parse_args()
-    require(re.fullmatch(r"emulator-\d+",args.serial) is not None,"Disposable emulator serial only")
+    require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
     with args.apk.open("rb") as apk_file:
         expected_sha=hashlib.file_digest(apk_file,"sha256").hexdigest()
     badging=subprocess.check_output([args.aapt2,"dump","badging",str(args.apk)],text=True,timeout=30)
@@ -232,10 +318,15 @@ def main():
         require(sh("settings","get","global","airplane_mode_on")=="1","Airplane mode required")
         require(sh("settings","get","global","wifi_on")=="0","Wi-Fi must be off")
         require(sh("settings","get","global","mobile_data")=="0","Mobile data must be off")
-        verify_isolated_network(sh("ip","-o","link","show"),
+        verify_ui_host_boundary(args.emulator_pid,args.netns,"MeetMeKitUI",args.serial,Path(os.environ["ANDROID_HOME"]))
+        require(sh("id","-u")=="2000","Guest shell must be unprivileged")
+        require(sh("getprop","ro.build.version.sdk")=="35" and sh("getprop","ro.kernel.qemu")=="1","Guest identity mismatch")
+        inventory=subprocess.check_output(["adb","devices"],text=True,timeout=5).strip()
+        require(inventory=="List of devices attached\nemulator-5554\tdevice","Sole emulator required")
+        classification=classify_guest_network(sh("ip","-o","link","show"),
                                 sh("ip","-o","-4","address","show"),sh("ip","-o","-6","address","show"),
                                 sh("ip","-o","-4","route","show","table","all"),sh("ip","-o","-6","route","show","table","all"))
-        print("OFFLINE verified:",stage)
+        print("OFFLINE verified:",stage,classification)
 
     require(sh("getprop","ro.kernel.qemu")=="1","Not an emulator")
     offline("before launch")

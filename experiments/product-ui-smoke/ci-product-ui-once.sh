@@ -94,7 +94,7 @@ echo "PRODUCT_UI:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 780 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetmekit-ui-audio bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt2" "$(command -v python)" 2>&1 | python "$lane/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 780 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetmekit-ui-audio bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt2" "$(command -v python)" "$ns" 2>&1 | python "$lane/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
 if [[ "${child_status[*]}" == "0 0" ]]; then
@@ -103,6 +103,6 @@ if [[ "${child_status[*]}" == "0 0" ]]; then
   else echo "PRODUCT_UI:HOLD_MISSING_RECEIPT";exit 1;fi
 else
   # Public receipt allows only literal bounded enum stage markers.
-  grep -E '^PRODUCT_UI_CHILD:(BOOT|GUEST_ISOLATED|INSTALL|SMOKE|SETUP_(ROOT_REQUEST|ROOT_WAIT|ROOT_READY|AIRPLANE|WIFI|DATA|LINKS|LINK_PARSE|LINK_DOWN|ADDR4_FLUSH|ADDR6_FLUSH|ROUTE4_FLUSH|ROUTE6_FLUSH|UNROOT_REQUEST|UNROOT_WAIT|UNROOT_READY|PROOF_LINK|PROOF_ADDR4|PROOF_ADDR6|PROOF_ROUTE4|PROOF_ROUTE6|PROOF_AIRPLANE|PROOF_WIFI|PROOF_MOBILE|PROOF_SETTINGS|PROOF_NETWORK|REVOKE_MIC|REVOKE_NOTIFICATION|FONT|SCREEN_TIMEOUT|KEYGUARD|FINISH_STOP)|HOLD_[A-Z_]{1,32})$' "$base/child.log" | tail -32 || true
+  grep -E '^PRODUCT_UI_CHILD:(BOOT|GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|INSTALL|SMOKE|SETUP_(SHELL_UID|HOST_BOUNDARY|AIRPLANE|WIFI|DATA|PROOF_LINK|PROOF_ADDR4|PROOF_ADDR6|PROOF_ROUTE4|PROOF_ROUTE6|PROOF_AIRPLANE|PROOF_WIFI|PROOF_MOBILE|PROOF_SETTINGS|PROOF_NETWORK|REVOKE_MIC|REVOKE_NOTIFICATION|FONT|SCREEN_TIMEOUT|KEYGUARD|FINISH_STOP)|HOLD_[A-Z_]{1,32})$' "$base/child.log" | tail -32 || true
   echo "PRODUCT_UI:HOLD_NO_MIC_SMOKE";exit 1
 fi
