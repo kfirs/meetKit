@@ -1,0 +1,45 @@
+{
+  "model_revision": "6c07526ebfdfc71d12ed4ce6aaebe32774a2613a",
+  "model_bytes": 72316960,
+  "models": {
+    "encoder.int8.onnx": {
+      "sha256": "6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd",
+      "bytes": 70478964
+    },
+    "decoder.int8.onnx": {
+      "sha256": "feb03e7c8aa761593a9284a6fa1e91259be3702de75f630062256c1a59c5a906",
+      "bytes": 1049105
+    },
+    "joiner.int8.onnx": {
+      "sha256": "1d2c6d8e6dabc5eb52de52e95718e9bdfbffbfe7ead3808fb5ffd74e83bd9cae",
+      "bytes": 771805
+    },
+    "tokens.txt": {
+      "sha256": "e4ebb5e72a6aeef47437a55fa2308ebbedb7c51c557de7a89bf965c23ea9af4a",
+      "bytes": 17086
+    }
+  },
+  "fixtures": [
+    {
+      "name": "hebrew",
+      "path": "fixtures/hebrew.wav",
+      "sha256": "b92abc43cd82afbb9bb8a876690cfcfc0c1ddd1e3123ac3cf6b7876d1715a838",
+      "duration_s": 15.924375,
+      "reference": "דנה תבדוק את המסמך ביום שישי. לא לפרסם את השירות לפני יום שלישי. התקציב הוא ארבעים ושניים שקלים. מאיה תבדוק את הגיבוי ואת מסד הנתונים."
+    },
+    {
+      "name": "english",
+      "path": "fixtures/english.wav",
+      "sha256": "2585117a76851e87063b669aeb2e600520b7e088d540e2dc67447b3a757cf500",
+      "duration_s": 16.3655625,
+      "reference": "Dana will review the deadline on Friday. Do not deploy the service before Tuesday. The API budget is forty two dollars. Maya will check PostgreSQL and cache consistency."
+    },
+    {
+      "name": "mixed",
+      "path": "fixtures/mixed.wav",
+      "sha256": "d92c7940ea5c40a6bec64fa15a7285db35beba70a69f54134c40fce7ced729fc",
+      "duration_s": 18.8221875,
+      "reference": "דנה תבדוק את PostgreSQL backup on Friday. לא לפרסם את השירות before the API review on Tuesday. התקציב הוא forty two dollars. מאיה תבדוק את cache consistency."
+    }
+  ]
+}

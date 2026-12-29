@@ -16,6 +16,7 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Canonical event journal reference](event-journal.md) | isolated local recovery, immutable seal and explicit transfer intent |
 | [Structured evidence validation reference](evidence-validation.md) | scoped citations, literal support, human review requirement |
 | [Capture-ready handoff and returned insights reference](capture-handoff.md) | disabled ID-only handoff, exact returned revisions and owner history |
+| [Offline ASR Lab experiment](offline-asr-lab.md) | permissionless standalone Hebrew synthetic speech benchmark; no application integration |
 
 | [Native canonical timeline adapter](native-canonical-timeline-adapter.md) | prospective event mapping and exact receipts; not wired |
 

@@ -1,0 +1,37 @@
+{
+  "dataset": "piper-naturalish-sensitivity-only",
+  "synthetic": true,
+  "source_training_limitation": "Noa model uses generated Chatterbox Knesset speech filtered through Whisper; this is sensitivity only, not independent real-world validation.",
+  "model_source": "https://huggingface.co/thewh1teagle/piper-he-noa",
+  "model_revision": "23f8e06909e9a1e562a50f99df63e3785451379a",
+  "model_sha256": "83b18c0b8fad6ac00fcea5c5bdf3c1fdbec182f9eadad9f97bc423ab4e22be7d",
+  "config_sha256": "109a7a2a0739061510f318d987e81c27ba81ca57c9303444298f712f71b1082c",
+  "model_license": "CC BY 4.0, thewh1teagle, https://creativecommons.org/licenses/by/4.0/",
+  "g2p_source": "https://huggingface.co/renikud/renikud",
+  "g2p_revision": "a59c632c8cbac0f8c63f298cad77ef3a3a2547c9",
+  "g2p_sha256": "8b881a3a8f00283d86c6d1feea44d37e09c1ea6609a4de7d820d937e7f3dbbca",
+  "g2p_license": "CC BY 4.0, ReNikud authors, https://creativecommons.org/licenses/by/4.0/",
+  "runtime_license": "Piper GPL-3.0-or-later (local benchmark tool only), not app dependency",
+  "runtime_versions": {
+    "piper-tts": "1.9.3",
+    "renikud-onnx": "0.1.1",
+    "onnxruntime": "1.32.0",
+    "numpy": "2.6.0"
+  },
+  "speakers": {
+    "he": "Noa built-in 0",
+    "en-us": "LJSpeech built-in 1"
+  },
+  "generation": {
+    "noise_defaults": "model config",
+    "onnx_seed": 123,
+    "postprocess": "local ffmpeg mono pcm 16k, same pauses and reference text as control",
+    "model_speaker_clone": false,
+    "python_socket_audit_guard": true,
+    "seccomp_socket_syscall_denial": true
+  },
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "ffmpeg": "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "peak_rss_kib": 377724
+}

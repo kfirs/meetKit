@@ -1,0 +1,16 @@
+MeetKit ASR Lab - experimental synthetic-only offline benchmark. All displayed transcript results are generated on this phone from bundled synthetic fixtures.
+
+ASR model: thewh1teagle, zipformer2-66m-streaming-he, revision 6c07526ebfdfc71d12ed4ce6aaebe32774a2613a
+https://huggingface.co/thewh1teagle/zipformer2-66m-streaming-he/tree/6c07526ebfdfc71d12ed4ce6aaebe32774a2613a
+License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+Original model trained on ivrit.ai Hebrew audio; upstream base model from k2-fsa/icefall, Apache 2.0. Included original, unmodified upstream sherpa-onnx INT8 encoder/decoder/joiner and tokens; model only repackaged into benchmark assets. The source model card, CC BY license and base Apache notices are bundled in assets/licenses. Author notes English and number representation limitations; this is not a bilingual ASR recommendation. Exact asset checksums in assets/benchmark.json.
+
+Runtime: k2-fsa/sherpa-onnx v2.0.4, official prebuilt Android AAR SHA256 1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc.
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4
+Apache 2.0, bundled license. Runtime ONNX Runtime 1.28.2 (MIT; third-party notices bundled), Kotlin standard library 1.7.20 (Apache 2.0; license bundled).
+
+Speech fixtures: generated local synthetic benchmark only using thewh1teagle/piper-he-noa model revision 23f8e06909e9a1e562a50f99df63e3785451379a, CC BY 4.0, https://huggingface.co/thewh1teagle/piper-he-noa; ReNikud G2P authors, revision a59c632c8cbac0f8c63f298cad77ef3a3a2547c9, CC BY 4.0, https://huggingface.co/renikud/renikud. Fixture voices are built-in Noa (Hebrew) and LJSpeech (English); no speaker cloning or user audio. Local generation resampled to mono 16-kHz PCM and stitched scripted phrases with explicit silence; fixture hashes and expected references in assets/benchmark.json. Piper runtime not bundled; no TTS functionality in this APK.
+
+All notices are accessible inside APK assets/licenses. No paid call, Internet or microphone permission, real recording, external agent, camera, file upload, or background service.
+
+Source-only attribution clarification: the English speaker is ID 1 of the very same pinned piper-he-noa model revision (not a separate fetched voice); upstream model card identifies public-domain LJ Speech corpus https://keithito.com/LJ-Speech-Dataset/. The Hebrew Noa voice ID 0 uses generated Chatterbox Knesset speech filtered with Whisper; these are synthetic sensitivity clips rather than independent natural speech. See included piper-voice-model-card.md and fixture-provenance/ files.
