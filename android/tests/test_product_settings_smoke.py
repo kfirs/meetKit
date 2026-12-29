@@ -283,6 +283,32 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             with smoke.ui_preflight_step('PRIVATE_VALUE'):pass
 
+    def test_history_fixture_readiness_and_note_exactness(self):
+        import contextlib,io
+        tree=ET.Element('hierarchy')
+        def add(label,rect='[0,0][720,80]'):
+            return ET.SubElement(tree,'node',{'package':P,'text':label,'bounds':rect,'visible-to-user':'true'})
+        add('Synthetic prior meeting')
+        self.assertFalse(smoke.selected_fixture_ready(tree,720,1280)) # list title alone
+        add('Finished local record\nStarted: 2026-12-29T10:00:00Z','[0,80][720,230]')
+        self.assertTrue(smoke.selected_fixture_ready(tree,720,1280))
+        note=smoke.fixture_note_label(1)
+        first=add(note.replace('\n',' '),'[0,240][720,340]') # XML attribute whitespace normalization
+        add(note+'0','[0,350][720,450]')
+        self.assertIs(smoke.find_control(tree,note,720,1280,match='normalized'),first)
+        tree.remove(first)
+        self.assertIsNone(smoke.find_control(tree,note,720,1280,match='normalized'))
+        add('Selected meeting unavailable','[0,460][720,560]')
+        with self.assertRaises(AssertionError):smoke.selected_fixture_ready(tree,720,1280)
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with smoke.history_detail_step('OPEN'):pass
+            with self.assertRaises(ValueError):
+                with smoke.history_detail_step('READY'):raise ValueError('private UI')
+        self.assertEqual(out.getvalue(),'PRODUCT_UI_HISTORY:OPEN:BEGIN\nPRODUCT_UI_HISTORY:OPEN:PASS\nPRODUCT_UI_HISTORY:READY:BEGIN\nPRODUCT_UI_HISTORY:READY:HOLD\n')
+        with self.assertRaises(AssertionError):
+            with smoke.history_detail_step('PRIVATE_UI'):pass
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>

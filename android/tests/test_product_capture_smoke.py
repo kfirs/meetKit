@@ -137,6 +137,42 @@ class ProductCaptureHostTests(unittest.TestCase):
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
   self.assertIn('wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)',source)
   self.assertIn('require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")',source)
+ def test_documented_preparing_state_only_and_terminal_diagnostics(self):
+  from product_capture_smoke import capture_ui_evidence,startup_journal_evidence,wait_preparing_ui,wait_recording_journal,wait_finished_notification
+  def ui(text,pkg=PACKAGE):
+   root=ET.Element("root");ET.SubElement(root,"node",{"package":pkg,"class":"android.widget.TextView","text":text});return root
+  line="Microphone status unconfirmed · Pause available"
+  starting=capture_ui_evidence(ui(line+"\nSTARTING • "+TITLE+" • 0 saved items"))
+  self.assertEqual(starting,("UNCONFIRMED","NONE",True))
+  active=capture_ui_evidence(ui("Microphone recording\nRECORDING • "+TITLE+" • 0 saved items"))
+  self.assertEqual(active,("RECORDING","NONE",False))
+  self.assertEqual(capture_ui_evidence(ui(line+"\nSTARTING • "+TITLE+" • 0 saved items\nRecorder input interrupted. Local evidence will be retained for review.")),("UNCONFIRMED","INPUT_INTERRUPTED",False))
+  self.assertEqual(capture_ui_evidence(ui("Interrupted · review local evidence\nINTERRUPTED • "+TITLE+" • 0 saved items"))[0],"INTERRUPTED")
+  self.assertEqual(capture_ui_evidence(ui("Capture status unavailable\nMeeting data unavailable."))[0],"UNAVAILABLE")
+  self.assertEqual(capture_ui_evidence(ui(line+"\nSTARTING • "+TITLE+" • 0 saved items","other.app"))[0],"UNKNOWN")
+  mid=ident(98);seg=ident(99)
+  j={"meeting_id":mid,"title":TITLE,"state":"starting","items":[],"consent":True,"automatic_upload":False,"endpoint":"","token_key":"","open_segment":{"id":seg,"filename":seg+".m4a","captured_at":"fixture"}}
+  self.assertEqual(startup_journal_evidence(mid,manifest(j)),"STARTING_OPEN")
+  self.assertEqual(startup_journal_evidence(mid,manifest(dict(j,state="recording"))),"RECORDING_OPEN")
+  self.assertEqual(startup_journal_evidence(mid,manifest(dict(j,state="interrupted"))),"INTERRUPTED")
+  for bad in (dict(j,automatic_upload=True),dict(j,title="foreign"),dict(j,consent=False),dict(j,open_segment={"id":seg,"filename":"../other"})):
+   self.assertEqual(startup_journal_evidence(mid,manifest(bad)),"INVALID")
+  wait_preparing_ui(starting,lambda:active,lambda:"STARTING_OPEN",lambda:True,clock=lambda:0,sleep=lambda _:None)
+  for state in (("UNCONFIRMED","INPUT_INTERRUPTED",False),("UNAVAILABLE","NONE",False),("INTERRUPTED","NONE",False),("UNKNOWN","UNKNOWN",False)):
+   with self.assertRaises(Hold):wait_preparing_ui(state,lambda:active,lambda:"STARTING_OPEN",lambda:True,clock=lambda:0,sleep=lambda _:None)
+  for journal in ("UNAVAILABLE","INVALID","INTERRUPTED","RECORDING_OPEN","STARTING_NO_SEGMENT"):
+   with self.assertRaisesRegex(Hold,"UI_UNCONFIRMED_JOURNAL"):wait_preparing_ui(starting,lambda:active,lambda:journal,lambda:True,clock=lambda:0,sleep=lambda _:None)
+  for notice in (False,None):
+   with self.assertRaisesRegex(Hold,"UI_UNCONFIRMED_NOTIFICATION"):wait_preparing_ui(starting,lambda:active,lambda:"STARTING_OPEN",lambda:notice,clock=lambda:0,sleep=lambda _:None)
+  with self.assertRaisesRegex(Hold,"UI_UNCONFIRMED_TIMEOUT"):wait_preparing_ui(starting,lambda:starting,lambda:"STARTING_OPEN",lambda:True,clock=lambda:0,sleep=lambda _:None)
+  times=iter((0,0,0,0,11))
+  with self.assertRaisesRegex(Hold,"UI_UNCONFIRMED_TIMEOUT"):wait_preparing_ui(starting,lambda:active,lambda:"STARTING_OPEN",lambda:True,clock=lambda:next(times),sleep=lambda _:None)
+  states=iter(("STARTING_OPEN","RECORDING_OPEN"))
+  wait_recording_journal(lambda:next(states),clock=lambda:0,sleep=lambda _:None)
+  with self.assertRaises(Hold):wait_recording_journal(lambda:"INTERRUPTED",clock=lambda:0,sleep=lambda _:None)
+  notices=iter((True,False));wait_finished_notification(lambda:True,lambda:False,lambda:next(notices),clock=lambda:0,sleep=lambda _:None)
+  for op,notice in ((True,False),(None,False),(False,None),(False,True)):
+   with self.assertRaises(Hold):wait_finished_notification(lambda:True,lambda:op,lambda:notice,clock=lambda:0,sleep=lambda _:None)
  def test_appops_and_notification(self):
   self.assertIs(appops("RECORD_AUDIO: allow; time=+1s ago; running"),True)
   self.assertIs(appops("RECORD_AUDIO: allow; duration=+10s"),False)

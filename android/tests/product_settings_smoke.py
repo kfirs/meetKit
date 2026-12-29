@@ -77,7 +77,7 @@ def find_control(root, text, width, height, match="exact", action=False, min_hei
         if node.get("package") != PACKAGE or node.get("visible-to-user")=="false":
             continue
         values=(node.get("text",""),node.get("content-desc",""))
-        matches = any(v==text if match=="exact" else v.endswith(text) if match=="suffix" else text in v for v in values)
+        matches = any(v==text if match=="exact" else v.endswith(text) if match=="suffix" else " ".join(v.split())==" ".join(text.split()) if match=="normalized" else text in v for v in values)
         if not matches:
             continue
         if action:
@@ -146,6 +146,32 @@ def scroll_region(tree,width,height,dpi):
     nodes=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.ScrollView' and n.get('scrollable')=='true' and n.get('visible-to-user')!='false']
     if len(nodes)!=1:return None
     return visible_rect(nodes[0],width,height,round(dpi*100/160))
+
+HISTORY_DETAIL_STEPS=('OPEN','READY','PAGE_ONE','NOTE_ONE','NEXT_PAGE','NOTE_TWELVE','PREVIOUS_PAGE','REFRESH','TRANSCRIPT','AGENT_DISABLED','BACK','REOPEN','LIST_RETURN')
+
+
+@contextmanager
+def history_detail_step(step):
+    require(step in HISTORY_DETAIL_STEPS,'Unknown history step')
+    print('PRODUCT_UI_HISTORY:'+step+':BEGIN',flush=True)
+    try:yield
+    except Exception:
+        print('PRODUCT_UI_HISTORY:'+step+':HOLD',flush=True);raise
+    else:print('PRODUCT_UI_HISTORY:'+step+':PASS',flush=True)
+
+
+def fixture_note_label(number):
+    require(number in {1,12},'Unexpected note fixture index')
+    # LegacySelectedMeeting.date() returns Instant.toString(); the native label
+    # combines exact saved-note metadata and the exact synthetic note text.
+    return 'Saved note · 2026-12-29T10:00:00Z\nSynthetic note '+str(number)
+
+
+def selected_fixture_ready(tree,width,height):
+    if find_control(tree,'Selected meeting unavailable',width,height) is not None:raise AssertionError('Selected local record unavailable')
+    return (find_control(tree,'Synthetic prior meeting',width,height) is not None and
+            find_control(tree,'Finished local record',width,height,match='contains') is not None)
+
 
 PREFLIGHT_STEPS=('APK','HOST_BOUNDARY','PACKAGE_PATH','PACKAGE_SHA','LAUNCHER','FRESHNESS','PERMISSIONS','VIEWPORT')
 PERMISSION_CODES=frozenset({'PERMISSION_EVIDENCE_FORMAT','PERMISSION_RECORD_INVALID','PERMISSION_NOTIFY_INVALID','PERMISSION_RECORD_AMBIGUOUS','PERMISSION_NOTIFY_AMBIGUOUS','PERMISSION_RECORD_UNEXPECTED_GRANTED','PERMISSION_NOTIFY_UNEXPECTED_GRANTED','PERMISSION_BOTH_MISSING','PERMISSION_RECORD_MISSING','PERMISSION_NOTIFY_MISSING','PERMISSION_READ_UNAVAILABLE'})
@@ -638,13 +664,29 @@ def main():
         raise AssertionError("Missing or undersized exact control")
 
     def tap(text,editable=False):
-        node=reveal(text,action=not editable,editable=editable)
-        before=rect(node);fresh=xml()
-        target=exact_editable(fresh,text,width,height,dpi) if editable else find_control(fresh,text,width,height,'exact',True,round(dpi*48/160))
-        require(target is not None and rect(target)==before,"Visible control changed before action")
-        x1,y1,x2,y2=before
-        if editable and min(x2-x1,y2-y1)<round(dpi*48/160):print("PRODUCT_UI_USABILITY:EDITABLE_TARGET_LT48DP:"+EDITABLE_FIELDS[text],flush=True)
-        sh("input","tap",str((x1+x2)//2),str((y1+y2)//2));time.sleep(.5)
+        # An asynchronous redraw may move an otherwise valid control. Re-find
+        # a bounded number of times, but never tap stale coordinates.
+        for _ in range(3):
+            node=reveal(text,action=not editable,editable=editable)
+            before=rect(node);fresh=xml()
+            target=exact_editable(fresh,text,width,height,dpi) if editable else find_control(fresh,text,width,height,'exact',True,round(dpi*48/160))
+            if target is None or rect(target)!=before:continue
+            x1,y1,x2,y2=before
+            if editable and min(x2-x1,y2-y1)<round(dpi*48/160):print("PRODUCT_UI_USABILITY:EDITABLE_TARGET_LT48DP:"+EDITABLE_FIELDS[text],flush=True)
+            sh("input","tap",str((x1+x2)//2),str((y1+y2)//2));time.sleep(.5);return
+        raise AssertionError("Visible control changed before action")
+
+    def wait_selected_fixture():
+        # loadSelectedMeeting/refresh is asynchronous and temporarily hides
+        # detail text. Poll the actual visible selected record, without blindly
+        # scrolling or retrying the action. Exact source status distinguishes it
+        # from the title in the previous-meetings list.
+        deadline=time.monotonic()+20
+        for _ in range(6):
+            if time.monotonic()>deadline:break
+            if selected_fixture_ready(xml(),width,height):return
+            time.sleep(.4)
+        raise AssertionError("Selected fixture did not become visible")
 
     def type_text(field,value):
         require((field,value) in {('Add agent display name','FixtureAgent'),('HTTPS server origin (optional)',FIXTURE_ORIGIN),('Writer token (never displayed or sent except to this server)','synthetic-fixture-only')},"Unexpected fixture field")
@@ -683,16 +725,26 @@ def main():
         subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],
                        input=json.dumps(fixture()).encode(),check=True,timeout=15)
         tap("Refresh local meetings");reveal("Synthetic prior meeting")
-        advance("HISTORY_DETAIL");tap("Open meeting: Synthetic prior meeting")
-        reveal("Finished local record","contains");reveal("Evidence 1–10 of 12","contains");reveal("\nSynthetic note 1","suffix")
-        tap("Next evidence page");reveal("Evidence 11–12 of 12","contains");reveal("\nSynthetic note 12","suffix")
-        tap("Previous evidence page");reveal("Evidence 1–10 of 12","contains")
-        tap("Refresh selected meeting");reveal("Evidence 1–10 of 12","contains")
-        reveal("Unavailable — no verified transcript for this legacy record.","contains")
-        require(reveal("Send to agent").get("enabled")=="false","Unverified send enabled")
-        tap("Back to previous meetings");reveal("Synthetic prior meeting")
-        tap("Open meeting: Synthetic prior meeting");reveal("Finished local record","contains")
-        tap("Meetings");reveal("Synthetic prior meeting")
+        advance("HISTORY_DETAIL")
+        with history_detail_step("OPEN"):tap("Open meeting: Synthetic prior meeting")
+        with history_detail_step("READY"):wait_selected_fixture()
+        with history_detail_step("PAGE_ONE"):reveal("Evidence 1–10 of 12","contains")
+        with history_detail_step("NOTE_ONE"):reveal(fixture_note_label(1),"normalized")
+        with history_detail_step("NEXT_PAGE"):
+            tap("Next evidence page");reveal("Evidence 11–12 of 12","contains")
+        with history_detail_step("NOTE_TWELVE"):reveal(fixture_note_label(12),"normalized")
+        with history_detail_step("PREVIOUS_PAGE"):
+            tap("Previous evidence page");reveal("Evidence 1–10 of 12","contains")
+        with history_detail_step("REFRESH"):
+            tap("Refresh selected meeting");wait_selected_fixture();reveal("Evidence 1–10 of 12","contains")
+        with history_detail_step("TRANSCRIPT"):reveal("Unavailable — no verified transcript for this legacy record.","contains")
+        with history_detail_step("AGENT_DISABLED"):require(reveal("Send to agent").get("enabled")=="false","Unverified send enabled")
+        with history_detail_step("BACK"):
+            tap("Back to previous meetings");reveal("Synthetic prior meeting")
+        with history_detail_step("REOPEN"):
+            tap("Open meeting: Synthetic prior meeting");wait_selected_fixture()
+        with history_detail_step("LIST_RETURN"):
+            tap("Meetings");reveal("Synthetic prior meeting")
         offline("after selected history")
         advance("SETTINGS_AGENT");tap("Settings · Agents");type_text("Add agent display name","FixtureAgent")
         tap("Add named agent");tap("Preferred agent");tap("FixtureAgent")

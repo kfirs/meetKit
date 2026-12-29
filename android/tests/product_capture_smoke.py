@@ -178,6 +178,92 @@ def appops(raw):
 PERMISSION_MISSING_CODES={"PERMISSION_RECORD_MISSING","PERMISSION_NOTIFY_MISSING","PERMISSION_BOTH_MISSING"}
 PERMISSION_READ_ATTEMPTS=8
 
+# Own product UI strings only; never expose actual XML or arbitrary details.
+CAPTURE_UI_CODES={
+    "Microphone recording":"RECORDING",
+    "Microphone status unconfirmed · Pause available":"UNCONFIRMED",
+    "Interrupted · review local evidence":"INTERRUPTED",
+    "Capture status unavailable":"UNAVAILABLE",
+}
+CAPTURE_FAILURE_CODES={
+    "Capture interrupted. Review the retained local files; no automatic upload.":"INTERRUPTED",
+    "Recorder input interrupted. Local evidence will be retained for review.":"INPUT_INTERRUPTED",
+    "Foreground recording gesture unavailable; microphone did not start.":"GESTURE_UNAVAILABLE",
+    "Microphone start unavailable; recording did not start.":"START_UNAVAILABLE",
+    "Previous microphone release unconfirmed. Pause to retry; new recording is blocked.":"PREVIOUS_RELEASE",
+    "Previous microphone release unconfirmed. Pause to retry.":"PREVIOUS_RELEASE",
+    "Microphone release unconfirmed. Pause again; local files retained.":"RELEASE_UNCONFIRMED",
+    "Microphone release unconfirmed. Pause to retry; new recording blocked.":"RELEASE_UNCONFIRMED",
+}
+def capture_ui_evidence(tree):
+    nodes=[]
+    for n in tree.iter("node"):
+        if n.get("package")!=PACKAGE or n.get("class")!="android.widget.TextView" or n.get("visible-to-user")=="false":continue
+        lines=n.get("text","").splitlines()
+        if lines and lines[0] in CAPTURE_UI_CODES:nodes.append(lines)
+    if len(nodes)!=1:return ("AMBIGUOUS" if nodes else "UNKNOWN","UNKNOWN",False)
+    lines=nodes[0];kind=CAPTURE_UI_CODES[lines[0]]
+    failure="NONE" if len(lines)==2 else CAPTURE_FAILURE_CODES.get(lines[-1],"UNKNOWN") if len(lines)>2 else "UNKNOWN"
+    preparing=kind=="UNCONFIRMED" and lines==["Microphone status unconfirmed · Pause available","STARTING • "+TITLE+" • 0 saved items"]
+    return kind,failure,preparing
+
+def startup_journal_evidence(meeting,data):
+    if not valid_id(meeting) or not isinstance(data,bytes) or not 0<len(data)<=MAX_MANIFEST:return "INVALID"
+    try:j=json.loads(data)
+    except (ValueError,UnicodeError):return "INVALID"
+    if not isinstance(j,dict) or j.get("meeting_id")!=meeting or j.get("title")!=TITLE or j.get("consent") is not True or j.get("automatic_upload") is not False or j.get("endpoint") or j.get("token_key") or j.get("open_photo") or j.get("recovery_required"):return "INVALID"
+    state=j.get("state")
+    if state=="interrupted":return "INTERRUPTED"
+    if state not in {"starting","recording"}:return "OTHER"
+    if j.get("items")!=[]:return "OTHER"
+    if "open_segment" not in j:return "STARTING_NO_SEGMENT" if state=="starting" else "INVALID"
+    segment=j.get("open_segment")
+    if not isinstance(segment,dict) or not valid_id(segment.get("id")) or segment.get("filename")!=segment["id"]+".m4a" or not isinstance(segment.get("captured_at"),str) or not segment["captured_at"]:return "INVALID"
+    return "STARTING_OPEN" if state=="starting" else "RECORDING_OPEN"
+
+def wait_preparing_ui(initial,read_ui,read_journal,read_notice,clock=time.monotonic,sleep=time.sleep):
+    """No actions during the documented exact preparatory state; <=10s target."""
+    deadline=clock()+10
+    evidence=initial
+    for attempt in range(5):
+        require(clock()<deadline,"UI_UNCONFIRMED_TIMEOUT")
+        kind,failure,preparing=evidence
+        if kind=="RECORDING" and failure=="NONE":return
+        require(kind=="UNCONFIRMED","UI_"+kind)
+        require(preparing and failure=="NONE","UI_UNCONFIRMED_TERMINAL")
+        require(read_journal()=="STARTING_OPEN","UI_UNCONFIRMED_JOURNAL")
+        require(read_notice() is True,"UI_UNCONFIRMED_NOTIFICATION")
+        require(clock()<deadline and attempt<4,"UI_UNCONFIRMED_TIMEOUT")
+        sleep(.3)
+        require(clock()<deadline,"UI_UNCONFIRMED_TIMEOUT")
+        evidence=read_ui()
+    raise Hold("UI_UNCONFIRMED_TIMEOUT")
+
+def wait_recording_journal(read,clock=time.monotonic,sleep=time.sleep):
+    deadline=clock()+5
+    for attempt in range(5):
+        evidence=read()
+        require(clock()<deadline,"RECORDING_JOURNAL_TIMEOUT")
+        if evidence=="RECORDING_OPEN":return
+        require(evidence=="STARTING_OPEN","RECORDING_JOURNAL_"+evidence)
+        require(attempt<4,"RECORDING_JOURNAL_TIMEOUT")
+        sleep(.25)
+    raise Hold("RECORDING_JOURNAL_TIMEOUT")
+
+def wait_finished_notification(verify_sealed,read_op,read_notice,clock=time.monotonic,sleep=time.sleep):
+    """After affirmative stop, never repeat Finish or accept uncertain release."""
+    deadline=clock()+5
+    for attempt in range(5):
+        verify_sealed()
+        require(read_op() is False,"FINISH_APPOPS_UNCONFIRMED")
+        visible=read_notice()
+        require(clock()<deadline,"FINISH_NOTIFICATION_TIMEOUT")
+        if visible is False:return
+        require(visible is True,"FINISH_NOTIFICATION_UNKNOWN")
+        require(attempt<4,"FINISH_NOTIFICATION_TIMEOUT")
+        sleep(.3)
+    raise Hold("FINISH_NOTIFICATION_TIMEOUT")
+
 def permissions(raw,*,expect_denied=False):
     """Explicit package-manager booleans, never infer denial from absence."""
     require(isinstance(raw,str),"PERMISSION_EVIDENCE_FORMAT")
@@ -411,12 +497,12 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--virtual-silence-host-mic-disabled",action="store_true",required=True)
     a=parser.parse_args()
-    stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set()
+    stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set();observed_start_id=""
     def adb(*args,timeout=8):return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
-    def dump():
-        sh("uiautomator","dump","/data/local/tmp/meetkit-product-capture.xml",timeout=8)
-        data=adb("exec-out","cat","/data/local/tmp/meetkit-product-capture.xml",timeout=5)
+    def dump(timeout=8):
+        sh("uiautomator","dump","/data/local/tmp/meetkit-product-capture.xml",timeout=timeout)
+        data=adb("exec-out","cat","/data/local/tmp/meetkit-product-capture.xml",timeout=min(timeout,5))
         require(0<len(data)<=2*1024*1024,"UI_DUMP_LIMIT")
         try:return ET.fromstring(data)
         except ET.ParseError:raise Hold("UI_DUMP_INVALID")
@@ -506,16 +592,63 @@ def main():
         for _ in range(5):
             tree=dump()
             if not scroll(tree,True):break
+    def read_startup_journal(expected=None):
+        try:
+            ids=sh("run-as",PACKAGE,"ls","-1","files/meetings",timeout=2).splitlines()
+            if len(ids)!=1 or not valid_id(ids[0]) or expected is not None and ids[0]!=expected:return "UNAVAILABLE"
+            data=adb("exec-out","run-as",PACKAGE,"head","-c",str(MAX_MANIFEST+1),"files/meetings/"+ids[0]+"/meeting.json",timeout=2)
+            return startup_journal_evidence(ids[0],data)
+        except Hold:return "UNAVAILABLE"
+    def startup_notice():
+        try:return notification_present(sh("cmd","notification","list",timeout=2))
+        except Hold:return None
+    def diagnose_status(evidence):
+        kind,failure,_=evidence
+        def marker(name,value):print("PRODUCT_CAPTURE_HOLD:"+stage+":DIAG_"+name+"_"+value,flush=True)
+        marker("UI",kind);marker("FAILURE",failure)
+        try:activity=op();marker("APPOPS","ACTIVE" if activity is True else "INACTIVE" if activity is False else "UNKNOWN")
+        except Hold:marker("APPOPS","UNKNOWN")
+        visible=startup_notice()
+        marker("NOTIFICATION","PRESENT" if visible is True else "ABSENT" if visible is False else "UNKNOWN")
+        marker("JOURNAL",read_startup_journal())
+        try:
+            raw=sh("dumpsys","activity","services",PACKAGE,timeout=2)
+            active=re.findall(r"ServiceRecord\{[^}\r\n]*\bu0 "+re.escape(PACKAGE)+r"/(?:\.CaptureService|"+re.escape(PACKAGE)+r"\.CaptureService)(?:[ \t]|\})",raw)
+            marker("SERVICE","PRESENT" if active else "ABSENT" if no_service(raw) else "UNKNOWN")
+        except Hold:marker("SERVICE","UNKNOWN")
     def wait_status(label,seconds=45):
-        tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
-        if status(tree,label):return
+        nonlocal observed_start_id
+        def get_tree():
+            tree=dump();require(focus()==PACKAGE,"UI_FOCUS");return tree
+        def inspect(tree):
+            nonlocal observed_start_id
+            evidence=capture_ui_evidence(tree)
+            if evidence[0] in {"UNCONFIRMED","INTERRUPTED","UNAVAILABLE","AMBIGUOUS"}:
+                if label=="Microphone recording" and stage=="ACTIVE" and evidence[0]=="UNCONFIRMED":
+                    latest=[evidence]
+                    def read_ui():
+                        fresh=dump(timeout=3);require(focus_package(sh("dumpsys","window",timeout=2))==PACKAGE,"UI_FOCUS")
+                        latest[0]=capture_ui_evidence(fresh);return latest[0]
+                    try:
+                        observed_start_id=selected_meeting()
+                        wait_preparing_ui(evidence,read_ui,lambda:read_startup_journal(observed_start_id),startup_notice)
+                        return True
+                    except Hold:
+                        diagnose_status(latest[0]);raise
+                diagnose_status(evidence);raise Hold("UI_"+evidence[0])
+            if label=="Microphone recording" and evidence[0]=="RECORDING":
+                if evidence[1]!="NONE":diagnose_status(evidence);raise Hold("UI_RECORDING_FAILURE")
+                return True
+            return status(tree,label)
+        tree=get_tree()
+        if inspect(tree):return
         top()
         deadline=time.monotonic()+seconds
         while time.monotonic()<deadline:
-            tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
-            if status(tree,label):return
-            if any(status(tree,bad) for bad in ("Microphone status unconfirmed · Pause available","Interrupted · review local evidence","Capture status unavailable")):raise Hold("UI_INTERRUPTED")
+            tree=get_tree()
+            if inspect(tree):return
             time.sleep(.3)
+        if stage=="ACTIVE":diagnose_status(capture_ui_evidence(tree))
         raise Hold("STATUS_TIMEOUT")
     def wait_op(expected,seconds=20):
         deadline=time.monotonic()+seconds
@@ -611,7 +744,8 @@ def main():
         stage_pass()
         stage_begin("ACTIVE")
         wait_status("Microphone recording");assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
-        meeting=selected_meeting();stage_pass()
+        meeting=selected_meeting();require(not observed_start_id or observed_start_id==meeting,"START_JOURNAL_OWNER_CHANGED")
+        wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);stage_pass()
         stage_begin("NOTE")
         type_fixture("Quick note",NOTE);tap("Save note");tap("Mark important moment");assert_op(True)
         stage_pass()
@@ -643,7 +777,8 @@ def main():
         assert_offline();second_start=tap("Resume recording");wait_status("Microphone recording");assert_op(True);notice(True);second_active=time.monotonic();stage_pass()
         time.sleep(10)
         stage_begin("FINISH");assert_op(True);second_last=time.monotonic();tap("Finish meeting")
-        second_release=wait_op(False);wait_status("Microphone not observed");notice(False);stage_pass()
+        second_release=wait_op(False);wait_status("Microphone not observed")
+        wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2),op,startup_notice);stage_pass()
         stage_begin("SEALED")
         stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2)
         assert_offline();stage_pass()
