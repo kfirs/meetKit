@@ -1,6 +1,9 @@
 """Private local reference API. Run one worker; use TLS and production storage before hosted use."""
 from __future__ import annotations
-import hashlib, hmac, json, os, tempfile, threading
+import hashlib, hmac, json, os, tempfile, fcntl
+from starlette.concurrency import run_in_threadpool
+from .storage import exclusive, file_signature
+from .media import validate_media, InvalidMedia, MediaUnavailable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -16,7 +19,6 @@ MEDIA_TYPES = {
     "audio": {"audio/mp4", "audio/mpeg", "audio/wav", "audio/webm", "audio/aac", "audio/x-m4a", "audio/mp4a-latm"},
     "photo": {"image/jpeg", "image/png", "image/webp"},
 }
-LOCK = threading.RLock()
 app = FastAPI(title="inPersonMeetKit private transport", docs_url=None, redoc_url=None, openapi_url=None)
 def utc_now(): return datetime.now(timezone.utc).isoformat()
 def root():
@@ -24,6 +26,11 @@ def root():
     p.mkdir(parents=True, exist_ok=True, mode=0o700)
     return p
 def meeting(mid: UUID): return root() / str(mid)
+def metadata_lock(mid): return exclusive(root(), str(mid) + ".meta")
+def job_lease(mid): return exclusive(root(), str(mid) + ".job", blocking=False)
+def tombstone(mid): return root() / ".deleted" / str(mid)
+def require_live(mid):
+    if tombstone(mid).exists(): raise HTTPException(410, "meeting deleted")
 def load(path: Path):
     try: return json.loads(path.read_text())
     except FileNotFoundError: raise HTTPException(404, "not found")
@@ -35,6 +42,9 @@ def atomic_json(path: Path, data):
             json.dump(data, f, ensure_ascii=False, sort_keys=True)
             f.flush(); os.fsync(f.fileno())
         os.replace(tmp, path)
+        directory_fd=os.open(path.parent,os.O_RDONLY | os.O_DIRECTORY)
+        try: os.fsync(directory_fd)
+        finally: os.close(directory_fd)
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
 def token_hash(token: str): return hashlib.sha256(token.encode()).hexdigest()
@@ -46,9 +56,11 @@ def writer(authorization: str | None = Header(None)):
     expected = os.environ.get("MEETKIT_WRITER_SHA256", "")
     if len(expected)!=64 or not hmac.compare_digest(auth_hash(authorization), expected):
         raise HTTPException(403,"access denied")
-def reader(mid: UUID, authorization: str | None = Header(None)):
-    candidate=auth_hash(authorization)
-    grants=load_grants()
+def reader(authorization: str | None = Header(None)):
+    return auth_hash(authorization)
+def require_reader(mid, candidate):
+    with exclusive(root(), "grants"):
+        grants=load_grants()
     for hashed, scope in grants.items():
         if hmac.compare_digest(candidate, hashed) and str(mid) in scope:
             return
@@ -65,9 +77,19 @@ def grant_default_agent(mid: UUID):
     if not key: return
     if len(key)!=64 or any(c not in "0123456789abcdef" for c in key):
         raise HTTPException(503,"agent grant configuration invalid")
-    grants=load_grants(); ids=grants.setdefault(key,[])
-    if str(mid) not in ids:
-        ids.append(str(mid)); atomic_json(grant_path(),grants)
+    with exclusive(root(), "grants"):
+        grants=load_grants(); ids=grants.setdefault(key,[])
+        if str(mid) not in ids:
+            ids.append(str(mid)); atomic_json(grant_path(),grants)
+def notification_binding():
+    # Bind the optional SMTP route and agent identity at queue time; no
+    # recipient address or credential is included in API responses/events.
+    key=os.environ.get("MEETKIT_DEFAULT_AGENT_SHA256")
+    if not key: return None
+    return token_hash(json.dumps([key,os.environ.get("MEETKIT_NOTIFY_EMAIL",""),
+                                  os.environ.get("MEETKIT_NOTIFY_FROM",""),os.environ.get("MEETKIT_SMTP_HOST",""),
+                                  os.environ.get("MEETKIT_SMTP_PORT","465")],separators=(",",":")))
+def public_state(st): return {k:v for k,v in st.items() if k not in {"claim","route_binding"}}
 def no_cache(response):
     response.headers["Cache-Control"]="private, no-store"
     response.headers["X-Content-Type-Options"]="nosniff"
@@ -133,7 +155,8 @@ def health(): return {"status":"ok"}
 def create(m: Manifest):
     payload=m.model_dump(mode="json")
     p=meeting(m.meeting_id)
-    with LOCK:
+    with metadata_lock(m.meeting_id):
+        require_live(m.meeting_id)
         if (p/"manifest.json").exists():
             if manifest(m.meeting_id)!=payload: raise HTTPException(409,"manifest conflict")
             if not (p/"state.json").exists():
@@ -144,77 +167,214 @@ def create(m: Manifest):
     from fastapi.responses import JSONResponse
     return JSONResponse({"meeting_id":str(m.meeting_id),"state":"uploading"},status_code=201)
 
+def receipt_path(mid, iid): return meeting(mid) / "verified" / str(iid)
+
+def validated_blob(mid, iid, expected):
+    target=objpath(mid,iid)
+    sig=file_signature(target)
+    if sig is None or sig[2] != expected["size_bytes"]: return False
+    try: receipt=load(receipt_path(mid,iid))
+    except HTTPException: return False
+    return receipt == {"signature":sig, "sha256":expected["sha256"], "mime":expected["mime"], "validation_version":1}
+
+def write_receipt(mid,iid,expected):
+    atomic_json(receipt_path(mid,iid),{"signature":file_signature(objpath(mid,iid)),
+                "sha256":expected["sha256"],"mime":expected["mime"],"validation_version":1})
+
+def verify_format(path, mime):
+    try: validate_media(path,mime)
+    except InvalidMedia: raise HTTPException(415,"invalid media contents")
+    except MediaUnavailable: raise HTTPException(503,"media validator unavailable")
+
+def prepare_upload(mid,iid,mime):
+    with metadata_lock(mid):
+        require_live(mid)
+        expected=item_info(mid,iid)
+        if mime!=expected["mime"]: raise HTTPException(415,"media type mismatch")
+        if validated_blob(mid,iid,expected): return expected,True
+        if state(mid)["state"]!="uploading": raise HTTPException(409,"meeting closed")
+    return expected,False
+
+def finalize_upload(mid,iid,expected,tmp):
+    with metadata_lock(mid):
+        require_live(mid)
+        if validated_blob(mid,iid,expected): return True
+        if state(mid)["state"]!="uploading": raise HTTPException(409,"meeting closed")
+        target=objpath(mid,iid)
+        target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        os.replace(tmp,target)
+        directory_fd=os.open(target.parent,os.O_RDONLY | os.O_DIRECTORY)
+        try: os.fsync(directory_fd)
+        finally: os.close(directory_fd)
+        write_receipt(mid,iid,expected)
+        return False
+
+def staging_directory(mid): return root()/".uploads"/str(mid)
+def cleanup_staging(mid):
+    # Reclaim abandoned staging files only. Each active upload owns a kernel
+    # lock on its temporary inode until validation/commit completes.
+    directory=staging_directory(mid)
+    if not directory.exists(): return
+    for path in directory.iterdir():
+        try: fd=os.open(path,os.O_RDONLY)
+        except FileNotFoundError: continue
+        try:
+            try: fcntl.flock(fd,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError: continue
+            path.unlink(missing_ok=True)
+        finally: os.close(fd)
+
+def staging_file(mid):
+    # Never create paths for a tombstoned meeting, including the staging area.
+    with metadata_lock(mid):
+        require_live(mid)
+        directory=staging_directory(mid)
+        directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+        cleanup_staging(mid)
+        fd,tmp=tempfile.mkstemp(dir=directory)
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        return fd,tmp
+
 @app.put("/v1/meetings/{mid}/items/{iid}",dependencies=[Depends(writer)])
 async def upload(mid: UUID, iid: UUID, request: Request):
-    expected=item_info(mid,iid)
-    target=objpath(mid,iid)
-    if request.headers.get("content-type","").split(";")[0].strip().lower()!=expected["mime"]:
-        raise HTTPException(415,"media type mismatch")
-    if exact_blob(target,expected): return {"stored":True,"idempotent":True}
-    if state(mid)["state"]!="uploading": raise HTTPException(409,"meeting closed")
-    target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    fd,tmp=tempfile.mkstemp(dir=target.parent)
+    mime=request.headers.get("content-type","").split(";")[0].strip().lower()
+    expected,already=await run_in_threadpool(prepare_upload,mid,iid,mime)
+    if already: return {"stored":True,"idempotent":True}
+    fd,tmp=await run_in_threadpool(staging_file,mid)
     digest=hashlib.sha256(); length=0
+    def persist(f,chunk):
+        digest.update(chunk); f.write(chunk)
+    def sync(f):
+        f.flush(); os.fsync(f.fileno())
     try:
-        with os.fdopen(fd,"wb") as f:
+        with os.fdopen(os.dup(fd),"wb") as f:
             async for chunk in request.stream():
                 length+=len(chunk)
                 if length>expected["size_bytes"]: raise HTTPException(413,"size mismatch")
-                digest.update(chunk); f.write(chunk)
-            f.flush(); os.fsync(f.fileno())
+                await run_in_threadpool(persist,f,chunk)
+            await run_in_threadpool(sync,f)
         if length!=expected["size_bytes"] or not hmac.compare_digest(digest.hexdigest(),expected["sha256"]):
             raise HTTPException(422,"integrity mismatch")
-        with LOCK:
-            if state(mid)["state"]!="uploading":
-                if exact_blob(target,expected): return {"stored":True,"idempotent":True}
-                raise HTTPException(409,"meeting closed")
-            os.replace(tmp,target)
-        return {"stored":True,"idempotent":False}
+        try:
+            await run_in_threadpool(verify_format,Path(tmp),mime)
+        except HTTPException:
+            # Deletion may have unlinked an open staging inode mid-stream.
+            # Report deletion rather than a misleading media failure.
+            await run_in_threadpool(require_live,mid)
+            raise
+        already=await run_in_threadpool(finalize_upload,mid,iid,expected,tmp)
+        return {"stored":True,"idempotent":already}
     finally:
-        if os.path.exists(tmp): os.unlink(tmp)
+        Path(tmp).unlink(missing_ok=True)
+        os.close(fd)
+
+def verify_legacy(mid, expected):
+    # Recover a valid object left by prior software or a crash between atomic
+    # object replacement and the receipt write. Hash and probe without lock.
+    iid=UUID(expected["id"]); path=objpath(mid,iid)
+    sig=file_signature(path)
+    if sig is None or sig[2]!=expected["size_bytes"]: return
+    try:
+        if not exact_blob(path,expected): return
+        verify_format(path,expected["mime"])
+    except FileNotFoundError: return
+    except HTTPException as exc:
+        if exc.status_code==503: raise
+        return
+    with metadata_lock(mid):
+        require_live(mid)
+        if state(mid)["state"]=="uploading" and file_signature(path)==sig:
+            write_receipt(mid,iid,expected)
 
 @app.post("/v1/meetings/{mid}/complete",dependencies=[Depends(writer)])
 def complete(mid: UUID):
-    with LOCK:
+    with metadata_lock(mid):
+        require_live(mid)
+        current=state(mid)
+        if current["state"]!="uploading":
+            return {"meeting_id":str(mid),"state":current["state"]}
+        media=[x for x in manifest(mid)["items"] if x["kind"] in MEDIA_KINDS]
+        legacy=[x for x in media if not validated_blob(mid,UUID(x["id"]),x)]
+    for x in legacy: verify_legacy(mid,x)
+    with metadata_lock(mid):
+        require_live(mid)
         current=state(mid)
         if current["state"]=="uploading":
-            missing=[x["id"] for x in manifest(mid)["items"] if x["kind"] in MEDIA_KINDS and not exact_blob(objpath(mid,UUID(x["id"])),x)]
+            missing=[x["id"] for x in media if not validated_blob(mid,UUID(x["id"]),x)]
             if missing: raise HTTPException(409,{"missing":missing})
             grant_default_agent(mid)
-            current={"state":"queued","updated_at":utc_now()}
+            current={"state":"queued","updated_at":utc_now(),"route_binding":notification_binding()}
             atomic_json(meeting(mid)/"state.json",current)
+            cleanup_staging(mid)
         return {"meeting_id":str(mid),"state":current["state"]}
 
-@app.get("/v1/meetings/{mid}", dependencies=[Depends(reader)])
-def get_meeting(mid: UUID):
-    st=state(mid)
-    if st["state"]=="uploading": raise HTTPException(409,"not ready")
-    return {"manifest":manifest(mid),"status":st}
+@app.get("/v1/meetings/{mid}")
+def get_meeting(mid: UUID, candidate=Depends(reader)):
+    require_reader(mid,candidate) # deny before creating any per-meeting lock
+    with metadata_lock(mid):
+        require_reader(mid,candidate)
+        require_live(mid)
+        st=state(mid)
+        if st["state"]=="uploading": raise HTTPException(409,"not ready")
+        result={"manifest":manifest(mid),"status":public_state(st)}
+        marker=meeting(mid)/"notification.json"
+        if marker.exists():
+            notification=load(marker)
+            result["notification"]={k:notification[k] for k in ("state","event_id","attempts","updated_at") if k in notification}
+        return result
 
-@app.get("/v1/meetings/{mid}/report", dependencies=[Depends(reader)])
-def get_report(mid: UUID):
-    if state(mid)["state"]!="ready": raise HTTPException(409,"report not ready")
-    return load(meeting(mid)/"report.json")
+@app.get("/v1/meetings/{mid}/report")
+def get_report(mid: UUID,candidate=Depends(reader)):
+    require_reader(mid,candidate) # deny before creating any per-meeting lock
+    with metadata_lock(mid):
+        require_reader(mid,candidate)
+        require_live(mid)
+        if state(mid)["state"]!="ready": raise HTTPException(409,"report not ready")
+        return load(meeting(mid)/"report.json")
 
-@app.get("/v1/meetings/{mid}/items/{iid}", dependencies=[Depends(reader)])
-def get_item(mid: UUID,iid: UUID):
-    if state(mid)["state"]=="uploading": raise HTTPException(409,"not ready")
-    info=item_info(mid,iid); p=objpath(mid,iid)
-    if not p.is_file(): raise HTTPException(404,"not found")
-    return FileResponse(p,media_type=info["mime"],filename=info["filename"])
+class PinnedFileResponse(FileResponse):
+    def __init__(self,fd,**kwargs):
+        self.fd=fd
+        super().__init__(f"/proc/self/fd/{fd}",**kwargs)
+    async def __call__(self,scope,receive,send):
+        try: await super().__call__(scope,receive,send)
+        finally: os.close(self.fd)
+
+@app.get("/v1/meetings/{mid}/items/{iid}")
+def get_item(mid: UUID,iid: UUID,candidate=Depends(reader)):
+    require_reader(mid,candidate) # deny before creating any per-meeting lock
+    with metadata_lock(mid):
+        require_reader(mid,candidate)
+        require_live(mid)
+        if state(mid)["state"]=="uploading": raise HTTPException(409,"not ready")
+        info=item_info(mid,iid); p=objpath(mid,iid)
+        if not p.is_file(): raise HTTPException(404,"not found")
+        # Pin the already-authorized inode so concurrent deletion cannot
+        # redirect the response. New requests fail once grants are revoked.
+        fd=os.open(p,os.O_RDONLY)
+        try:
+            return PinnedFileResponse(fd,stat_result=os.fstat(fd),
+                                      media_type=info["mime"],filename=info["filename"])
+        except BaseException:
+            os.close(fd); raise
 
 @app.delete("/v1/meetings/{mid}",dependencies=[Depends(writer)])
 def delete_meeting(mid: UUID):
-    # Owner's deliberate DELETE is distinct from automatic delivery.
     import shutil
-    with LOCK:
-        p=meeting(mid)
-        if not p.exists(): raise HTTPException(404,"not found")
-        if state(mid)["state"]=="processing": raise HTTPException(409,"processing")
-        shutil.rmtree(p)
-        grants=load_grants()
-        if any(str(mid) in ids for ids in grants.values()):
-            for hashed,ids in list(grants.items()):
-                grants[hashed]=[i for i in ids if i!=str(mid)]
-            atomic_json(grant_path(),grants)
+    with job_lease(mid) as acquired:
+        if not acquired: raise HTTPException(409,"processing or notifying")
+        with metadata_lock(mid):
+            p=meeting(mid)
+            if not p.exists() and not tombstone(mid).exists(): raise HTTPException(404,"not found")
+            # Journal deletion first; a crash leaves the UUID closed to new writes.
+            atomic_json(tombstone(mid),{"deleted_at":utc_now()})
+            with exclusive(root(),"grants"):
+                grants=load_grants()
+                if any(str(mid) in ids for ids in grants.values()):
+                    for hashed,ids in list(grants.items()):
+                        grants[hashed]=[i for i in ids if i!=str(mid)]
+                    atomic_json(grant_path(),grants)
+            if p.exists(): shutil.rmtree(p)
+            staging=staging_directory(mid)
+            if staging.exists(): shutil.rmtree(staging)
     return {"deleted":True}

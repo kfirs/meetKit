@@ -1,0 +1,351 @@
+{
+  "baseline": {
+    "first": {
+      "large": [
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 69.71502099997906,
+          "create_ms": 5.197643999963475,
+          "delete_ms": 6.532587000037893,
+          "duplicate_ms": 74.09929499999635,
+          "fixture_processing_ms": 2.043496999931449,
+          "journey_ms": 637.0788720000746,
+          "partial_ms": 214.04663399994206,
+          "report_ms": 7.626566999988427,
+          "seconds": 600,
+          "upload_ms": 253.75974400003543
+        },
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 48.58612800001083,
+          "create_ms": 5.94051699999909,
+          "delete_ms": 7.229110000025685,
+          "duplicate_ms": 60.33239999999296,
+          "fixture_processing_ms": 1.6641099999787912,
+          "journey_ms": 557.5087009999606,
+          "partial_ms": 149.22475099990606,
+          "report_ms": 4.815076999989287,
+          "seconds": 600,
+          "upload_ms": 275.14204099998096
+        },
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 63.385832999983904,
+          "create_ms": 8.780574999946111,
+          "delete_ms": 5.890088000001015,
+          "duplicate_ms": 70.73837200005073,
+          "fixture_processing_ms": 0.7064400000444948,
+          "journey_ms": 440.7578120000153,
+          "partial_ms": 89.24597500003983,
+          "report_ms": 4.727994999939256,
+          "seconds": 600,
+          "upload_ms": 194.3447549999746
+        }
+      ],
+      "small": [
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 3.2234190000508534,
+          "create_ms": 3.880545000015445,
+          "delete_ms": 2.675106999959098,
+          "duplicate_ms": 3.8667239999767844,
+          "fixture_processing_ms": 1.344277999919541,
+          "journey_ms": 26.992945000074542,
+          "partial_ms": 2.487685000005513,
+          "report_ms": 3.742675000012241,
+          "seconds": 1,
+          "upload_ms": 3.4520380000913065
+        },
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 4.417352000018582,
+          "create_ms": 3.8529869999592847,
+          "delete_ms": 3.6027909999347685,
+          "duplicate_ms": 2.696648000096502,
+          "fixture_processing_ms": 0.621405000060804,
+          "journey_ms": 30.5600650000315,
+          "partial_ms": 3.9701220000551984,
+          "report_ms": 5.257605999986481,
+          "seconds": 1,
+          "upload_ms": 4.0848080000159825
+        },
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 6.930987000032474,
+          "create_ms": 1.8307560000039302,
+          "delete_ms": 2.836161000004722,
+          "duplicate_ms": 3.297253000027922,
+          "fixture_processing_ms": 1.8683759999476024,
+          "journey_ms": 37.16267599997991,
+          "partial_ms": 4.76714300009462,
+          "report_ms": 5.725338000047486,
+          "seconds": 1,
+          "upload_ms": 4.098547000012331
+        }
+      ]
+    },
+    "second": {
+      "large": [
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 47.49205699999948,
+          "create_ms": 3.0711879999216762,
+          "delete_ms": 5.469258000061927,
+          "duplicate_ms": 56.350450000081764,
+          "fixture_processing_ms": 1.9033370000443028,
+          "journey_ms": 392.2754339999983,
+          "partial_ms": 104.74011600001631,
+          "report_ms": 2.384430999995857,
+          "seconds": 600,
+          "upload_ms": 169.17053099996338
+        },
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 45.7269159999214,
+          "create_ms": 3.569688999959908,
+          "delete_ms": 3.904376000036791,
+          "duplicate_ms": 114.44407500005127,
+          "fixture_processing_ms": 1.228407999974479,
+          "journey_ms": 400.3277770000295,
+          "partial_ms": 84.42094099996211,
+          "report_ms": 3.71912599996449,
+          "seconds": 600,
+          "upload_ms": 140.43073799996364
+        },
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 61.79523000002973,
+          "create_ms": 4.982390000009218,
+          "delete_ms": 3.70863399996324,
+          "duplicate_ms": 119.14361599997392,
+          "fixture_processing_ms": 0.7682080000677161,
+          "journey_ms": 476.2630810000701,
+          "partial_ms": 144.509137,
+          "report_ms": 5.279703000041991,
+          "seconds": 600,
+          "upload_ms": 133.30736399996113
+        }
+      ],
+      "small": [
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 2.277884000022823,
+          "create_ms": 7.655897000063305,
+          "delete_ms": 2.039864999915153,
+          "duplicate_ms": 2.941663999990851,
+          "fixture_processing_ms": 0.6050490000006903,
+          "journey_ms": 32.37039700002242,
+          "partial_ms": 2.219400999933896,
+          "report_ms": 5.890938999982609,
+          "seconds": 1,
+          "upload_ms": 4.819886000063889
+        },
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 2.5381399999560017,
+          "create_ms": 2.7291079999258727,
+          "delete_ms": 3.808420000041224,
+          "duplicate_ms": 3.16795000003367,
+          "fixture_processing_ms": 0.6438500000740532,
+          "journey_ms": 26.666490000025078,
+          "partial_ms": 2.47626999998829,
+          "report_ms": 3.6364090000233773,
+          "seconds": 1,
+          "upload_ms": 5.5574719999640365
+        },
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 2.2881019999658747,
+          "create_ms": 2.043275000005451,
+          "delete_ms": 1.7644220000647692,
+          "duplicate_ms": 2.8144980000206488,
+          "fixture_processing_ms": 1.4465519999475873,
+          "journey_ms": 24.403303999974923,
+          "partial_ms": 4.866234000019176,
+          "report_ms": 4.123904999914885,
+          "seconds": 1,
+          "upload_ms": 3.46211700002641
+        }
+      ]
+    }
+  },
+  "baseline_commit": "385e1a1548fdc07ac13669f7824d434215ddbfb3",
+  "candidate": {
+    "first": {
+      "large": [
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 5.01194600008148,
+          "create_ms": 9.739561999936086,
+          "delete_ms": 6.012940000005074,
+          "duplicate_ms": 13.094882000018515,
+          "fixture_processing_ms": 1.3996729999234958,
+          "journey_ms": 375.3647800000408,
+          "partial_ms": 69.89190599995254,
+          "report_ms": 6.4509950000228855,
+          "seconds": 600,
+          "upload_ms": 259.2707750000045
+        },
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 10.037065000005896,
+          "create_ms": 3.2798400000046968,
+          "delete_ms": 5.643509000037739,
+          "duplicate_ms": 19.006000999979733,
+          "fixture_processing_ms": 1.2182309999388963,
+          "journey_ms": 407.3905459999878,
+          "partial_ms": 51.25941300002523,
+          "report_ms": 3.748034000068401,
+          "seconds": 600,
+          "upload_ms": 310.0005200000169
+        },
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 8.359540000014931,
+          "create_ms": 5.8474580000620335,
+          "delete_ms": 4.6272089999774835,
+          "duplicate_ms": 19.766310000022713,
+          "fixture_processing_ms": 2.9347479999159987,
+          "journey_ms": 427.67220799998995,
+          "partial_ms": 77.28681100002177,
+          "report_ms": 2.871330000061789,
+          "seconds": 600,
+          "upload_ms": 301.97580900005505
+        }
+      ],
+      "small": [
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 6.40470300004381,
+          "create_ms": 7.563635999986218,
+          "delete_ms": 2.4998229999937394,
+          "duplicate_ms": 7.222419999948215,
+          "fixture_processing_ms": 3.759697000077722,
+          "journey_ms": 154.63040200006617,
+          "partial_ms": 7.962593999991441,
+          "report_ms": 6.8397449999793025,
+          "seconds": 1,
+          "upload_ms": 110.61361000008674
+        },
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 25.003772999980356,
+          "create_ms": 3.9301829999658366,
+          "delete_ms": 2.881697000020722,
+          "duplicate_ms": 3.2124440000416143,
+          "fixture_processing_ms": 1.363067000056617,
+          "journey_ms": 152.10769999998774,
+          "partial_ms": 3.2548570000017207,
+          "report_ms": 2.6889990000427133,
+          "seconds": 1,
+          "upload_ms": 105.81888700005493
+        },
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 2.854263000017454,
+          "create_ms": 28.08218699999543,
+          "delete_ms": 2.4142030000575687,
+          "duplicate_ms": 2.6328059999514153,
+          "fixture_processing_ms": 1.03148699997746,
+          "journey_ms": 169.22213800000918,
+          "partial_ms": 3.659203999973215,
+          "report_ms": 2.31250199999522,
+          "seconds": 1,
+          "upload_ms": 124.33425799997622
+        }
+      ]
+    },
+    "second": {
+      "large": [
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 6.260833000055754,
+          "create_ms": 3.237365000018144,
+          "delete_ms": 4.640160000008109,
+          "duplicate_ms": 57.18258500007778,
+          "fixture_processing_ms": 2.8839909999760494,
+          "journey_ms": 409.4813789999989,
+          "partial_ms": 59.677759000010155,
+          "report_ms": 2.2132949999331686,
+          "seconds": 600,
+          "upload_ms": 269.14762400008385
+        },
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 29.611382000098274,
+          "create_ms": 2.6629409999259224,
+          "delete_ms": 11.401580999972794,
+          "duplicate_ms": 39.6792669999968,
+          "fixture_processing_ms": 1.1026829999991605,
+          "journey_ms": 364.8919070000147,
+          "partial_ms": 46.703220000040346,
+          "report_ms": 3.8922960000036255,
+          "seconds": 600,
+          "upload_ms": 224.274396999931
+        },
+        {
+          "audio_bytes": 19200044,
+          "complete_ms": 9.354721000022437,
+          "create_ms": 7.128397999963454,
+          "delete_ms": 3.5780790000217166,
+          "duplicate_ms": 17.270989000053305,
+          "fixture_processing_ms": 1.035229999956755,
+          "journey_ms": 348.2637420000856,
+          "partial_ms": 57.7526139999236,
+          "report_ms": 2.1742680000897963,
+          "seconds": 600,
+          "upload_ms": 248.3031750000464
+        }
+      ],
+      "small": [
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 7.00295499996173,
+          "create_ms": 10.023262000004252,
+          "delete_ms": 3.4849799999392417,
+          "duplicate_ms": 4.968608000012864,
+          "fixture_processing_ms": 3.407893999906264,
+          "journey_ms": 207.18104200000198,
+          "partial_ms": 5.7884410000497155,
+          "report_ms": 4.048923000027571,
+          "seconds": 1,
+          "upload_ms": 164.97801100001652
+        },
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 6.332828000040536,
+          "create_ms": 7.1354990000145335,
+          "delete_ms": 4.747579999957452,
+          "duplicate_ms": 6.810305000044536,
+          "fixture_processing_ms": 33.686352000017905,
+          "journey_ms": 198.99796400000014,
+          "partial_ms": 6.525748000058229,
+          "report_ms": 6.240036999997756,
+          "seconds": 1,
+          "upload_ms": 123.06240800000978
+        },
+        {
+          "audio_bytes": 32044,
+          "complete_ms": 6.622234000019489,
+          "create_ms": 23.76773499997853,
+          "delete_ms": 7.733377000022301,
+          "duplicate_ms": 8.212734999915483,
+          "fixture_processing_ms": 1.109734000010576,
+          "journey_ms": 210.9521859999859,
+          "partial_ms": 6.221632999995563,
+          "report_ms": 5.65869299998667,
+          "seconds": 1,
+          "upload_ms": 146.88068899999962
+        }
+      ]
+    }
+  },
+  "candidate_sources": {
+    "backend/api.py": "bb85bb01e695bdbd7f3408d13a51fb7ec2e8569de8bd9880a5864d5bcf9ca63e",
+    "backend/media.py": "1c6f841a577a464296ff01cb5648f20d2a065ab8272dd73aaaa5e5f17126285b",
+    "backend/storage.py": "715ea827c8e722a5c49d5da6faae780342ab7163e25b587a1e2fdf6b28484962",
+    "backend/worker.py": "7f6ad0ed48e6f7404193dd6168acbf104737b91571e5743163f8573afa04e02b"
+  },
+  "environment": "local Python 3.12; actual loopback Uvicorn, synthetic WAV and fixture report; one excluded warmup per group",
+  "gate": "validated retries/completion perform no full rehash or probe; initial validation overhead <=500 ms median per complete journey per workload"
+}
