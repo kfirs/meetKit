@@ -46,6 +46,21 @@ class StockContract(unittest.TestCase):
         self.assertEqual(S.stock_target(root,safe,"DONE"),(100,100,300,220))
         cancel=node(S.STOCK,S.STOCK+":id/cancel_button","android.widget.ImageButton","Review cancel",b="[350,100][550,220]");root.append(cancel)
         self.assertEqual(S.stock_target(root,safe,"CANCEL"),(350,100,550,220))
+    def test_shutter_imageview_inherited_accessibility_is_resource_scoped(self):
+        safe=(0,48,720,1184);root=ET.Element("hierarchy")
+        row=node(S.STOCK,S.STOCK+":id/shutter_button","android.widget.ImageView","Shutter")
+        root.append(row)
+        self.assertEqual(S.stock_target(root,safe,"SHUTTER"),(100,100,300,220))
+        self.assertEqual(S.stock_control_diagnostic(root,safe,"SHUTTER"),"READY")
+        for key,bad in (("resource-id",S.STOCK+":id/other"),("content-desc","Video"),("class","android.widget.Button"),("clickable","false"),("enabled","false"),("visible-to-user","false"),("bounds","[100,100][150,150]"),("bounds","[100,1100][300,1250]")):
+            old=row.get(key);row.set(key,bad);self.assertIsNone(S.stock_target(root,safe,"SHUTTER"));row.set(key,old)
+        row.set("resource-id",S.STOCK+":id/done_button");row.set("content-desc","Review done")
+        self.assertIsNone(S.stock_target(root,safe,"DONE"))
+        row.set("resource-id",S.STOCK+":id/cancel_button");row.set("content-desc","Review cancel")
+        self.assertIsNone(S.stock_target(root,safe,"CANCEL"))
+        row.set("resource-id",S.STOCK+":id/shutter_button");row.set("content-desc","Shutter")
+        root.append(node(S.STOCK,"android:id/alertTitle","android.widget.TextView",text="Unknown"))
+        with self.assertRaises(S.Hold):S.stock_target(root,safe,"SHUTTER")
     def test_stock_bar_bounds_never_weakened(self):
         safe=(0,48,720,1184);self.assertEqual(S.stock_source_safe(RAW,720,1280),safe)
         hidden=RAW.replace("visible=true flags= sideHint=TOP boundingRects=null","visible=false flags= sideHint=TOP boundingRects=null",1).replace("visible=true flags=SUPPRESS_SCRIM","visible=false flags=SUPPRESS_SCRIM")

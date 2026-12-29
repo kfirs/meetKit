@@ -87,3 +87,22 @@ with checked remote exit and empty stderr. Unique fixed path must be absent
 the resulting file must be regular and non-symlink; checked stat and bounded
 read lengths must agree. Remote command/read or transport failure is not XML
 and never retries. Only a successfully read malformed XML file may retry.
+
+Run 52640132929 produced STOCK_SHUTTER_CLASS_MISMATCH after ACTIVE and exact
+unique visible stock shutter resource evidence. No shutter touch happened.
+Official Camera2 Android 15.0.0 r1 tagged and android15-release source
+(retrieved directly from Gitiles format=TEXT, decoded fully) explicitly derives
+ShutterButton from ImageView, does
+not override the accessibility class, and forwards its visible click to the
+shutter listener. The API35 framework ImageView.getAccessibilityClassName
+returns the ImageView class. These are the source-backed reasons for adding
+only android.widget.ImageView to the exact SHUTTER class allowlist:
+https://android.googlesource.com/platform/packages/apps/Camera2/+/refs/tags/android-15.0.0_r1/src/com/android/camera/ShutterButton.java?format=TEXT
+https://android.googlesource.com/platform/packages/apps/Camera2/+/refs/heads/android15-release/src/com/android/camera/ShutterButton.java?format=TEXT
+https://android.googlesource.com/platform/packages/apps/Camera2/+/394baebc5579fa9c3f7e09bfbcac7ef666f6c002/src/com/android/camera/ShutterButton.java
+https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android-15.0.0_r1/core/java/android/widget/ImageView.java
+The specific installed runtime class was not exported, so this remains a
+source-backed candidate, not a runtime identity claim. Other classes or
+resources still hold. All description, enabled, clickable, exact owner,
+48dp, complete current safe bounds and fresh native dialog guards remain
+unchanged. DONE/CANCEL selectors remain unchanged, no fallback touch.

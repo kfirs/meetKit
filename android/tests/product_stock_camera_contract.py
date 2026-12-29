@@ -58,7 +58,10 @@ def native_dialog_nodes(tree):
     return [n for n in tree.iter("node") if n.get("resource-id") in NATIVE_DIALOG_IDS and n.get("visible-to-user")!="false"]
 
 # Official Camera2 resources/descriptions; no text-only or arbitrary icon fallback.
-STOCK_CONTROLS={"SHUTTER":("shutter_button","Shutter",{"android.widget.ImageButton","com.android.camera.ShutterButton"}),
+# Camera2's ShutterButton extends ImageView and inherits the framework's
+# accessibility class name (android.widget.ImageView); the exact resource
+# and content description still distinguish it from other clickable images.
+STOCK_CONTROLS={"SHUTTER":("shutter_button","Shutter",{"android.widget.ImageButton","com.android.camera.ShutterButton","android.widget.ImageView"}),
                 "DONE":("done_button","Review done",{"android.widget.ImageButton"}),
                 "CANCEL":("cancel_button","Review cancel",{"android.widget.ImageButton"})}
 def stock_target(tree,safe,action,dpi=320):
