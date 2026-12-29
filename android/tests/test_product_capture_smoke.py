@@ -216,6 +216,15 @@ class ProductCaptureHostTests(unittest.TestCase):
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
   self.assertIn("try:return accepted_capture_ui(evidence,label)",source)
   self.assertNotIn("return status(tree,label)",source)
+ def test_friendly_idle_requires_exact_single_clean_line(self):
+  from product_capture_smoke import capture_ui_evidence,accepted_capture_ui
+  def ui(value,pkg=PACKAGE):
+   root=ET.Element("root");ET.SubElement(root,"node",{"package":pkg,"class":"android.widget.TextView","text":value});return root
+  ready="Ready · no meeting recording"
+  self.assertTrue(accepted_capture_ui(capture_ui_evidence(ui(ready)),"Microphone not observed"))
+  self.assertFalse(accepted_capture_ui(capture_ui_evidence(ui(ready,"other.app")),"Microphone not observed"))
+  for suffix in ("\nunexpected","\nCapture diagnostic: NATIVE_ERROR","\nCapture diagnostic: broken"):
+   with self.assertRaises(Hold):accepted_capture_ui(capture_ui_evidence(ui(ready+suffix)),"Microphone not observed")
  def test_note_ime_owned_focus_and_exact_readback(self):
   from product_capture_smoke import note_ime_evidence,note_ime_details,note_window_evidence,note_own_window,wait_note_own_focus
   name="com.android.inputmethod.latin";cls=name+".LatinIME"

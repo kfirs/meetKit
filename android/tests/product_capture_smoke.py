@@ -29,9 +29,9 @@ RECORD="android.permission.RECORD_AUDIO"
 NOTIFY="android.permission.POST_NOTIFICATIONS"
 PERMISSION_PACKAGES={"com.android.permissioncontroller","com.google.android.permissioncontroller"}
 STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","NOTE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
-ACTIONS={"Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
+ACTIONS={"Upload options","Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
 # Names of test-owned controls only, never text from actual UI.
-CONTROL_REASON={"Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
+CONTROL_REASON={"Upload options":"UPLOAD_OPTIONS","Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
 EDITABLE_FIELDS={"Meeting title (optional)","Quick note"}
 UUID_RE=re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 SHA_RE=re.compile(r"[0-9a-f]{64}")
@@ -374,6 +374,7 @@ CAPTURE_UI_CODES={
     "Microphone recording":"RECORDING",
     "Paused · microphone off":"PAUSED",
     "Microphone not observed":"NOT_OBSERVED",
+    "Ready · no meeting recording":"NOT_OBSERVED",
     "Microphone status unconfirmed · Pause available":"UNCONFIRMED",
     "Interrupted · review local evidence":"INTERRUPTED",
     "Capture status unavailable":"UNAVAILABLE",
@@ -420,7 +421,7 @@ def capture_ui_evidence(tree):
         else:
             reason=candidate[len(prefix):]
             details=lines[:-1]
-    failure="NONE" if len(details)==2 and not diagnostic_lines else "DIAGNOSTIC_PRESENT" if len(details)==2 else CAPTURE_FAILURE_CODES.get(details[-1],"UNKNOWN") if len(details)>2 else "UNKNOWN"
+    failure=("NONE" if lines==["Ready · no meeting recording"] else "UNKNOWN") if lines[0]=="Ready · no meeting recording" else "NONE" if len(details)==2 and not diagnostic_lines else "DIAGNOSTIC_PRESENT" if len(details)==2 else CAPTURE_FAILURE_CODES.get(details[-1],"UNKNOWN") if len(details)>2 else "UNKNOWN"
     preparing=kind=="UNCONFIRMED" and not diagnostic_lines and lines==["Microphone status unconfirmed · Pause available","STARTING • "+TITLE+" • 0 saved items"]
     return kind,failure,preparing,reason
 
@@ -867,6 +868,11 @@ def main():
                 require(len(nodes)<=1,"AMBIGUOUS_CONTROL")
                 if not scroll(tree,direction):break
         raise Hold("UI_MISSING")
+    def open_upload_options():
+        n=find("Upload options");state=n.get("content-desc")
+        require(state in {"Upload options, collapsed","Upload options, expanded"},"UPLOAD_OPTIONS_STATE")
+        if state=="Upload options, collapsed":tap("Upload options")
+        require(find("Upload options").get("content-desc")=="Upload options, expanded","UPLOAD_OPTIONS_STATE")
     def top():
         for _ in range(5):
             tree=dump()
@@ -1026,7 +1032,7 @@ def main():
         stage_pass()
         stage_begin("UNCONSENTED")
         require(find("Everyone agrees to recording and photos").get("checked")=="false","CONSENT_DEFAULT")
-        share=find("Allow automatic upload for this meeting")
+        open_upload_options();share=find("Allow automatic upload for this meeting")
         require(share.get("checked")=="false" and share.get("enabled")=="false","UPLOAD_DEFAULT")
         tap("Start meeting");time.sleep(1)
         # Re-find exact UI controls after the negative gesture; no permission dialog.

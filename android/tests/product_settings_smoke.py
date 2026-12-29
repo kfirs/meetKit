@@ -1186,8 +1186,12 @@ def main():
             sh("input","tap",str((rect[0]+rect[2])//2),str((rect[1]+rect[3])//2));time.sleep(.4)
         def idle(t):
             rows=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('resource-id')==PACKAGE+':id/capture_status' and n.get('visible-to-user')!='false']
-            return len(rows)==1 and rows[0].get('text','').startswith("Microphone not observed") and seen(t,"nav_meetings","Meetings")
-        comfort("IDLE_PRIMARY",lambda t:above_nav(t,node(t,"capture_start","Start meeting",action=True),48) and above_nav(t,node(t,"capture_consent","Everyone agrees to recording and photos",action=True),48))
+            return len(rows)==1 and rows[0].get('text','')=="Ready · no meeting recording" and seen(t,"nav_meetings","Meetings") and seen(t,"capture_privacy_badge","Local only")
+        def idle_comfort(t):
+            toggle=node(t,"capture_upload_options","Upload options",action=True)
+            hidden=not any(n.get('resource-id')==PACKAGE+':id/capture_upload_consent' and n.get('visible-to-user')!='false' for n in t.iter('node'))
+            return above_nav(t,node(t,"capture_start","Start meeting",action=True),48) and above_nav(t,node(t,"capture_consent","Everyone agrees to recording and photos",action=True),48) and toggle is not None and toggle.get('content-desc')=="Upload options, collapsed" and above_nav(t,toggle,48) and hidden
+        comfort("IDLE_PRIMARY",idle_comfort)
         capture("idle-capture",idle)
         advance("HISTORY_EMPTY")
         transition("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
@@ -1372,12 +1376,19 @@ def main():
         require(tuple(stages)==expected,"Incomplete observed stages")
         emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:"+("OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS"),flush=True)
 
+    def upload_options(expanded):
+        toggle=reveal("Upload options",action=True)
+        state=toggle.get("content-desc")
+        require(state in {"Upload options, collapsed","Upload options, expanded"},"Upload options state unavailable")
+        wanted="Upload options, "+("expanded" if expanded else "collapsed")
+        if state!=wanted:tap("Upload options")
+        require(reveal("Upload options",action=True).get("content-desc")==wanted,"Upload options state mismatch")
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
         require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
-        reveal("Microphone not observed","contains")
+        reveal("Ready · no meeting recording")
         require(reveal("Everyone agrees to recording and photos").get("checked")=="false","Consent unexpectedly checked")
-        require(reveal("Allow automatic upload for this meeting").get("checked")=="false","Upload unexpectedly approved")
+        upload_options(True);require(reveal("Allow automatic upload for this meeting").get("checked")=="false","Upload unexpectedly approved")
 
     try:
         advance("LAUNCH")
@@ -1399,12 +1410,12 @@ def main():
             emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:INSETS_DIAGNOSTIC_ONLY",flush=True);return
         advance("INITIAL_CAPTURE")
         reveal(LABEL)
-        reveal("Agent preference: No default (local only)","contains")
+        upload_options(True);reveal("Agent preference: No default (local only)","contains")
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
         if args.observe_visual_only:
-            observe_visual_only();return
+            upload_options(False);observe_visual_only();return
         if args.observe_history or args.observe_media_only:
             observe_local_history(media_only=args.observe_media_only);return
         if args.settings_only:
@@ -1460,11 +1471,11 @@ def main():
         with settings_detail_step("PREFERENCE_SAVE"):tap("Save agent and language preferences")
         with settings_detail_step("PREFERENCE_CONFIRM"):tap("Save");time.sleep(1);tap("Capture")
         with settings_detail_step("PREFERENCE_READBACK"):
-            reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+            upload_options(True);reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
             capture_idle()
         advance("REOPEN");offline("before reopen");sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2);offline("after reopen")
         with settings_detail_step("REOPEN_READBACK"):
-            reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+            upload_options(True);reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
         advance("SERVER_ORIGIN")
         with settings_detail_step("SERVER_OPEN"):tap("Settings")
         type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
@@ -1473,7 +1484,7 @@ def main():
         with settings_detail_step("SERVER_SAVE"):tap("Save private server setup")
         with settings_detail_step("SERVER_CONFIRM"):tap("Save");time.sleep(2);tap("Capture")
         with settings_detail_step("SERVER_READBACK"):
-            reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
+            upload_options(True);reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
             reveal("Agent preference: FixtureAgent (not connected)","contains")
         advance("FINAL");capture_idle();offline("after final consent check")
         emit_ui_stage(stage,"PASS")
