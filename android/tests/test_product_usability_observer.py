@@ -1,20 +1,32 @@
 import unittest,struct
 from product_usability_observer import *
-# Source-derived Android 15 dump grammar (not a captured live dump).
+# Reconstructed from actual sanitized run52609702528: exact hierarchy,
+# screen dimensions, nine source kinds, visibility and observed frames.
+# Source IDs/flags/metadata are synthetic grammar examples, not raw dump.
 RAW="""WINDOW MANAGER DISPLAY CONTENTS
   Display: mDisplayId=0
-    WindowInsetsStateController
-     InsetsState
+  WindowInsetsStateController
+    InsetsState
       mDisplayFrame=Rect(0, 0 - 720, 1280)
+      mDisplayCutout=synthetic
+      mRoundedCorners=synthetic
+      mRoundedCornerFrame=synthetic
+      mPrivacyIndicatorBounds=synthetic
       mDisplayShape=DisplayShape{spec=example}
-       InsetsSource id=abc type=statusBars frame=[0,0][720,48] visible=true flags= sideHint=TOP boundingRects=null
-       InsetsSource id=def type=navigationBars frame=[0,1184][720,1280] visibleFrame=[0,1184][720,1280] visible=true flags=SUPPRESS_SCRIM sideHint=BOTTOM boundingRects=[Rect(0, 0 - 720, 96)]
-       InsetsSource id=a1 type=tappableElement frame=[0,1184][720,1280] visible=true flags= sideHint=BOTTOM boundingRects=null
-     Control map:
-     InsetsSourceProviders:
+        InsetsSource id=abc type=statusBars frame=[0,0][720,48] visible=true flags= sideHint=TOP boundingRects=null
+        InsetsSource id=a2 type=mandatorySystemGestures frame=[0,0][720,48] visible=true flags= sideHint=TOP boundingRects=null
+        InsetsSource id=a3 type=tappableElement frame=[0,0][720,48] visible=true flags= sideHint=TOP boundingRects=null
+        InsetsSource id=def type=navigationBars frame=[0,1184][720,1280] visibleFrame=[0,1184][720,1280] visible=true flags=SUPPRESS_SCRIM sideHint=BOTTOM boundingRects=[Rect(0, 0 - 720, 96)]
+        InsetsSource id=a4 type=systemGestures frame=[0,0][0,0] visible=true flags= sideHint=NONE boundingRects=null
+        InsetsSource id=a5 type=mandatorySystemGestures frame=[0,1184][720,1280] visible=true flags= sideHint=BOTTOM boundingRects=null
+        InsetsSource id=a6 type=tappableElement frame=[0,1184][720,1280] visible=true flags= sideHint=BOTTOM boundingRects=null
+        InsetsSource id=a7 type=systemGestures frame=[0,0][0,0] visible=true flags= sideHint=NONE boundingRects=null
+        InsetsSource id=a8 type=ime frame=[0,0][0,0] visible=false flags= sideHint=NONE boundingRects=null
+    Control map:
+    InsetsSourceProviders:
       InsetsSource: {abc mType=statusBars mFrame=[0,0][720,60] mVisible=true}"""
 def add_source(raw,line):
- return raw.replace("     Control map:","       "+line+"\n     Control map:")
+ return raw.replace("    Control map:","        "+line+"\n    Control map:")
 def png(n):
  import zlib
  def chunk(kind,data):return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
@@ -40,12 +52,20 @@ class Tests(unittest.TestCase):
     with self.assertRaises(Hold):source_safe(bad,720,1280)
  def test_diagnostics_are_fixed_enum_without_private_dump(self):
   failures=((RAW.replace("WindowInsetsStateController","SECRET_PRIVATE_TEXT"),"INSETS_CONTROLLER"),
-            (RAW.replace("     InsetsState","     SECRET_PRIVATE_TEXT"),"INSETS_STATE_HEADER"),
-            (RAW.replace("     Control map:","     SECRET_PRIVATE_TEXT"),"INSETS_STATE_END"),
+            (RAW.replace("    InsetsState","    SECRET_PRIVATE_TEXT"),"INSETS_STATE_HEADER"),
+            (RAW.replace("    Control map:","    SECRET_PRIVATE_TEXT"),"INSETS_STATE_END"),
             (RAW.replace("Rect(0, 0 - 720, 1280)","SECRET_PRIVATE_TEXT"),"INSETS_SCREEN_FORMAT"),
             (RAW.replace("frame=[0,0][720,48]","frame=SECRET_PRIVATE_TEXT"),"INSETS_SOURCE_ROW"))
   for raw,reason in failures:
    with self.assertRaisesRegex(Hold,"^"+reason+"$"):source_safe(raw,720,1280)
+ def test_observed_indent_is_strict(self):
+  for bad in (RAW.replace("    InsetsState","   InsetsState"),
+              RAW.replace("      mDisplayFrame","     mDisplayFrame"),
+              RAW.replace("        InsetsSource id=def","       InsetsSource id=def"),
+              RAW.replace("    Control map:","   Control map:"),
+              RAW.replace("  WindowInsetsStateController","    WindowInsetsStateController"),
+              RAW+"\n    InsetsState"):
+   with self.assertRaises(Hold):source_safe(bad,720,1280)
  def test_unknown_visible_overlay(self):
   for kind in ("captionBar","systemOverlays","unknownType"):
    with self.assertRaises(Hold):source_safe(add_source(RAW,"InsetsSource id=22 type="+kind+" frame=[0,0][720,100] visible=true flags= sideHint=TOP boundingRects=null"),720,1280)

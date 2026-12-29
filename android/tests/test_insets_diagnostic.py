@@ -12,18 +12,18 @@ class DiagnosticTests(unittest.TestCase):
     def test_known_and_mismatched_structure(self):
         good=report(RAW,720,1280)
         self.assertIn(PREFIX+"PARSER_SAFE:0:48:720:1184",good)
-        bad=RAW.replace("     InsetsState","    InsetsState")
+        bad=RAW.replace("    InsetsState","   InsetsState")
         result=report(bad,720,1280)
         self.assertIn(PREFIX+"PARSER_HOLD:INSETS_STATE_HEADER",result)
-        self.assertIn(PREFIX+"NEXT:1:4:STATE",result)
+        self.assertIn(PREFIX+"NEXT:1:3:STATE",result)
         self.assertTrue(any(x.endswith(":RECT:0:0:720:1280") for x in result))
         self.assertTrue(any(x.endswith(":ID:statusBars:VISIBLE:SHORT:0:0:720:48") for x in result))
     def test_private_strings_never_emitted(self):
-        bad=RAW.replace("     InsetsState","     private-window-name secret01").replace("id=abc","id=secretTOKEN").replace("type=statusBars","type=PrivateClient")
+        bad=RAW.replace("    InsetsState","    private-window-name secret01").replace("id=abc","id=secretTOKEN").replace("type=statusBars","type=PrivateClient")
         result="\n".join(report(bad,720,1280))
         for private in ("private-window-name","secret01","secretTOKEN","PrivateClient","DisplayShape","abc"):
             self.assertNotIn(private,result)
-        self.assertIn("NEXT:1:5:OTHER",result)
+        self.assertIn("NEXT:1:4:OTHER",result)
         self.assertIn("UNKNOWN",result)
     def test_receipt_stage_separation(self):
         rows=report(RAW,720,1280);data="\n".join(rows)

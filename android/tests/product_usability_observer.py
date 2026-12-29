@@ -22,19 +22,21 @@ def source_safe(raw,width,height):
  controllers=[i for i,l in enumerate(lines) if l.strip()=="WindowInsetsStateController"]
  need(len(controllers)==1 and controllers[0]>displays[0],"INSETS_CONTROLLER")
  c=controllers[0];prefix=lines[c][:-len("WindowInsetsStateController")]
- need(re.fullmatch(r" *",prefix) is not None,"INSETS_CONTROLLER")
- state_prefix=prefix+" "
- need(c+1<len(lines) and lines[c+1]==state_prefix+"InsetsState","INSETS_STATE_HEADER")
+ need(re.fullmatch(r" *",prefix) is not None and lines[displays[0]].startswith(prefix+"Display:"),"INSETS_CONTROLLER")
+ # Actual API35 emulator diagnostic run52609702528 observed 2/4/6/8
+ # spaces: display/controller, state/control map, fields, source rows.
+ state_prefix=prefix+"  "
+ need(c+1<len(lines) and lines[c+1]==state_prefix+"InsetsState" and sum(l.strip()=="InsetsState" for l in lines)==1,"INSETS_STATE_HEADER")
  end=c+2
- while end<len(lines) and lines[end].startswith(state_prefix+" "):end+=1
+ while end<len(lines) and lines[end].startswith(state_prefix+"  "):end+=1
  # The state dump ends before controller's Control map/provider descriptions.
  need(end<len(lines) and lines[end]==state_prefix+"Control map:","INSETS_STATE_END")
  state=lines[c+2:end];full=(0,0,width,height)
- frames=[l for l in state if l.startswith(state_prefix+" mDisplayFrame=")]
+ frames=[l for l in state if l.strip().startswith("mDisplayFrame=")]
  need(len(frames)==1,"INSETS_SCREEN_MISSING_OR_DUPLICATE")
  need(re.fullmatch(r" *mDisplayFrame=Rect\(-?\d+, -?\d+ - -?\d+, -?\d+\)",frames[0]) is not None,"INSETS_SCREEN_FORMAT")
- need(frames==[state_prefix+f" mDisplayFrame=Rect(0, 0 - {width}, {height})"],"INSETS_SCREEN")
- rows={};source_prefix=state_prefix+"  InsetsSource "
+ need(frames==[state_prefix+f"  mDisplayFrame=Rect(0, 0 - {width}, {height})"],"INSETS_SCREEN")
+ rows={};source_prefix=state_prefix+"    InsetsSource "
  short=r"\[-?\d+,-?\d+\]\[-?\d+,-?\d+\]"
  long=r"Rect\(-?\d+, -?\d+ - -?\d+, -?\d+\)"
  bounds=r"(?:null|\[(?:"+long+r"(?:, "+long+r")*)?\])"
@@ -42,7 +44,7 @@ def source_safe(raw,width,height):
  for line in state:
   if not line.strip().startswith("InsetsSource"):continue
   need(line.startswith(source_prefix),"INSETS_SOURCE_ROW")
-  m=re.fullmatch(pattern,line[len(state_prefix)+2:])
+  m=re.fullmatch(pattern,line[len(state_prefix)+4:])
   need(m is not None,"INSETS_SOURCE_ROW")
   identity,kind,frame,visible_frame,v=m.groups();b=box(frame)
   need(b is not None and identity not in rows,"INSETS_CONFLICT")
