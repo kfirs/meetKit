@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-ui-smoke"
+mode=${1:-history-media}
+[[ $# -le 1 && ( "$mode" == history-media || "$mode" == insets-diagnostic-only ) ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-wave2-3-adapters && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
 [[ "${MEETKIT_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
@@ -15,7 +17,7 @@ if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
 fi
 [[ -r /dev/kvm && -w /dev/kvm ]] || { echo "PRODUCT_UI:HOLD_KVM";exit 1; }
 base=$(mktemp -d "${RUNNER_TEMP:?}/meetmekit-product-ui.XXXXXX")
-ns="meetmekit-ui-${base##*.}"; ns_created=0;qualified=0;digest=""
+ns="meetmekit-ui-${base##*.}"; ns_created=0;qualified=0;diagnostic_complete=0;digest=""
 export HOME="$base/home" ANDROID_USER_HOME="$base/home" ANDROID_HOME="$base/sdk" ANDROID_SDK_ROOT="$base/sdk" ANDROID_AVD_HOME="$base/avd"
 mkdir -p "$HOME" "$ANDROID_AVD_HOME" "$base/tools" "$ANDROID_HOME/system-images/android-35/default"
 cleanup(){
@@ -39,7 +41,10 @@ cleanup(){
   if ((failed==0)); then timeout -k 2 10 rm -rf -- "$base" || failed=1;fi
   if ((failed));then echo "PRODUCT_UI:HOLD_TEARDOWN";exit 1;fi
   echo "PRODUCT_UI:TEARDOWN_COMPLETE"
-  if ((rc==0 && qualified==1)); then
+  if ((rc==0 && diagnostic_complete==1)); then
+    echo "PRODUCT_UI:INSETS_DIAGNOSTIC_ONLY_COMPLETE"
+    printf 'MeetMeKit synthetic empty-guest insets diagnostic captured; not UI, media, recording or device qualification. Source %s.\n' "$GITHUB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
+  elif ((rc==0 && qualified==1)); then
     echo "PRODUCT_UI:PHONE_OBSERVED_HISTORY_MEDIA_NO_MIC_PASS"
     printf 'MeetMeKit observed local-history and synthetic playback/EXIF photo no-mic phone smoke PASS; agent configuration, microphone, real camera and physical device not tested; source %s; ephemeral test APK SHA256 %s. No recording/camera/agent or physical device qualification.\n' "$GITHUB_SHA" "$digest" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
   fi
@@ -76,6 +81,7 @@ digest=$(sha256sum "$base/apk/product-debug.apk"|cut -d' ' -f1)
 printf 'PRODUCT_UI:PACKAGE_PASS SHA256=%s\n' "$digest"
 # Prepare exact synthetic local media before private network namespace; no real audio or photo input.
 fixture_python=/usr/bin/python3
+if [[ "$mode" == history-media ]]; then
 source "$lane/pillow_preflight.sh"
 source "$repo/experiments/product-capture-smoke/decoder_preflight.sh"
 original_path=$PATH;export PATH="/usr/bin:/bin:$PATH"
@@ -83,6 +89,7 @@ decoder_setup_host "$base/decoder-ubuntu.sources" || { echo "PRODUCT_UI:HOLD_MED
 pillow_setup_host "$base/pillow-ubuntu.sources" || exit 1
 "$fixture_python" -I "$repo/android/tests/local_media_fixture.py" "$base/media-fixture" >/dev/null 2>&1 || { echo "PRODUCT_UI:HOLD_MEDIA_FIXTURE";exit 1; }
 export PATH="$original_path"
+fi
 # New private Linux network namespace without external interfaces or veth.
 # ADB and emulator share its loopback; runner network remains separate.
 timeout -k 2 5 sudo ip netns add "$ns" >/dev/null 2>&1 || { echo "PRODUCT_UI:HOLD_NAMESPACE";exit 1; }
@@ -103,9 +110,15 @@ echo "PRODUCT_UI:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 780 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetmekit-ui-audio bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt2" "$fixture_python" "$ns" 2>&1 | python "$lane/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 780 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetmekit-ui-audio bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt2" "$fixture_python" "$ns" "$mode" 2>&1 | python "$lane/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
+if [[ "$mode" == insets-diagnostic-only ]];then
+  [[ "${child_status[*]}" == "0 0" ]] || { echo "PRODUCT_UI:HOLD_INSETS_DIAGNOSTIC";exit 1; }
+  "$fixture_python" "$lane/insets_diagnostic_receipt.py" "$base/child.log" --child || { echo "PRODUCT_UI:HOLD_INSETS_DIAGNOSTIC_RECEIPT";exit 1; }
+  diagnostic_complete=1
+  exit 0
+fi
 grep -E '^PRODUCT_UI_(POPUP_HOLD:(AGENT_SELECT|LANGUAGE_SELECT):(WINDOW_UNKNOWN|WINDOW_FOREIGN|OWNER_MISMATCH|PERMISSION_OVERLAY|ROW_AMBIGUOUS|ROW_NOT_VISIBLE|ROW_CHANGED|READBACK_UNCONFIRMED|TIMEOUT)|FIELD_HOLD:(AGENT_NAME|SERVER_ORIGIN|SERVER_TOKEN):(TARGET_48DP|TARGET_SCROLL_REGION|TARGET_INTERIOR_UNDERSIZED|TARGET_CLIPPED|DUMP_UNAVAILABLE|PERMISSION_OVERLAY|WINDOW_UNKNOWN|WINDOW_FOREIGN|IME_UNKNOWN|IME_RELATION|FIELD_AMBIGUOUS|FIELD_WRONG_FOCUS|FIELD_NOT_PROTECTED|FIELD_EXISTING_VALUE|FIELD_NO_VISIBLE|FIELD_NOT_FOCUSED|FIELD_UNCONFIRMED_VALUE|FOCUS_TIMEOUT|IME_NOT_HIDDEN)|FIELD:(AGENT_NAME|SERVER_ORIGIN|SERVER_TOKEN):(TAP|FOCUS|INPUT|READBACK|IME_DISMISS):(BEGIN|PASS|HOLD)|SETTINGS:(OPEN|AGENT_UNCONNECTED|AGENT_ADD|AGENT_SPINNER|AGENT_SELECT|LANGUAGE_SPINNER|LANGUAGE_SELECT|LANGUAGE_DISCLAIMER|PREFERENCE_SAVE|PREFERENCE_CONFIRM|PREFERENCE_READBACK|REOPEN_READBACK|SERVER_OPEN|SERVER_SAVE|SERVER_CONFIRM|SERVER_READBACK):(BEGIN|PASS|HOLD)|SCOPE:(HISTORY_NOT_TESTED|SETTINGS_ONLY_PASS|OBSERVED_HISTORY_MEDIA_PASS)|OBSERVED:(MEETINGS|OPEN|NEXT|PREVIOUS|BACK|REOPEN|MEDIA_LIST|MEDIA_OPEN|MEDIA_AUDIO|MEDIA_PLAY|MEDIA_PAUSE|MEDIA_SEEK|MEDIA_STOP|MEDIA_AUDIO_REOPEN|MEDIA_CLOSE|PHOTO6_OPEN|PHOTO6_CLOSE|PHOTO8_OPEN|PHOTO8_CLOSE|SETTINGS):PASS|OBSERVED_HOLD:(MEETINGS|OPEN|NEXT|PREVIOUS|BACK|REOPEN|MEDIA_LIST|MEDIA_OPEN|MEDIA_AUDIO|MEDIA_PLAY|MEDIA_PAUSE|MEDIA_SEEK|MEDIA_STOP|MEDIA_AUDIO_REOPEN|MEDIA_CLOSE|PHOTO6_OPEN|PHOTO6_CLOSE|PHOTO8_OPEN|PHOTO8_CLOSE|SETTINGS):(INSETS_BOUNDED|INSETS_DISPLAY|INSETS_SCREEN|INSETS_SCREEN_MISSING_OR_DUPLICATE|INSETS_SCREEN_FORMAT|INSETS_CONTROLLER|INSETS_STATE_HEADER|INSETS_STATE_END|INSETS_SOURCE_ROW|INSETS_FORMAT|INSETS_FRAME|INSETS_CONFLICT|INSETS_BARS_MISSING|INSETS_NONEDGE|INSETS_SAFE|SCREENSHOT_BOUND|SCREENSHOT_FORMAT|SCREENSHOT_CRC|STAGE|WINDOW|TARGET|TARGET_AMBIGUOUS|TARGET_CHANGED|TARGET_OCCLUDED|TARGET_48DP|POSTCONDITION_ALREADY_TRUE|WINDOW_AFTER|SCREEN_UNCHANGED|POSTCONDITION_TIMEOUT|PERMISSION_OVERLAY)|HISTORY:(OPEN|READY|PAGE_ONE|NOTE_ONE|NEXT_PAGE|NOTE_TWELVE|PREVIOUS_PAGE|REFRESH|TRANSCRIPT|AGENT_DISABLED|BACK_TAP|BACK_LIST|REOPEN_TAP|REOPEN_READY|LIST_RETURN|DETAIL_ANCHOR|DETAIL_TITLE|DETAIL_STATUS):(BEGIN|PASS|HOLD)|PREFLIGHT:(APK|HOST_BOUNDARY|PACKAGE_PATH|PACKAGE_SHA|LAUNCHER|FRESHNESS|PERMISSIONS|VIEWPORT):(BEGIN|PASS|HOLD)|PERMISSION_HOLD:PERMISSION_(EVIDENCE_FORMAT|RECORD_INVALID|NOTIFY_INVALID|RECORD_AMBIGUOUS|NOTIFY_AMBIGUOUS|RECORD_UNEXPECTED_GRANTED|NOTIFY_UNEXPECTED_GRANTED|BOTH_MISSING|RECORD_MISSING|NOTIFY_MISSING|READ_UNAVAILABLE)|STAGE:(PREFLIGHT|LAUNCH|INITIAL_CAPTURE|UNCONSENTED_START|HISTORY_EMPTY|FIXTURE|HISTORY_DETAIL|SETTINGS_AGENT|SETTINGS_LANGUAGE|PREFERENCE_SAVE|REOPEN|SERVER_ORIGIN|SERVER_TOKEN|SERVER_SAVE|FINAL|CLEANUP):(BEGIN|PASS|HOLD)|MEDIA_PROOF:(PLAY_PROGRESS|PAUSED_STABLE|SEEK_POSITION|EXIF6|EXIF8)|USABILITY:EDITABLE_TARGET_LT48DP:(AGENT_NAME|SERVER_ORIGIN|SERVER_TOKEN))$' "$base/child.log" | tail -100 || true
 if [[ "${child_status[*]}" == "0 0" ]]; then
   if grep -qx 'PRODUCT_UI_CHILD:OBSERVED_HISTORY_MEDIA_PASS' "$base/child.log"; then

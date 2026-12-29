@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Executed only in the fresh loopback-only host namespace by ci-product-ui-once.sh.
 set -euo pipefail
-repo=$1;base=$2;aapt2=$3;python=$4;ns=$5
+repo=$1;base=$2;aapt2=$3;python=$4;ns=$5;mode=${6:-history-media}
+[[ $# -le 6 && ( "$mode" == history-media || "$mode" == insets-diagnostic-only ) ]] || { echo "PRODUCT_UI_CHILD:HOLD_MODE";exit 1; }
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] || { echo "PRODUCT_UI_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/product-ui-smoke"
@@ -145,6 +146,18 @@ setup_step NAVIGATION adb_local shell cmd overlay enable-exclusive --category co
 setup_step SCREEN_TIMEOUT adb_local shell settings put system screen_off_timeout 600000
 setup_step KEYGUARD adb_local shell wm dismiss-keyguard
 echo "PRODUCT_UI_CHILD:INSTALL"
+if [[ "$mode" == insets-diagnostic-only ]];then
+  set +e
+  timeout -k 5 80 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone --insets-diagnostic-only --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/diagnostic.log" 1048576
+  diag_status=("${PIPESTATUS[@]}")
+  set -e
+  [[ "${diag_status[*]}" == "0 0" ]] || { echo "PRODUCT_UI_CHILD:HOLD_INSETS_DIAGNOSTIC";exit 1; }
+  "$python" "$lane/insets_diagnostic_receipt.py" "$base/diagnostic.log" || { echo "PRODUCT_UI_CHILD:HOLD_INSETS_DIAGNOSTIC_RECEIPT";exit 1; }
+  setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
+  setup_step SHELL_UID guest_shell_identity
+  echo "PRODUCT_UI_CHILD:INSETS_DIAGNOSTIC_ONLY_COMPLETE"
+  exit 0
+fi
 echo "PRODUCT_UI_CHILD:SMOKE"
 set +e
 timeout -k 5 420 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone --observe-history --synthetic-media-fixture "$base/media-fixture" --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/smoke.log" 1048576

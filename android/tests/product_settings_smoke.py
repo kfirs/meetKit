@@ -822,9 +822,11 @@ def main():
     scope=parser.add_mutually_exclusive_group()
     scope.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
     scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
+    scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
     require(not args.observe_history or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
         with args.apk.open("rb") as apk_file:
@@ -870,7 +872,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1122,6 +1124,20 @@ def main():
         advance("LAUNCH")
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2)
         offline("after launch")
+        if args.insets_diagnostic_only:
+            from insets_diagnostic import report
+            # Before any UI touch and before fixture insertion. Fresh empty
+            # package, denied microphone/notification, exact app window.
+            require(permissions()==initial,"Permission state changed")
+            require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
+            sh("run-as",PACKAGE,"sh","-c","'if test -d files/meetings; then items=$(ls -A files/meetings) || exit 1; test -z \"$items\"; else test ! -e files/meetings; fi'")
+            require(settings_window_evidence(sh("dumpsys","window"))==OWN_SETTINGS_WINDOW,"Diagnostic app window")
+            raw=subprocess.check_output(["adb","-s",args.serial,"shell","dumpsys","window","displays"],text=True,stderr=subprocess.PIPE,timeout=5)
+            receipt=report(raw,width,height)
+            require(settings_window_evidence(sh("dumpsys","window"))==OWN_SETTINGS_WINDOW and permissions()==initial,"Diagnostic app state changed")
+            offline("after diagnostic")
+            for row in receipt:print(row,flush=True)
+            emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:INSETS_DIAGNOSTIC_ONLY",flush=True);return
         advance("INITIAL_CAPTURE")
         reveal(LABEL)
         reveal("Agent preference: No default (local only)","contains")
