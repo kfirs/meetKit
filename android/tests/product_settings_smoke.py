@@ -29,6 +29,55 @@ def require(condition, message):
         raise AssertionError(message)
 
 
+MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF")
+MEDIA_ERRORS=("PREDICATE","COMMAND","READ","PARSE","IMPORT","CONTRACT")
+
+def media_error(exc):
+    if isinstance(exc,ImportError):return "IMPORT"
+    if isinstance(exc,subprocess.SubprocessError):return "COMMAND"
+    if isinstance(exc,OSError):return "READ"
+    if isinstance(exc,(ValueError,ET.ParseError,UnicodeError)):return "PARSE"
+    if isinstance(exc,AssertionError):return "PREDICATE"
+    return "CONTRACT"
+
+@contextmanager
+def media_step(step):
+    require(step in MEDIA_STEPS,"Media stage scope")
+    print("PRODUCT_UI_MEDIA_STEP:"+step+":BEGIN",flush=True)
+    try:yield
+    except Exception as exc:
+        print("PRODUCT_UI_MEDIA_STEP_HOLD:"+step+":"+media_error(exc),flush=True);raise
+    else:print("PRODUCT_UI_MEDIA_STEP:"+step+":PASS",flush=True)
+
+def verify_local_fixture(media,meeting_id,title,audio_id,photo6_id,photo8_id):
+    """Load exact bounded synthetic bytes before any history actions; no guest writes."""
+    with media_step("DIRECTORY"):
+        require(media.name=="media-fixture" and media.is_dir() and not media.is_symlink(),"Synthetic fixture directory")
+    manifest_file=media/"meeting.json"
+    with media_step("MANIFEST"):
+        require(manifest_file.is_file() and not manifest_file.is_symlink() and 0<manifest_file.stat().st_size<=8192,"Synthetic fixture manifest")
+        with manifest_file.open("rb") as stream:raw=stream.read(8193)
+        require(0<len(raw)<=8192,"Synthetic fixture manifest bounds")
+        manifest=json.loads(raw)
+    with media_step("MANIFEST_SCOPE"):
+        require(isinstance(manifest,dict) and manifest.get("meeting_id")==meeting_id and manifest.get("title")==title and manifest.get("state")=="finished" and manifest.get("consent") is True and manifest.get("automatic_upload") is False and manifest.get("endpoint")==manifest.get("token_key")=="" and manifest.get("delivery")=="local","Synthetic fixture scope")
+    exact={audio_id+".m4a":("AUDIO",audio_id,"audio","audio/mp4"),photo6_id+".jpg":("PHOTO6",photo6_id,"photo","image/jpeg"),photo8_id+".jpg":("PHOTO8",photo8_id,"photo","image/jpeg")}
+    with media_step("EXACT_FILES"):
+        items=manifest.get("items")
+        require(isinstance(items,list) and len(items)==3 and all(isinstance(i,dict) for i in items) and {i.get("filename") for i in items}==set(exact) and {x.name for x in media.iterdir()}==set(exact)|{"meeting.json"},"Synthetic fixture exact files")
+    prepared=[]
+    with media_step("LOCAL_BYTES"):
+        for item in items:
+            name=item["filename"];role,ident,kind,mime=exact[name]
+            require(item.get("id")==ident and item.get("kind")==kind and item.get("mime")==mime,"Synthetic fixture item type")
+            src=media/name;require(src.is_file() and not src.is_symlink() and 0<src.stat().st_size<=2*1024*1024,"Synthetic fixture file scope")
+            with src.open("rb") as stream:data=stream.read(2*1024*1024+1)
+            digest=hashlib.sha256(data).hexdigest()
+            require(0<len(data)<=2*1024*1024 and digest==item.get("sha256") and type(item.get("size_bytes")) is int and len(data)==item["size_bytes"],"Synthetic fixture hash")
+            prepared.append((role,name,data,digest))
+        prepared.append(("MANIFEST","meeting.json",raw,hashlib.sha256(raw).hexdigest()))
+    return tuple(prepared)
+
 def last_number(output, label):
     values = re.findall(rf"{label}:\s*(\d+)", output)
     if not values:
@@ -1026,7 +1075,9 @@ def main():
         def observe(stage,rid,label,post,desc=False,seek=False):
             # Existing bounded scroll only positions the exact known label;
             # the final actual action always uses stable resource identity.
-            reveal(label,action=True)
+            try:reveal(label,action=True)
+            except Exception as exc:
+                print("PRODUCT_UI_OBSERVED_PHASE_HOLD:"+stage+":REVEAL:"+media_error(exc),flush=True);raise
             def target(root):
                 n=app_semantic_node(root,rid,label,action=True,description=desc)
                 return (box(n.get('bounds','')),(rid,label)) if n is not None else None
@@ -1034,7 +1085,13 @@ def main():
                 item=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:read("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:read("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary,seek=seek)
             except Hold as exc:
                 print("PRODUCT_UI_OBSERVED_HOLD:"+stage+":"+str(exc),flush=True);raise
+            except Exception as exc:
+                print("PRODUCT_UI_OBSERVED_PHASE_HOLD:"+stage+":OBSERVATION:"+media_error(exc),flush=True);raise
             stages.append(stage);print("PRODUCT_UI_OBSERVATION:"+json.dumps(asdict(item),separators=(',',':')),flush=True);print("PRODUCT_UI_OBSERVED:"+stage+":PASS",flush=True)
+        with media_step("IMPORT"):
+            from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID,player_time,progress_proof,paused_proof,seek_proof,photo_orientation_oracle
+            from product_usability_observer import source_safe,inside,screenshot_hash
+        prepared=verify_local_fixture(args.synthetic_media_fixture,MEETING_ID,MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID)
         advance("HISTORY_EMPTY")
         observe("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
         advance("FIXTURE");offline("before synthetic fixture")
@@ -1052,28 +1109,22 @@ def main():
         observe("PREVIOUS","history_evidence_prev","Previous evidence page",lambda t:seen(t,"history_evidence_range","Evidence 1–10 of 12"))
         observe("BACK","history_back","Back to previous meetings",lambda t:seen(t,"history_row",description,True))
         observe("REOPEN","history_row",description,lambda t:seen(t,"history_selected_heading",title),True)
-        from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID,player_time,progress_proof,paused_proof,seek_proof,photo_orientation_oracle
-        from product_usability_observer import source_safe,inside,screenshot_hash
-        # A novel, exact second finished fixture directory. Copy only fixed
-        # synthetic IDs/manifest, never inspect or overwrite existing meetings.
-        media=args.synthetic_media_fixture
-        require(media.name=="media-fixture" and media.is_dir() and not media.is_symlink(),"Synthetic fixture directory")
-        manifest_file=media/"meeting.json";require(manifest_file.is_file() and not manifest_file.is_symlink() and manifest_file.stat().st_size<=8192,"Synthetic fixture manifest")
-        media_manifest=json.loads(manifest_file.read_text());require(media_manifest.get("meeting_id")==MEETING_ID and media_manifest.get("title")==MEDIA_TITLE and media_manifest.get("state")=="finished" and media_manifest.get("automatic_upload") is False and media_manifest.get("endpoint")==media_manifest.get("token_key")=="" and media_manifest.get("delivery")=="local","Synthetic fixture scope")
-        expected_names={AUDIO_ID+".m4a",PHOTO6_ID+".jpg",PHOTO8_ID+".jpg"};items=media_manifest.get("items",[])
-        require(len(items)==3 and {i.get("filename") for i in items}==expected_names and {x.name for x in media.iterdir()}==expected_names|{"meeting.json"},"Synthetic fixture exact files")
-        folder="files/meetings/"+MEETING_ID;sh("run-as",PACKAGE,"mkdir",folder)
-        for item in items+[{'filename':'meeting.json','sha256':hashlib.sha256(manifest_file.read_bytes()).hexdigest(),'size_bytes':manifest_file.stat().st_size}]:
-            name=item['filename'];src=media/name;require(src.is_file() and not src.is_symlink() and 0<src.stat().st_size<=2*1024*1024,"Synthetic fixture file scope")
-            data=src.read_bytes();digest=hashlib.sha256(data).hexdigest();require(digest==item['sha256'] and len(data)==item['size_bytes'],"Synthetic fixture hash")
-            subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/{name}'"],input=data,check=True,timeout=15)
-            require(sh("run-as",PACKAGE,"sha256sum",folder+"/"+name).split()[0]==digest,"Synthetic fixture copy hash")
+        # Novel second fixture only; exact bytes already verified on host.
+        # Never inspect or overwrite existing meetings. Each transfer and
+        # digest readback reports a distinct finite synthetic role.
+        folder="files/meetings/"+MEETING_ID
+        with media_step("CREATE_DIR"):sh("run-as",PACKAGE,"mkdir",folder)
+        for role,name,data,digest in prepared:
+            with media_step("COPY_"+role):
+                subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/{name}'"],input=data,check=True,timeout=15)
+            with media_step("READ_"+role):
+                require(sh("run-as",PACKAGE,"sha256sum",folder+"/"+name).split()[0]==digest,"Synthetic fixture copy hash")
         # Return through real Back, then explicitly refresh the exact private list.
         observe("MEDIA_LIST","history_back","Back to previous meetings",lambda t:seen(t,"history_row",description,True))
-        tap("Refresh local meetings");reveal(MEDIA_TITLE)
+        with media_step("LIST_REFRESH"):tap("Refresh local meetings");reveal(MEDIA_TITLE)
         med_desc="Open meeting: "+MEDIA_TITLE
         observe("MEDIA_OPEN","history_row",med_desc,lambda t:seen(t,"history_selected_heading",MEDIA_TITLE),True)
-        reveal("Evidence 1–3 of 3","contains")
+        with media_step("MEDIA_RANGE"):reveal("Evidence 1–3 of 3","contains")
         audio_desc="Listen to local audio, Saved local audio, 2026-12-29T10:00:00Z"
         def state(t,text):return seen(t,"playback_status",text)
         def player_label(t):
@@ -1085,10 +1136,12 @@ def main():
             except AssertionError:return False
         observe("MEDIA_AUDIO","audio_play",audio_desc,ready,True)
         observe("MEDIA_PLAY","playback_play","Play",lambda t:state(t,"Playing"))
-        first=player_label(tree());started=time.monotonic();time.sleep(2.2);second=player_label(tree());progress_proof(first,second,time.monotonic()-started)
+        with media_step("PLAY_PROGRESS"):
+            first=player_label(tree());started=time.monotonic();time.sleep(2.2);second=player_label(tree());progress_proof(first,second,time.monotonic()-started)
         print("PRODUCT_UI_MEDIA_PROOF:PLAY_PROGRESS",flush=True)
         observe("MEDIA_PAUSE","playback_pause","Pause",ready)
-        first=player_label(tree());started=time.monotonic();time.sleep(2.2);second=player_label(tree());paused_proof(first,second,time.monotonic()-started)
+        with media_step("PAUSED_STABLE"):
+            first=player_label(tree());started=time.monotonic();time.sleep(2.2);second=player_label(tree());paused_proof(first,second,time.monotonic()-started)
         print("PRODUCT_UI_MEDIA_PROOF:PAUSED_STABLE",flush=True)
         def seek_done(t):
             try:return ready(t) and seek_proof(second,player_label(t),18)
@@ -1103,9 +1156,10 @@ def main():
             row_desc="View local photo, Saved local photo, "+stamp
             def photo_visible(t):return seen(t,"photo_image","Saved local photo",True)
             observe("PHOTO"+str(orientation)+"_OPEN","photo_view",row_desc,photo_visible,True)
-            photo=app_semantic_node(tree(),"photo_image","Saved local photo",description=True);require(photo is not None,"Synthetic photo image missing")
-            bounds=box(photo.get('bounds',''));safe=source_safe(read("dumpsys","window","displays"),width,height);require(inside(bounds,safe),"Synthetic photo clipped")
-            png=shot();screenshot_hash(png,width,height);photo_orientation_oracle(png,bounds,orientation)
+            with media_step("PHOTO"+str(orientation)+"_PROOF"):
+                photo=app_semantic_node(tree(),"photo_image","Saved local photo",description=True);require(photo is not None,"Synthetic photo image missing")
+                bounds=box(photo.get('bounds',''));safe=source_safe(read("dumpsys","window","displays"),width,height);require(inside(bounds,safe),"Synthetic photo clipped")
+                png=shot();screenshot_hash(png,width,height);photo_orientation_oracle(png,bounds,orientation)
             print("PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),flush=True)
             observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
         observe("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))

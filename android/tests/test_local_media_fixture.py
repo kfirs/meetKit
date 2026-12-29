@@ -26,6 +26,17 @@ class FixtureTest(unittest.TestCase):
                     screen=Image.new("RGB",(720,1280));screen.paste(raw,(200,440));buf=io.BytesIO();screen.save(buf,"PNG")
                     with self.assertRaises(AssertionError):photo_orientation_oracle(buf.getvalue(),(120,400,600,720),orientation)
                 self.assertEqual(path.read_bytes(),before)
+    def test_real_generated_fixture_passes_actual_preflight(self):
+        import contextlib
+        from product_settings_smoke import verify_local_fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)/"media-fixture";manifest=generate(folder)
+            with contextlib.redirect_stdout(io.StringIO()):
+                prepared=verify_local_fixture(folder,MEETING_ID,TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID)
+            self.assertEqual(len(prepared),4)
+            for role,name,data,digest in prepared:
+                self.assertEqual(data,(folder/name).read_bytes())
+                self.assertEqual(digest,hashlib.sha256(data).hexdigest())
     def test_audio_oracles(self):
         val=lambda n:f"Position 0:{n:02d} · Duration 0:24"
         self.assertTrue(progress_proof(val(1),val(4),3))

@@ -11,6 +11,41 @@ spec.loader.exec_module(smoke)
 P=smoke.PACKAGE
 
 class SmokeTest(unittest.TestCase):
+    def test_verified_media_fixture_preflight_and_finite_failures(self):
+        import contextlib,hashlib,io,json,tempfile
+        meeting="synthetic-id";title="Synthetic local media";ids=("a","b","c")
+        with tempfile.TemporaryDirectory() as td:
+            media=Path(td)/"media-fixture";media.mkdir()
+            roles=(("a.m4a","a","audio","audio/mp4"),("b.jpg","b","photo","image/jpeg"),("c.jpg","c","photo","image/jpeg"))
+            items=[]
+            for name,ident,kind,mime in roles:
+                payload=("synthetic-"+name).encode();(media/name).write_bytes(payload)
+                items.append({"filename":name,"id":ident,"kind":kind,"mime":mime,"sha256":hashlib.sha256(payload).hexdigest(),"size_bytes":len(payload)})
+            manifest={"meeting_id":meeting,"title":title,"state":"finished","consent":True,"automatic_upload":False,"endpoint":"","token_key":"","delivery":"local","items":items}
+            path=media/"meeting.json";path.write_text(json.dumps(manifest))
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out):prepared=smoke.verify_local_fixture(media,meeting,title,*ids)
+            self.assertEqual([row[0] for row in prepared],["AUDIO","PHOTO6","PHOTO8","MANIFEST"])
+            self.assertEqual(prepared[-1][2],path.read_bytes())
+            self.assertTrue(all(hashlib.sha256(row[2]).hexdigest()==row[3] for row in prepared))
+            self.assertIn("PRODUCT_UI_MEDIA_STEP:LOCAL_BYTES:PASS",out.getvalue())
+            # Bad bytes and extra/foreign fixture are rejected before any guest call.
+            (media/"a.m4a").write_bytes(b"PRIVATE-TEXT")
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out),self.assertRaises(AssertionError):smoke.verify_local_fixture(media,meeting,title,*ids)
+            self.assertIn("PRODUCT_UI_MEDIA_STEP_HOLD:LOCAL_BYTES:PREDICATE",out.getvalue())
+            self.assertNotIn("PRIVATE-TEXT",out.getvalue())
+            (media/"a.m4a").write_bytes(prepared[0][2]);(media/"extra").write_text("PRIVATE-TEXT")
+            with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(AssertionError):smoke.verify_local_fixture(media,meeting,title,*ids)
+            (media/"extra").unlink();manifest["automatic_upload"]=True;path.write_text(json.dumps(manifest))
+            with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(AssertionError):smoke.verify_local_fixture(media,meeting,title,*ids)
+    def test_media_step_exception_is_finite(self):
+        import contextlib,io,subprocess
+        for exc,expected in ((AssertionError("PRIVATE"),"PREDICATE"),(subprocess.CalledProcessError(1,["PRIVATE"]),"COMMAND"),(OSError("PRIVATE"),"READ"),(ValueError("PRIVATE"),"PARSE"),(ImportError("PRIVATE"),"IMPORT"),(RuntimeError("PRIVATE"),"CONTRACT")):
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out),self.assertRaises(type(exc)):
+                with smoke.media_step("COPY_AUDIO"):raise exc
+            self.assertEqual(out.getvalue().splitlines(),["PRODUCT_UI_MEDIA_STEP:COPY_AUDIO:BEGIN","PRODUCT_UI_MEDIA_STEP_HOLD:COPY_AUDIO:"+expected])
     def test_viewport(self):
         self.assertEqual(smoke.viewport("Physical size: 1080x2400\nOverride size: 640x1280","Physical density: 420\nOverride density: 320","2.0"),(640,1280,320,2.0))
         self.assertEqual(smoke.check_profile("narrow-large",640,1280,320,2,False),320)
