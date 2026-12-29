@@ -536,6 +536,48 @@ class SmokeTest(unittest.TestCase):
         root.remove(duplicate)
         self.assertIsNone(smoke.visible_rect(ET.fromstring('<node bounds="[-1,0][100,60]"/>'),320,640,48))
 
+    def test_popup_diagnostics_and_strict_scroll(self):
+        field="Preferred agent";dims=(720,1280,320);safe=(0,48,720,1200)
+        def tree(target=False):
+            root=ET.Element('hierarchy');lst=ET.SubElement(root,'node',{'package':P,'class':'android.widget.ListView','enabled':'true','clickable':'false','scrollable':'true','bounds':'[20,200][700,700]'})
+            ET.SubElement(lst,'node',{'package':P,'class':'android.widget.CheckedTextView','resource-id':'android:id/text1','text':'No default (local only)','enabled':'true','clickable':'true','bounds':'[20,200][700,296]'})
+            if target:ET.SubElement(lst,'node',{'package':P,'class':'android.widget.CheckedTextView','resource-id':'android:id/text1','text':'FixtureAgent','enabled':'true','clickable':'true','bounds':'[20,300][700,396]'})
+            return root
+        self.assertEqual(smoke.popup_row_evidence(tree(),field,*dims,safe),(None,'ROW_MISSING'))
+        self.assertIsNotNone(smoke.exact_popup_scroll(tree(),field,*dims,safe));self.assertIsNone(smoke.exact_popup_scroll(tree(True),field,*dims,safe))
+        for key,bad,reason in (('resource-id','other:id/text1','ROW_IDENTITY'),('visible-to-user','false','ROW_HIDDEN'),('enabled','false','ROW_DISABLED'),('clickable','false','ROW_NOT_ACTIONABLE'),('bounds','[20,300][700,395]','ROW_UNDERSIZED'),('bounds','[20,650][700,746]','ROW_CLIPPED')):
+            t=tree(True);t[0][1].set(key,bad);self.assertEqual(smoke.popup_row_evidence(t,field,*dims,safe),(None,reason))
+        self.assertEqual(smoke.popup_row_evidence(tree(True),field,*dims,(0,350,720,1200)),(None,'ROW_OUTSIDE_SAFE'))
+        for key,bad in (('scrollable','false'),('bounds','[20,1180][700,1279]')):
+            t=tree();t[0].set(key,bad);self.assertIsNone(smoke.exact_popup_scroll(t,field,*dims,safe))
+        t=tree();t[0][0].set('text','wrong list');self.assertIsNone(smoke.exact_popup_scroll(t,field,*dims,safe))
+        # Nonfocusable foreign overlays are unsafe even if the own popup remains focused.
+        for rect in ('[100,300][300,400]','[0,0][720,1280]',None):
+            t=tree(True);attrs={'package':'foreign','visible-to-user':'true','clickable':'false'}
+            if rect is not None:attrs['bounds']=rect
+            ET.SubElement(t,'node',attrs)
+            with self.assertRaisesRegex(smoke.PopupHold,'FOREIGN_OVERLAY'):smoke.popup_row_evidence(t,field,*dims,safe)
+            t=tree();ET.SubElement(t,'node',attrs)
+            with self.assertRaisesRegex(smoke.PopupHold,'FOREIGN_OVERLAY'):smoke.exact_popup_scroll(t,field,*dims,safe)
+        t=tree(True);ET.SubElement(t,'node',{'package':'com.android.systemui','bounds':'[0,0][720,48]'})
+        self.assertEqual(smoke.popup_row_evidence(t,field,*dims,safe)[0],(20,300,700,396))
+        t=tree();ET.SubElement(t,'node',{'package':'foreign','visible-to-user':'false','bounds':'[0,0][720,1280]'})
+        self.assertIsNotNone(smoke.exact_popup_scroll(t,field,*dims,safe))
+        t=tree();ET.SubElement(t,'node',dict(t[0].attrib));self.assertIsNone(smoke.exact_popup_scroll(t,field,*dims,safe))
+        state={'scrolled':False,'tapped':False};touch=[]
+        readback=ET.Element('hierarchy');spin=ET.SubElement(readback,'node',{'package':P,'class':'android.widget.Spinner','content-desc':field,'enabled':'true','bounds':'[20,200][700,296]'})
+        ET.SubElement(spin,'node',{'package':P,'text':'FixtureAgent','bounds':'[20,200][700,296]'})
+        def window():return ('ACTIVITY',None) if state['tapped'] else ('POPUP','exact')
+        def read():return readback if state['tapped'] else tree(state['scrolled'])
+        def scroll(x,start,end):touch.append(('scroll',x,start,end));state['scrolled']=True
+        def tap(x,y):touch.append(('tap',x,y));state['tapped']=True
+        smoke.select_owned_spinner(window,read,tap,field,*dims,read_safe=lambda:safe,scroll_once=scroll,clock=lambda:0,sleep=lambda _:None)
+        self.assertEqual([row[0] for row in touch],['scroll','tap']);self.assertEqual(touch[-1],('tap',360,348))
+        with self.assertRaisesRegex(smoke.PopupHold,'POPUP_NOT_OPEN'):
+            smoke.select_owned_spinner(lambda:('ACTIVITY',None),lambda:self.fail('no popup read'),lambda *_:self.fail('no touch'),field,*dims,read_safe=lambda:safe,scroll_once=lambda *_:self.fail('no scroll'),clock=lambda:0,sleep=lambda _:None)
+        with self.assertRaisesRegex(smoke.PopupHold,'ROW_OUTSIDE_SAFE'):
+            smoke.select_owned_spinner(lambda:('POPUP','exact'),lambda:tree(True),lambda *_:self.fail('no touch'),field,*dims,read_safe=lambda:None,scroll_once=lambda *_:self.fail('no scroll'),clock=lambda:0,sleep=lambda _:None)
+
     def test_owned_native_spinner_popup_selection(self):
         import re,io,contextlib
         uid=10123;title='Window{abc u0 PopupWindow:2def}';app='mFocusedApp=ActivityRecord{def u0 '+P+'/.MainActivity t15}'
@@ -548,11 +590,14 @@ class SmokeTest(unittest.TestCase):
         for bad in (popup.replace(owner,owner.replace(P,'another.app')),popup.replace(owner,owner.replace(str(uid),'10124')),popup.replace(owner,owner.replace('false','true')),popup.replace(owner,'    unrelated=true'),popup.replace('Window #0 '+title,'Window #0 Window{333 u0 PopupWindow:2def}'),popup.replace(app,'mFocusedApp=null'),popup.replace(app,app.replace(P,'other.app')),popup+"mCurrentFocus=null\n",popup.replace('PopupWindow:2def','OtherWindow:2def'),popup.replace(owner,owner+'\n'+owner)):
             with self.subTest(bad=bad),self.assertRaises(smoke.PopupHold):smoke.spinner_window_evidence(bad,uid)
         for field,value in smoke.SPINNER_FIXTURES.items():
-            dims=(720,1280,320);tree=ET.Element('hierarchy');lst=ET.SubElement(tree,'node',{'package':P,'class':'android.widget.ListView','enabled':'true','clickable':'true','bounds':'[20,200][700,700]'})
-            row=ET.SubElement(lst,'node',{'package':P,'class':'android.widget.CheckedTextView','resource-id':'android:id/text1','text':value,'visible-to-user':'true','enabled':'true','clickable':'false','bounds':'[20,300][700,396]'})
+            dims=(720,1280,320);tree=ET.Element('hierarchy');lst=ET.SubElement(tree,'node',{'package':P,'class':'android.widget.ListView','enabled':'true','clickable':'false','bounds':'[20,200][700,700]'})
+            row=ET.SubElement(lst,'node',{'package':P,'class':'android.widget.CheckedTextView','resource-id':'android:id/text1','text':value,'visible-to-user':'true','enabled':'true','clickable':'true','bounds':'[20,300][700,396]'})
             self.assertEqual(smoke.popup_spinner_row(tree,field,*dims),(20,300,700,396))
-            for key,invalid in [('resource-id','other:id/text1'),('class','android.widget.TextView'),('text',value+' extra'),('enabled','false'),('bounds','[20,300][700,395]'),('bounds','[20,650][700,746]'),('package','another.app')]:
+            for key,invalid in [('resource-id','other:id/text1'),('class','android.widget.TextView'),('text',value+' extra'),('enabled','false'),('bounds','[20,300][700,395]'),('bounds','[20,650][700,746]')]:
                 old=row.get(key);row.set(key,invalid);self.assertIsNone(smoke.popup_spinner_row(tree,field,*dims));row.set(key,old)
+            old=row.get('package');row.set('package','another.app')
+            with self.assertRaisesRegex(smoke.PopupHold,'FOREIGN_OVERLAY'):smoke.popup_spinner_row(tree,field,*dims)
+            row.set('package',old)
             duplicate=ET.SubElement(lst,'node',row.attrib)
             with self.assertRaises(smoke.PopupHold):smoke.popup_spinner_row(tree,field,*dims)
             lst.remove(duplicate)

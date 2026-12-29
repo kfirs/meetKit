@@ -291,7 +291,7 @@ printf 'unexpected continuation'
     def test_settings_export_dedicated_one_shot(self):
         active=ROOT.parent.parent/".github/workflows/meetmekit-settings-export-v5-once.yml"
         s=active.read_text();outer=(ROOT/"ci-product-ui-once.sh").read_text()
-        branch="codex/meetkit-settings-export-v5-qualification";parent="7f7ebf03ab52b85793911acd12ece3414c829c9c"
+        branch="codex/meetkit-settings-export-v5-qualification";parent="2d13c03098f16f4552a3590591dcceedcb842513"
         self.assertIn("branches: ["+branch+"]",s)
         self.assertIn("paths: ['.github/workflows/meetmekit-settings-export-v5-once.yml']",s)
         self.assertIn("github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/"+branch+"' && github.event.before == '"+parent+"'",s)

@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-settings-export:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-settings-export-v5-qualification' && github.event.before == '7f7ebf03ab52b85793911acd12ece3414c829c9c'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-settings-export-v5-qualification' && github.event.before == '2d13c03098f16f4552a3590591dcceedcb842513'
     env:
-      MEETKIT_APPROVED_PARENT: 7f7ebf03ab52b85793911acd12ece3414c829c9c
+      MEETKIT_APPROVED_PARENT: 2d13c03098f16f4552a3590591dcceedcb842513
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

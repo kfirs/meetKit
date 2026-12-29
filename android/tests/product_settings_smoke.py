@@ -378,7 +378,7 @@ def wait_settings_own_focus(read_window,read_ime,read_tree,label,expected,width,
 # WindowState identifies the actual owner UID and package in its own block.
 SPINNER_FIXTURES={"Preferred agent":"FixtureAgent","Preferred transcript language":"Hebrew"}
 SPINNER_REASON={'Preferred agent':'AGENT','Preferred transcript language':'LANGUAGE'}
-POPUP_CODES=frozenset({'WINDOW_UNKNOWN','WINDOW_FOREIGN','OWNER_MISMATCH','PERMISSION_OVERLAY','ROW_AMBIGUOUS','ROW_NOT_VISIBLE','ROW_CHANGED','READBACK_UNCONFIRMED','TIMEOUT'})
+POPUP_CODES=frozenset({'WINDOW_UNKNOWN','WINDOW_FOREIGN','OWNER_MISMATCH','PERMISSION_OVERLAY','FOREIGN_OVERLAY','ROW_AMBIGUOUS','ROW_NOT_VISIBLE','POPUP_NOT_OPEN','ROW_MISSING','ROW_IDENTITY','ROW_HIDDEN','ROW_PARENT','ROW_DISABLED','ROW_NOT_ACTIONABLE','ROW_UNDERSIZED','ROW_CLIPPED','ROW_OUTSIDE_SAFE','ROW_CHANGED','READBACK_UNCONFIRMED','TIMEOUT'})
 class PopupHold(AssertionError):
     def __init__(self,code):
         require(code in POPUP_CODES,'Unknown popup HOLD code');self.code=code;super().__init__(code)
@@ -400,23 +400,68 @@ def spinner_window_evidence(raw,uid):
     if owners!=[(str(uid),'false',PACKAGE)]:raise PopupHold('OWNER_MISMATCH')
     return ('POPUP',current[0])
 
-def popup_spinner_row(tree,field,width,height,dpi):
+def inside_rect(inner,outer):
+    return inner is not None and outer is not None and outer[0]<=inner[0]<inner[2]<=outer[2] and outer[1]<=inner[1]<inner[3]<=outer[3]
+
+def reject_foreign_popup_overlay(tree,safe):
+    # Exact owning popup and focused app do not exclude a nonfocusable overlay.
+    # Exempt only geometrically disjoint visible system windows (e.g. bars).
+    for n in tree.iter('node'):
+        if n.get('package')==PACKAGE or n.get('visible-to-user')=='false':continue
+        b=rect(n)
+        if b is None or b[0]>b[2] or b[1]>b[3]:raise PopupHold('FOREIGN_OVERLAY')
+        if max(b[0],safe[0])<min(b[2],safe[2]) and max(b[1],safe[1])<min(b[3],safe[3]):raise PopupHold('FOREIGN_OVERLAY')
+
+SPINNER_KNOWN={"Preferred agent":("No default (local only)","FixtureAgent"),"Preferred transcript language":("Choose manually","Hebrew","English","Mixed Hebrew / English")}
+
+def popup_row_evidence(tree,field,width,height,dpi,safe=None):
     require(field in SPINNER_FIXTURES,'Unknown fixture spinner')
     if any(n.get('package','').endswith('permissioncontroller') for n in tree.iter('node')):raise PopupHold('PERMISSION_OVERLAY')
-    parents={c:p for p in tree.iter() for c in p};minimum=round(dpi*48/160)
-    rows=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.CheckedTextView' and n.get('resource-id')=='android:id/text1' and n.get('text')==SPINNER_FIXTURES[field] and n.get('visible-to-user')!='false']
+    parents={c:p for p in tree.iter() for c in p};minimum=round(dpi*48/160);safe=(0,0,width,height) if safe is None else safe
+    reject_foreign_popup_overlay(tree,safe)
+    exact=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('text')==SPINNER_FIXTURES[field]]
+    rows=[n for n in exact if n.get('class')=='android.widget.CheckedTextView' and n.get('resource-id')=='android:id/text1']
     if len(rows)>1:raise PopupHold('ROW_AMBIGUOUS')
-    if not rows:return None
-    row=rows[0];parent=parents.get(row)
+    if not rows:return (None,'ROW_IDENTITY' if exact else 'ROW_MISSING')
+    row=rows[0]
+    if row.get('visible-to-user')=='false':return (None,'ROW_HIDDEN')
+    parent=parents.get(row)
     while parent is not None and parent.get('class')!='android.widget.ListView':
-        if parent.get('package')!=PACKAGE:return None
+        if parent.get('package')!=PACKAGE:return (None,'ROW_PARENT')
         parent=parents.get(parent)
-    if parent is None or parent.get('package')!=PACKAGE or parent.get('enabled')!='true' or row.get('enabled')!='true':return None
-    if row.get('clickable')!='true' and parent.get('clickable')!='true':return None
+    if parent is None or parent.get('package')!=PACKAGE:return (None,'ROW_PARENT')
+    # AOSP AbsListView marks the container clickable=false; actionable item
+    # delegate, not the list itself, is the actual native row click target.
+    if parent.get('enabled')!='true' or row.get('enabled')!='true':return (None,'ROW_DISABLED')
+    if row.get('clickable')!='true':return (None,'ROW_NOT_ACTIONABLE')
     bound=visible_rect(row,width,height,minimum);region=visible_rect(parent,width,height,minimum)
-    if not bound or not region:return None
-    x1,y1,x2,y2=bound;a,b,c,d=region
-    return bound if a<=x1<x2<=c and b<=y1<y2<=d else None
+    if not bound:return (None,'ROW_UNDERSIZED')
+    if not region or not inside_rect(bound,region):return (None,'ROW_CLIPPED')
+    if not inside_rect(bound,safe):return (None,'ROW_OUTSIDE_SAFE')
+    return (bound,None)
+
+def popup_spinner_row(tree,field,width,height,dpi):
+    return popup_row_evidence(tree,field,width,height,dpi)[0]
+
+def exact_popup_scroll(tree,field,width,height,dpi,safe):
+    # Only one positively owned scrollable native list containing the expected
+    # previous default row. No swipe on unknown popup or partially hidden row.
+    require(field in SPINNER_KNOWN,'Unknown fixture spinner')
+    if any(n.get('package','').endswith('permissioncontroller') for n in tree.iter('node')):raise PopupHold('PERMISSION_OVERLAY')
+    reject_foreign_popup_overlay(tree,safe)
+    lists=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.ListView' and n.get('enabled')=='true' and n.get('scrollable')=='true' and n.get('visible-to-user')!='false']
+    if len(lists)!=1:return None
+    lst=lists[0];minimum=round(dpi*48/160);region=visible_rect(lst,width,height,minimum*2)
+    if not inside_rect(region,safe):return None
+    rows=[n for n in lst.iter('node') if n.get('class')=='android.widget.CheckedTextView' and n.get('resource-id')=='android:id/text1' and n.get('visible-to-user')!='false']
+    labels=[n.get('text') for n in rows]
+    previous=SPINNER_KNOWN[field][0]
+    if not rows or len(labels)!=len(set(labels)) or any(n.get('package')!=PACKAGE or label not in SPINNER_KNOWN[field] for n,label in zip(rows,labels)) or labels.count(previous)!=1 or SPINNER_FIXTURES[field] in labels:return None
+    prior=rows[labels.index(previous)]
+    if prior.get('enabled')!='true' or prior.get('clickable')!='true' or not inside_rect(visible_rect(prior,width,height,minimum),region):return None
+    x1,y1,x2,y2=region;x=(x1+x2)//2;start=y1+(y2-y1)*3//4;end=y1+(y2-y1)//4
+    if start-end<minimum:return None
+    return (x,start,end,region,tuple(labels))
 
 def selected_spinner_value(tree,field,width,height,dpi):
     if any(n.get('package','').endswith('permissioncontroller') for n in tree.iter('node')):raise PopupHold('PERMISSION_OVERLAY')
@@ -424,26 +469,38 @@ def selected_spinner_value(tree,field,width,height,dpi):
     if len(nodes)>1:raise PopupHold('ROW_AMBIGUOUS')
     return len(nodes)==1 and any(n.get('package')==PACKAGE and n.get('text')==SPINNER_FIXTURES[field] and n.get('visible-to-user')!='false' and visible_rect(n,width,height,1) for n in nodes[0].iter('node'))
 
-def select_owned_spinner(read_window,read_tree,tap_once,field,width,height,dpi,*,clock=time.monotonic,sleep=time.sleep):
+def select_owned_spinner(read_window,read_tree,tap_once,field,width,height,dpi,*,read_safe=None,scroll_once=None,clock=time.monotonic,sleep=time.sleep):
     require(field in SPINNER_FIXTURES,'Unknown fixture spinner')
-    deadline=clock()+15;previous=None;reason='ROW_NOT_VISIBLE';selected=False
+    def safe_rect():
+        value=read_safe() if read_safe is not None else (0,0,width,height) # default only pure host tests
+        if not isinstance(value,tuple) or len(value)!=4 or not all(type(v) is int for v in value) or not inside_rect(value,(0,0,width,height)):raise PopupHold('ROW_OUTSIDE_SAFE')
+        return value
+    deadline=clock()+15;previous=None;reason='POPUP_NOT_OPEN';selected=False;scrolled=False;popup_seen=False
     for _ in range(6):
         if clock()>=deadline:break
         window=read_window()
-        if window[0]=='ACTIVITY':previous=None
+        if window[0]=='ACTIVITY':
+            previous=None;reason='ROW_CHANGED' if popup_seen else 'POPUP_NOT_OPEN'
         else:
-            tree=read_tree();current=read_window()
+            popup_seen=True;tree=read_tree();current=read_window()
             if current!=window:previous=None;reason='ROW_CHANGED'
             else:
-                bound=popup_spinner_row(tree,field,width,height,dpi)
-                if bound is None:previous=None;reason='ROW_NOT_VISIBLE'
-                elif previous==(window,bound):
-                    if read_window()!=window:raise PopupHold('ROW_CHANGED')
+                safe=safe_rect();bound,why=popup_row_evidence(tree,field,width,height,dpi,safe)
+                if bound is None:
+                    previous=None;reason=why
+                    if why=='ROW_MISSING' and not scrolled and scroll_once is not None and read_safe is not None:
+                        proof=exact_popup_scroll(tree,field,width,height,dpi,safe)
+                        if proof is not None:
+                            fresh=read_tree();safe2=safe_rect()
+                            if read_window()!=window or safe2!=safe or exact_popup_scroll(fresh,field,width,height,dpi,safe2)!=proof or popup_row_evidence(fresh,field,width,height,dpi,safe2)[1]!='ROW_MISSING' or clock()>=deadline:raise PopupHold('ROW_CHANGED')
+                            x,start,end,_,_=proof;scroll_once(x,start,end);scrolled=True
+                elif previous==(window,bound,safe):
+                    if safe_rect()!=safe or read_window()!=window:raise PopupHold('ROW_CHANGED')
                     if clock()>=deadline:raise PopupHold('TIMEOUT')
                     tap_once((bound[0]+bound[2])//2,(bound[1]+bound[3])//2)
                     selected=True
                     break # never repeat selection
-                else:previous=(window,bound);reason='ROW_CHANGED'
+                else:previous=(window,bound,safe);reason='ROW_CHANGED'
         sleep(.3)
     else:raise PopupHold(reason)
     if not selected:raise PopupHold(reason)
@@ -1085,7 +1142,9 @@ def main():
         if not re.fullmatch(r'[1-9][0-9]{4,}',uid_raw):raise PopupHold('OWNER_MISMATCH')
         def read(*cmd):return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=4).strip()
         window=lambda:spinner_window_evidence(read("dumpsys","window"),int(uid_raw))
-        select_owned_spinner(window,lambda:raw_tree(read),lambda x,y:sh("input","tap",str(x),str(y)),field,width,height,dpi)
+        from product_usability_observer import source_safe
+        safe=lambda:source_safe(read("dumpsys","window","displays"),width,height)
+        select_owned_spinner(window,lambda:raw_tree(read),lambda x,y:sh("input","tap",str(x),str(y)),field,width,height,dpi,read_safe=safe,scroll_once=lambda x,start,end:sh("input","swipe",str(x),str(start),str(x),str(end),"350"))
 
     def wait_list_fixture():
         # The selected detail and list row deliberately share a title. Verify
