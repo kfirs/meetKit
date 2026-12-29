@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -1110,18 +1111,25 @@ def main():
         wait_status("Microphone recording");assert_op(True);notice(True);assert_offline()
     def wait_late(meeting,pid,accepted,initial,expected,canonical_pid,canonical_bytes):
         require(type(accepted) is bool and any(pid==r[0] for r in camera_requests) and any(canonical_pid==r[0] for r in camera_requests),"CAMERA_RECEIPT_SCOPE")
-        deadline=time.monotonic()+45;got=None
+        require(UUID_RE.fullmatch(pid) is not None,"CAMERA_RECEIPT_SCOPE")
+        # ADB exec-out uses the raw exec protocol: remote stderr can appear as
+        # stdout and remote exit code is not propagated. Use negotiated shell_v2
+        # with no PTY, and require a positive regular-file marker before bytes.
+        command=C.receipt_probe_command(pid)
+        deadline=time.monotonic()+45;status="UNAVAILABLE"
         while time.monotonic()<deadline:
             try:
-                found=adb("exec-out","run-as",C.FIXTURE,"head","-c","65","files/receipt-"+pid,timeout=3)
-                if found:got=found;break
-            except Hold as exc:
-                if str(exc)!="COMMAND_HOLD":raise
+                with_status=subprocess.run(["adb","-s",a.serial,"shell","-T",
+                    "run-as "+C.FIXTURE+" sh -c "+shlex.quote(command)],
+                    stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=3,check=True)
+                if with_status.stderr:break
+                observed=C.late_receipt_probe(with_status.stdout,accepted)
+                if observed!="ABSENT":status=observed;break
+            except (OSError,subprocess.SubprocessError):break
             time.sleep(.5)
         # Diagnostic readback is independently scoped to exact fixture-owned
         # media identities, even if the atomic receipt was absent or nonpassing.
         require(selected_meeting()==meeting and current_component()==C.PRODUCT_COMPONENT,"CAMERA_DIAG_SCOPE")
-        status=C.late_receipt(got,accepted)
         def probe(read,expected,initial=None):
             try:return C.late_bytes(read(),expected,initial)
             except Hold:return "UNAVAILABLE"
@@ -1155,6 +1163,7 @@ def main():
         require(re.fullmatch(r"emulator-[0-9]+",a.serial) is not None and re.fullmatch(r"[A-Za-z0-9_-]+",a.avd) is not None,"EMULATOR_SCOPE")
         require(run_cmd(["adb","devices"]).decode().split()==["List","of","devices","attached",a.serial,"device"],"EMULATOR_SOLE")
         require(sh("getprop","ro.kernel.qemu").strip()=="1" and sh("getprop","ro.build.version.sdk").strip()=="35","EMULATOR_IDENTITY")
+        require("shell_v2" in adb("features").decode("ascii","strict").replace(",","\n").splitlines(),"CAMERA_RECEIPT_PROTOCOL")
         require(adb("emu","avd","name").decode().splitlines()==[a.avd,"OK"],"AVD_IDENTITY")
         avd_home=Path(os.environ["ANDROID_AVD_HOME"])
         with (avd_home/(a.avd+".avd")/"config.ini").open("rb") as f:config=f.read(262145)

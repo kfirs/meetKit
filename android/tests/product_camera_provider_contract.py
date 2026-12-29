@@ -1,5 +1,5 @@
 """Pure synthetic provider and safe visible selector/ZIP proof; not a camera API."""
-import base64,hashlib,io,json,re,zipfile
+import base64,hashlib,io,json,re,shlex,zipfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -215,6 +215,26 @@ def late_receipt(raw,accepted):
     if re.fullmatch(r"(SAVE|CANCEL)_APPEND_(OK|FAILED)_CLOSE_(OK|FAILED)_REOPEN_(DENIED|OPEN|UNKNOWN)",status) is None:return "INVALID"
     if not status.startswith(("SAVE" if accepted else "CANCEL")+"_"):return "WRONG_PHASE"
     return status
+
+def receipt_probe_command(pid):
+    require(valid_id(pid),"CAMERA_RECEIPT_SCOPE")
+    path="files/receipt-"+pid
+    command=("p="+shlex.quote(path)+"; "
+             "if [ -L \"$p\" ]; then printf INVALID; "
+             "elif [ ! -e \"$p\" ]; then printf ABSENT; "
+             "elif [ ! -f \"$p\" ]; then printf INVALID; "
+             "else printf 'PRESENT\\n'; head -c 65 \"$p\"; fi")
+    return command
+
+
+def late_receipt_probe(raw,accepted):
+    """Only explicit absent base file can be polled; empty published file is invalid."""
+    require(type(accepted) is bool,"CAMERA_RECEIPT_SCOPE")
+    if raw==b"ABSENT":return "ABSENT"
+    if type(raw) is not bytes or not raw.startswith(b"PRESENT\n"):return "INVALID"
+    result=late_receipt(raw[len(b"PRESENT\n"):],accepted)
+    return "INVALID" if result=="UNAVAILABLE" else result
+
 
 def late_bytes(actual,expected,initial=None):
     """Only compare bounded exact synthetic byte arrays; return no contents."""

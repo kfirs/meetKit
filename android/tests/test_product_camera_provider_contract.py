@@ -166,6 +166,37 @@ class Contract(unittest.TestCase):
         self.assertEqual(C.late_bytes(LATE,JPEG+LATE,JPEG),"OTHER")
         self.assertEqual(C.late_bytes(JPEG,JPEG),"EXACT")
         self.assertEqual(C.late_bytes(JPEG+LATE,JPEG),"OTHER")
+    def test_receipt_probe_missing_vs_existing(self):
+        self.assertEqual(C.late_receipt_probe(b"ABSENT",True),"ABSENT")
+        positive=b"SAVE_APPEND_OK_CLOSE_OK_REOPEN_DENIED"
+        self.assertEqual(C.late_receipt_probe(b"PRESENT\n"+positive,True),positive.decode())
+        for raw in (b"",b"INVALID",b"head: no such file",b"PRESENT\n",b"PRESENT\n"+positive+b"\n",b"PRESENT\n"+b"X"*65):
+            self.assertEqual(C.late_receipt_probe(raw,True),"INVALID")
+        self.assertEqual(C.late_receipt_probe(b"PRESENT\n"+positive,False),"WRONG_PHASE")
+        source=(Path(__file__).resolve().parent/"product_camera_provider_smoke.py").read_text()
+        helper=source.split("def wait_late(",1)[1].split("def stage_begin(",1)[0]
+        self.assertIn('"shell","-T"',helper);self.assertIn('stderr=subprocess.PIPE',helper);self.assertIn('check=True',helper)
+        self.assertIn('if observed!="ABSENT":status=observed;break',helper)
+        self.assertNotIn('adb("exec-out"',helper)
+        self.assertIn('"shell_v2" in adb("features")',source)
+
+    def test_real_shell_receipt_publication(self):
+        import subprocess,tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);folder=root/"files";folder.mkdir();target=folder/("receipt-"+P)
+            cmd=C.receipt_probe_command(P)
+            def observe():
+                p=subprocess.run(["sh","-c",cmd],cwd=tmp,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True)
+                self.assertEqual(p.stderr,b"");return C.late_receipt_probe(p.stdout,True)
+            self.assertEqual(observe(),"ABSENT")
+            pending=target.with_suffix(".new");pending.write_bytes(b"SAVE_APPEND_OK_CLOSE_OK_REOPEN_DENIED")
+            self.assertEqual(observe(),"ABSENT")
+            pending.replace(target);self.assertEqual(observe(),"SAVE_APPEND_OK_CLOSE_OK_REOPEN_DENIED")
+            target.write_bytes(b"");self.assertEqual(observe(),"INVALID")
+            target.unlink();target.symlink_to(folder/"unknown");self.assertEqual(observe(),"INVALID")
+            target.unlink();target.mkdir();self.assertEqual(observe(),"INVALID")
+            with self.assertRaises(C.CameraHold):C.receipt_probe_command("../unsafe")
+
     def test_atomic_fixture_and_exact_diagnostic_allowlist(self):
         import importlib.util
         lane=Path(__file__).resolve().parents[2]/"experiments/product-camera-provider-smoke"
