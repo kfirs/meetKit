@@ -22,7 +22,7 @@ final class CanonicalCaptureLifecycleTest {
    public void emergencyRelease(){emergencies++;active=false;}
    public boolean microphoneActive(){return active;}
  }
- static final class Cam implements Camera{Photo photo;int requests;public void request(Photo p)throws Exception{photo=p;requests++;}}
+ static final class Cam implements Camera{Photo photo;int requests;boolean rejectAdmission;public void preflight(String meeting)throws Exception{if(rejectAdmission)throw new IOException("camera_low_storage");}public void request(Photo p)throws Exception{photo=p;requests++;}}
  static class Valid implements Validator{
    final Mic mic;boolean reject,mutate;Work duringPhoto;
    Valid(Mic m){mic=m;}
@@ -68,6 +68,9 @@ final class CanonicalCaptureLifecycleTest {
      denied(()->x.lane.start(new Permit(u(3),true,false,()->true),"no consent"));denied(()->x.lane.start(new Permit(u(3),false,true,()->true),"no foreground"));
      Permit canceled=new Permit(u(3),true,true,()->true);canceled.cancel();denied(()->x.lane.start(canceled,"canceled"));check(x.mic.starts==0);
      x.start(u(3));denied(()->MeetingStore.create(x.context,"legacy","","",false));check(!x.lane.requestStop(u(99))&&x.mic.active);
+     x.camera.rejectAdmission=true;int beforeAdmission=x.events(u(3)).length();
+     denied(()->x.lane.requestPhoto(u(3),true,true));check(x.mic.active&&x.camera.requests==0&&x.events(u(3)).length()==beforeAdmission);
+     x.camera.rejectAdmission=false;
      x.clock.t=110;denied(()->x.lane.requestPhoto(u(3),true,false));Photo photo=x.lane.requestPhoto(u(3),true,true);check(photo==x.camera.photo&&photo.file.isFile()&&x.mic.active);
      x.clock.t=200;check(x.lane.finish(u(3))==Finish.PHOTO_PENDING&&!x.mic.active&&"PAUSED".equals(x.state(u(3))));
      JSONObject segment=x.last(u(3),"segment_closed").getJSONObject("payload").getJSONObject("media");

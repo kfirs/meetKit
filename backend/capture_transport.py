@@ -24,6 +24,7 @@ from .capture_ready import MAX_CHUNK, MAX_ITEMS, MAX_TOTAL_MEDIA
 from .event_journal import MAX_EVENTS
 
 PREFIX = "/local-test/capture"
+OWNER_PREFIX = PREFIX + "/owner/v1"
 MAX_BODY = 128 * 1024
 Identifier = Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
 Digest = Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{64}$")]
@@ -34,6 +35,12 @@ ItemIds = Annotated[list[Identifier], Field(max_length=MAX_ITEMS)]
 
 class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class DefaultBody(Body):
+    config_id: Identifier | None
+    expected_config_id: Identifier | None
+    confirmed: StrictBool
 
 
 class ResolveBody(Body):
@@ -225,6 +232,33 @@ def create_local_capture_test_app(coordinator: CaptureHandoffCoordinator,
     def review(correlation:Identifier,b:ReviewBody,actor:Actor=Depends(owner)):
         return _state(_invoke(coordinator.review_complete,actor,correlation,**b.model_dump()))
 
+    def owner_envelope(data):
+        return {"contract":"meetkit-owner-v1","synthetic_only":True,
+                "hosted_identity_verified":False,"external_delivery":"disabled",
+                "connection_observation":"synthetic_local_only",**data}
+
+    @app.get(OWNER_PREFIX+"/settings")
+    def owner_settings(actor:Actor=Depends(owner)):
+        return owner_envelope(_invoke(coordinator.owner_settings,actor))
+
+    @app.post(OWNER_PREFIX+"/settings/default")
+    def owner_default(b:DefaultBody,actor:Actor=Depends(owner)):
+        return owner_envelope(_invoke(coordinator.owner_set_default,actor,**b.model_dump()))
+
+    @app.get(OWNER_PREFIX+"/meetings/{meeting_id}/route")
+    def owner_route(meeting_id:Identifier,actor:Actor=Depends(owner)):
+        return owner_envelope(_invoke(coordinator.owner_route_status,actor,meeting_id))
+
+    @app.get(OWNER_PREFIX+"/history")
+    def owner_history_v1(actor:Actor=Depends(owner)):
+        return owner_envelope({"meetings":[asdict(r) for r in _invoke(coordinator.history,actor)]})
+
+    @app.get(OWNER_PREFIX+"/meetings/{meeting_id}/results/{revision}")
+    def owner_result_v1(meeting_id:Identifier,revision:Annotated[str,Field(pattern=r"^[1-9][0-9]{0,2}$")],actor:Actor=Depends(owner)):
+        return owner_envelope({"result":read_result(meeting_id,revision,actor)["result"]})
+
+    # Actual enrolment and connection verification, selecting per-meeting
+    # artifacts and receipt of owner consent remain trusted local boundaries.
     # No external action endpoint: revoke/delete/prepare/recover are existing
     # trusted authority operations. Transport checks current authority on calls.
     return app

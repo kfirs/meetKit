@@ -36,6 +36,9 @@ public class MainActivity extends Activity {
     private long historyRequest=0,historyLoaded=-1;private Button previousPage,nextPage;
     private TextView uploadDestination;private String verifiedOrigin="",verifiedKey="",consentedOrigin="",consentedKey="";
     private boolean uploadVerified;
+    private ProductPreferences savedPreferences=ProductPreferences.empty(),draftPreferences=ProductPreferences.empty();
+    private TextView preferenceSummary,preferenceHelp;private EditText agentName;private Button addAgent,removeAgent,savePreferences;
+    private Spinner agentChoice,languageChoice;private boolean bindingPreferences;
     private static final AtomicBoolean playbackActive=new AtomicBoolean();
     private static final AtomicInteger playbackGeneration=new AtomicInteger();private static MediaPlayer player; // playback worker only
 
@@ -50,7 +53,7 @@ public class MainActivity extends Activity {
         status=label("Checking local capture…");status.setTextSize(18);status.setPadding(dp(12),dp(16),dp(12),dp(16));status.setBackground(card(SURFACE,0xff64566d));status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         captureNav=button("Capture",()->showTab(0,true));meetingsNav=button("Meetings",()->showTab(1,true));agentsNav=button("Settings · Agents",()->showTab(2,true));
         capturePanel=panel();layout=capturePanel;heading("Living meeting");label("Start only with everyone's consent. The microphone state above is based on the recorder, not an animation.");
-        title=field("Meeting title (optional)",false);title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(240)});consent=new CheckBox(this);consent.setText("Everyone agrees to recording and photos");styleCheck(consent);layout.addView(consent);
+        preferenceSummary=label("");title=field("Meeting title (optional)",false);title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(240)});consent=new CheckBox(this);consent.setText("Everyone agrees to recording and photos");styleCheck(consent);layout.addView(consent);
         uploadDestination=label("No verified private server. This meeting stays local.");
         uploadDestination.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         share=new CheckBox(this);share.setText("Allow automatic upload for this meeting");styleCheck(share);share.setSaveEnabled(false);layout.addView(share);
@@ -69,6 +72,21 @@ public class MainActivity extends Activity {
         history=button("Refresh local meetings",this::requestHistory);
         label("Canonical owner history and returned insights are unavailable until current owner authorization and the recorder integration are qualified. No sample records are shown here.");
         agentsPanel=panel();layout=agentsPanel;heading("Agents");label("No verified agent connection is available here yet. Configure a private upload server separately; upload is not agent delivery. No agent receives data just by opening Settings.");
+        heading("Review destination preference");
+        label("These are local display names only, not connected accounts. Leave No default selected for local-only meetings. Choosing a name does not authorize sharing.");
+        agentName=field("Add agent display name",false);agentName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ProductPreferences.MAX_NAME)});
+        addAgent=button("Add named agent",this::addAgentPreference);
+        label("Preferred agent");agentChoice=new Spinner(this);agentChoice.setContentDescription("Preferred agent");agentChoice.setMinimumHeight(dp(48));layout.addView(agentChoice,new LinearLayout.LayoutParams(-1,-2));
+        removeAgent=button("Remove selected name",this::removeAgentPreference);
+        heading("Preferred transcript language");languageChoice=new Spinner(this);languageChoice.setContentDescription("Preferred transcript language");languageChoice.setMinimumHeight(dp(48));layout.addView(languageChoice,new LinearLayout.LayoutParams(-1,-2));
+        preferenceHelp=label("");savePreferences=button("Save agent and language preferences",this::saveProductPreferences);
+        label("No offline processing can start yet. Saving preferences does not download models, start transcription or send any meeting.");
+        savedPreferences=ProductPreferences.decode(getSharedPreferences("product-display-preferences",0).getString("v1",""));draftPreferences=savedPreferences;
+        bindProductPreferences();
+        AdapterView.OnItemSelectedListener preferenceListener=new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> parent,View view,int position,long id){if(!bindingPreferences)updatePreferenceHelp();}
+            public void onNothingSelected(AdapterView<?> parent){}
+        };agentChoice.setOnItemSelectedListener(preferenceListener);languageChoice.setOnItemSelectedListener(preferenceListener);
         heading("Private server (existing upload path)");
         endpoint=field("HTTPS server origin (optional)",false);token=field("Writer token (never displayed or sent except to this server)",true);token.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
         endpoint.setText(getSharedPreferences("upload-config",0).getString("origin",""));
@@ -98,6 +116,51 @@ public class MainActivity extends Activity {
         captureNav.setContentDescription("Capture"+(tab==0?", selected":""));meetingsNav.setContentDescription("Meetings"+(tab==1?", selected":""));agentsNav.setContentDescription("Settings, Agents"+(tab==2?", selected":""));
         scroll.post(()->scroll.scrollTo(0,0));if(tab==1&&refreshNow)requestHistory();
     }
+    private static final String[] LANGUAGES={"manual","he","en","mixed"};
+    private ArrayAdapter<String> preferenceAdapter(List<String> labels){
+        ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
+            @Override public View getView(int position,View convert,android.view.ViewGroup parent){
+                TextView row=(TextView)super.getView(position,convert,parent);row.setTextColor(INK);row.setTextSize(16);row.setMinHeight(dp(48));row.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);return row;
+            }
+        };adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);return adapter;
+    }
+    private void bindProductPreferences(){
+        bindingPreferences=true;
+        List<String> choices=new ArrayList<>();choices.add("No default (local only)");choices.addAll(draftPreferences.names);
+        agentChoice.setAdapter(preferenceAdapter(choices));agentChoice.setSelection(draftPreferences.names.indexOf(draftPreferences.selected)+1);
+        List<String> languages=new ArrayList<>();for(String lang:LANGUAGES)languages.add(ProductPreferences.languageLabel(lang));
+        languageChoice.setAdapter(preferenceAdapter(languages));languageChoice.setSelection(Arrays.asList(LANGUAGES).indexOf(draftPreferences.language));
+        bindingPreferences=false;updatePreferenceHelp();showSavedPreference();
+    }
+    private ProductPreferences currentPreferenceDraft(){
+        int index=agentChoice.getSelectedItemPosition(),language=languageChoice.getSelectedItemPosition();
+        if(index<0||index>draftPreferences.names.size()||language<0||language>=LANGUAGES.length)throw new IllegalStateException("Selection unavailable");
+        return draftPreferences.choose(index==0?"":draftPreferences.names.get(index-1),LANGUAGES[language]);
+    }
+    private void updatePreferenceHelp(){
+        try{ProductPreferences current=currentPreferenceDraft();preferenceHelp.setText(ProductPreferences.languageAvailability(current.language)+" No verified agent connection.");
+            removeAgent.setEnabled(!current.selected.isEmpty()&&savePreferences.isEnabled()&&!operation.get()&&activeId.isEmpty());
+        }catch(Exception ignored){removeAgent.setEnabled(false);}
+    }
+    private void showSavedPreference(){
+        preferenceSummary.setText((savedPreferences.selected.isEmpty()?"Agent preference: No default (local only)":"Agent preference: "+savedPreferences.selected+" (not connected)")+"\nTranscript language preference: "+ProductPreferences.languageLabel(savedPreferences.language)+". No verified agent transfer or local transcription available.");
+    }
+    private void addAgentPreference(){
+        try{draftPreferences=currentPreferenceDraft().add(agentName.getText().toString());agentName.setText("");bindProductPreferences();}
+        catch(Exception invalid){toast("Use a unique display name (letters, numbers, spaces, hyphens or underscores; up to 48 characters and 8 names). Do not enter a URL or credential.");}
+    }
+    private void removeAgentPreference(){
+        try{ProductPreferences current=currentPreferenceDraft();if(current.selected.isEmpty())return;draftPreferences=current.remove(current.selected);bindProductPreferences();}
+        catch(Exception invalid){toast("Select a saved name to remove.");}
+    }
+    private void saveProductPreferences(){
+        final ProductPreferences expected=savedPreferences;final ProductPreferences proposed;try{proposed=currentPreferenceDraft();}catch(Exception invalid){toast("Choose a valid preference.");return;}
+        new AlertDialog.Builder(this).setTitle("Save local preferences?").setMessage("Preferred agent: "+(proposed.selected.isEmpty()?"No default":proposed.selected)+"\nTranscript language: "+ProductPreferences.languageLabel(proposed.language)+"\nThese choices do not connect an agent, change past meetings, grant access, download a model or send any data.").setNegativeButton("Cancel",null)
+            .setPositiveButton("Save",(d,w)->perform(()->{
+                SharedPreferences prefs=getSharedPreferences("product-display-preferences",0);if(!ProductPreferences.decode(prefs.getString("v1","")).encode().equals(expected.encode()))throw new IOException("Preferences changed; reopen Settings");
+                if(!prefs.edit().putString("v1",proposed.encode()).commit())throw new IOException("Preferences not saved");
+            },()->{savedPreferences=proposed;draftPreferences=proposed;bindProductPreferences();toast("Preferences saved on this device.");},"Could not save preferences.")).show();
+    }
     private void requestHistory(){
         historyRequest++;historyLoaded=-1;historyRows.removeAllViews();historySignature="";recent.setText("Loading local meeting list…");
         previousPage.setEnabled(false);nextPage.setEnabled(false);refresh();
@@ -113,7 +176,7 @@ public class MainActivity extends Activity {
         historySignature=signature;historyRows.removeAllViews();
         LinearLayout previous=layout;layout=historyRows;
         for(int i=from;i<to;i++){JSONObject m=data.get(i);String mid=m.optString("meeting_id");
-            TextView name=label(m.optString("title","Meeting"));name.setTextSize(19);name.setTextColor(AMBER);label(LivingProductState.delivery(m.optString("delivery")));
+            TextView name=label(m.optString("title","Meeting"));name.setTextSize(19);name.setTextColor(AMBER);label(LivingProductState.delivery(m.optString("delivery"))+"\n"+ProductPreferences.agentEligibility(m.optString("delivery")));
             button("Open original evidence",()->reviewMeeting(mid,false)).setContentDescription("Open original evidence for "+m.optString("title","Meeting"));
         }
         recent.setText(data.isEmpty()?"No finished meetings in the loaded local list.":"Showing "+(from+1)+"–"+to+" of "+data.size()+" loaded finished local meetings."+(historyTruncated?" Older records may not be included.":""));
@@ -152,6 +215,9 @@ public class MainActivity extends Activity {
         review.setEnabled(active&&ready&&!live&&state.equals("interrupted"));
         resolvePhoto.setEnabled(active&&ready&&live&&state.equals("paused")&&!microphoneActive&&!activePhotoId.isEmpty());
         history.setEnabled(ready&&!live);retry.setEnabled(ready);
+        boolean editable=!active&&!live&&ready;
+        addAgent.setEnabled(editable);agentName.setEnabled(editable);agentChoice.setEnabled(editable);languageChoice.setEnabled(editable);savePreferences.setEnabled(editable);
+        removeAgent.setEnabled(editable&&agentChoice.getSelectedItemPosition()>0);
     }
     /** Never parse history or block on the metadata lock on the UI thread. At most one refresh outstanding. */
     private void refresh(){
@@ -310,12 +376,12 @@ public class MainActivity extends Activity {
     }else if(r==11){final String id=exportMeeting;exportMeeting=null;if(result!=RESULT_OK||data==null||data.getData()==null||!MeetingStore.validId(id))return;final Uri uri=data.getData();perform(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException();MeetingStore.exportLocal(this,id,out);}},()->toast("Local ZIP exported. It contains private meeting media."),"Export incomplete. Original files remain private.");}}
     private void reviewMeeting(String id,boolean interrupted){
         if(!MeetingStore.validId(id)||CaptureService.running)return;
-        final ArrayList<File> files=new ArrayList<>();final ArrayList<String> fileLabels=new ArrayList<>();final ArrayList<String> notes=new ArrayList<>();final String[] selectedStatus={""},selectedTitle={""};
-        perform(()->{JSONObject m=MeetingStore.load(this,id);String state=m.optString("state");if(interrupted?!"interrupted".equals(state):!"finished".equals(state))throw new IOException();Set<String> known=MeetingStore.committedNames(m);selectedStatus[0]=LivingProductState.delivery(m.optString("delivery"));selectedTitle[0]=m.optString("title","Meeting");JSONArray items=m.getJSONArray("items");for(int n=0;n<items.length()&&notes.size()<50;n++){JSONObject item=items.getJSONObject(n);if("note".equals(item.optString("kind"))||"highlight".equals(item.optString("kind")))notes.add(item.optString("kind")+" • "+item.optString("text"));}
+        final ArrayList<File> files=new ArrayList<>();final ArrayList<String> fileLabels=new ArrayList<>();final ArrayList<String> notes=new ArrayList<>();final String[] selectedStatus={""},selectedTitle={""},selectedAction={""};
+        perform(()->{JSONObject m=MeetingStore.load(this,id);String state=m.optString("state");if(interrupted?!"interrupted".equals(state):!"finished".equals(state))throw new IOException();Set<String> known=MeetingStore.committedNames(m);selectedStatus[0]=LivingProductState.delivery(m.optString("delivery"));selectedAction[0]=ProductPreferences.agentEligibility(m.optString("delivery"));selectedTitle[0]=m.optString("title","Meeting");JSONArray items=m.getJSONArray("items");for(int n=0;n<items.length()&&notes.size()<50;n++){JSONObject item=items.getJSONObject(n);if("note".equals(item.optString("kind"))||"highlight".equals(item.optString("kind")))notes.add(item.optString("kind")+" • "+item.optString("text"));}
             for(File f:MeetingStore.localMedia(this,id)){files.add(f);fileLabels.add((f.getName().endsWith(".m4a")?"Listen: ":"Photo: ")+(known.contains(f.getName())?"saved":"unverified partial")+" • "+f.length()+" bytes");}
         },()->{
             String[] options=fileLabels.toArray(new String[0]);AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(interrupted?"Review partial recording (local only)":"Local meeting media").setItems(options,(d,index)->{File chosen=files.get(index);if(chosen.getName().endsWith(".m4a"))play(chosen);else viewPhoto(chosen,fileLabels.get(index));});
-            dialog.setNeutralButton("Notes & status",(d,w)->new AlertDialog.Builder(this).setTitle(selectedTitle[0]).setMessage(selectedStatus[0]+"\nAgent insights unavailable (no verified returned result).\n\n"+(notes.isEmpty()?"No saved notes.":android.text.TextUtils.join("\n\n",notes)+(notes.size()==50?"\n\nShowing first 50 notes.":""))).setPositiveButton("Back to evidence",(again,which)->reviewMeeting(id,interrupted)).show());
+            dialog.setNeutralButton("Notes & status",(d,w)->new AlertDialog.Builder(this).setTitle(selectedTitle[0]).setMessage(selectedStatus[0]+"\n"+selectedAction[0]+"\nAgent insights unavailable (no verified returned result).\n\n"+(notes.isEmpty()?"No saved notes.":android.text.TextUtils.join("\n\n",notes)+(notes.size()==50?"\n\nShowing first 50 notes.":""))).setPositiveButton("Back to evidence",(again,which)->reviewMeeting(id,interrupted)).show());
             dialog.setNegativeButton("Back",null);
             if(interrupted)dialog.setPositiveButton("Keep locally",(d,w)->perform(()->MeetingStore.finishInterrupted(this,id),()->toast("Retained locally. Open history to play/export."),"Could not retain meeting."));
             else dialog.setPositiveButton("Export local ZIP",(d,w)->export(id));

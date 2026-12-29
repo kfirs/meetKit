@@ -20,7 +20,7 @@ final class CanonicalCaptureLifecycle {
         void emergencyRelease()throws Exception;
         boolean microphoneActive(); // trusted hardware observation, never journal status
     }
-    interface Camera {void request(Photo ticket)throws Exception;}
+    interface Camera {default void preflight(String meeting)throws Exception{} void request(Photo ticket)throws Exception;}
     interface Validator {Validation validate(File exactFile,String kind)throws Exception;}
     static final class Validation {
         final String mime;final long durationMs;final boolean verified;
@@ -55,6 +55,8 @@ final class CanonicalCaptureLifecycle {
     private String runtimeKey()throws IOException{require(!java.nio.file.Files.isSymbolicLink(privateRoot.toPath())&&privateRoot.getCanonicalFile().equals(privateRoot.getAbsoluteFile()),"noncanonical_media_root");return privateRoot.getAbsolutePath();}
     // No ownership mutation or hardware call; lab preflight uses the exact path guard.
     void verifyRuntimePath()throws IOException{runtimeKey();}
+    File companionMediaRoot()throws IOException{onWorker();runtimeKey();return privateRoot;}
+    JSONObject companionView(String meeting)throws Exception{onWorker();return store.readView(id(meeting));}
     private void claimRuntime(String meeting)throws IOException{id(meeting);synchronized(RUNTIMES){String key=runtimeKey();CanonicalCaptureLifecycle existing=RUNTIMES.get(key);require(existing==null||(existing==this&&meeting.equals(runtimeMeeting)),"capture_runtime_busy");runtimeMeeting=meeting;RUNTIMES.put(key,this);}}
     private void requireRuntime(String meeting)throws IOException{synchronized(RUNTIMES){require(RUNTIMES.get(privateRoot.getAbsolutePath())==this&&meeting.equals(runtimeMeeting),"capture_runtime_conflict");}}
     private void releaseRuntime(String meeting)throws IOException{synchronized(RUNTIMES){requireRuntime(meeting);RUNTIMES.remove(privateRoot.getAbsolutePath());runtimeMeeting=null;}}
@@ -180,6 +182,7 @@ final class CanonicalCaptureLifecycle {
     }
     Photo requestPhoto(String meeting,boolean foregroundConfirmed,boolean userRequested)throws Exception{
         onWorker();requireRuntime(meeting);require(foregroundConfirmed&&userRequested&&pendingPhoto==null,"photo_consent_or_pending");
+        camera.preflight(meeting); // bounded admission before journal mutation; no hardware lock
         // Paused companion capture is explicitly owner-initiated; it never opens
         // the microphone. Keep the existing live-capture stop-race path below.
         if("PAUSED".equals(status(meeting))){

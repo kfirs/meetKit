@@ -377,6 +377,21 @@ class AgentRoutingStore:
                 "SELECT * FROM meetkit_agent_routing_configs WHERE owner_id=? ORDER BY config_id", (owner.owner_id,)
             ))
 
+    def owner_configuration_snapshot(self, owner: Actor):
+        """Bounded active settings + default in one routing transaction."""
+        _role(owner,Role.OWNER)
+        with self._tx():
+            active=tuple(self._config(row) for row in self._conn.execute(
+                "SELECT * FROM meetkit_agent_routing_configs WHERE owner_id=? AND revoked=0 ORDER BY config_id",
+                (owner.owner_id,)))
+            if len(active)>_MAX_ACTIVE_AGENTS:raise RoutingError("invalid configuration registry")
+            default=self._conn.execute("SELECT config_id FROM meetkit_agent_routing_defaults WHERE owner_id=?",
+                                       (owner.owner_id,)).fetchone()
+            config_id=default[0] if default else None
+            if config_id is not None and all(a.config_id!=config_id for a in active):
+                raise RoutingError("invalid default configuration")
+            return active,config_id
+
     def set_availability(self, owner: Actor, config_id: str, *, available: bool) -> AgentConfig:
         """Synthetic trusted linkage observation, NOT a remote health probe."""
         _role(owner, Role.OWNER)
@@ -391,9 +406,14 @@ class AgentRoutingStore:
             )
             return self._get_config(owner.owner_id, config_id)
 
-    def set_default(self, owner: Actor, config_id: str | None) -> None:
+    def set_default(self, owner: Actor, config_id: str | None, *, expected_config_id=...) -> None:
         _role(owner, Role.OWNER)
         with self._tx():
+            if expected_config_id is not ...:
+                if expected_config_id is not None:_id(expected_config_id)
+                current=self._conn.execute("SELECT config_id FROM meetkit_agent_routing_defaults WHERE owner_id=?",(owner.owner_id,)).fetchone()
+                if (current[0] if current else None)!=expected_config_id:
+                    raise RoutingError("default selection changed")
             if config_id is None:
                 self._conn.execute("DELETE FROM meetkit_agent_routing_defaults WHERE owner_id=?", (owner.owner_id,))
             else:

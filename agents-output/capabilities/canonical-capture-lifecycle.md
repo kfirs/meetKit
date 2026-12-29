@@ -9,7 +9,7 @@ CanonicalCaptureLifecycle is an isolated, disabled native binding using the exis
 
 # Boundaries and evidence
 
-Prior 140 host assertions plus paused-photo and staging regressions with synthetic hardware/local bytes; 33 canonical store, 49 ownership, 45 legacy store, 91 timeline regressions passed. Full Android API35 source compiled. Actual foreground-service hardware, camera grants, validator implementation, device crash and pause/lock/thermal/battery behavior remain unverified. No auto-resume or background start; preserve raw on uncertainty, no publication.
+Prior 140 host assertions plus paused-photo and staging regressions with synthetic hardware/local bytes; 33 canonical store, 49 ownership, 45 legacy store, 91 timeline regressions passed. Full Android API35 source compiled. Actual foreground-service hardware, camera grants, validator implementation, device crash and pause/lock/thermal/battery behavior remain unverified. No auto-resume or background start; preserve raw on uncertainty, no publication. The prospective companion now bounds stage inventory/space admission before journal mutation and again before copy, exposes selected journal-scoped metadata without paths, and permits explicit empty never-exposed cleanup only using same-process non-exposure proof. Exposed or ambiguous stages remain retained, with no inferred descriptor closure.
 
 # Open these files
 - `android/app/src/main/java/com/inpersonmeetkit/app/CanonicalCaptureLifecycle.java`
@@ -21,6 +21,8 @@ Prior 140 host assertions plus paused-photo and staging regressions with synthet
 - `android/app/src/main/java/com/inpersonmeetkit/app/CanonicalPhotoProvider.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/CanonicalPhotoStaging.java`
 - `android/tests/CanonicalPhotoStagingTest.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/CanonicalStageReview.java`
+- `android/tests/CanonicalPhotoInventoryTest.java`
 - `android/CANONICAL_COMPANION.md`
 - `android/CANONICAL_CAPTURE_LIFECYCLE.md`
 

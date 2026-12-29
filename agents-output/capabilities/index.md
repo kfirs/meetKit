@@ -19,6 +19,7 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Synthetic selected transcript handoff](capture-transcript.md) | exact immutable version, explicit scope, existing disabled grant and result history |
 | [Explicit selected capture client](local-capture-delivery-client.md) | disabled local selected original intake and manual exact callback retry |
 | [Synthetic agent-side capture MCP](local-capture-mcp.md) | local SDK memory protocol, one exact agent-bound command, disabled by default |
+| [Versioned synthetic owner settings and history API](owner-capture-api.md) | configured agent default, advisory current route, exact owner result receipt |
 | [Synthetic local capture HTTP transport](local-capture-transport.md) | exact seal, scoped reads, returned receipts, owner history; disabled by default |
 | [Native owner history read seam](native-owner-history.md) | disabled owner/room-scoped metadata and selected transcript/insights |
 | [Canonical capture lifecycle](canonical-capture-lifecycle.md) | disabled hardware-port binding; exact consent, pause/recovery/media contracts |

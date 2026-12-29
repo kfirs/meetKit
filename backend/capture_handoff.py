@@ -378,6 +378,46 @@ class CaptureHandoffCoordinator:
             self._capabilities[key] = fixed
             return fixed
 
+    def owner_settings(self, owner: Actor):
+        """Advisory synthetic UI snapshot, not real connection or permission."""
+        if not isinstance(owner,Actor) or owner.role is not Role.OWNER:reject("owner_required")
+        with self._lock:
+            active,default=self.routing.owner_configuration_snapshot(owner)
+            return {"default_config_id":default,
+                    "agents":[{"config_id":a.config_id,"display_name":a.display_name,
+                               "connection":"available" if a.available else "unavailable",
+                               "capture_scopes":list(cap.scopes) if (cap:=self._capabilities.get((owner.owner_id,a.config_id))) else []}
+                              for a in active]}
+
+    def owner_set_default(self, owner: Actor, *, config_id, expected_config_id, confirmed):
+        """Set only an existing configured choice, not grant/enrol/health."""
+        if not isinstance(owner,Actor) or owner.role is not Role.OWNER or confirmed is not True:reject("explicit_owner_selection_required")
+        with self._lock:
+            try:
+                self.routing.set_default(owner,config_id,expected_config_id=expected_config_id)
+            except Exception:reject("owner_default_invalid_or_changed")
+            return self.owner_settings(owner)
+
+    def owner_route_status(self, owner: Actor, meeting_id: str):
+        """Only canonical nondeleted owner meeting; advisory, not consent."""
+        if not isinstance(owner,Actor) or owner.role is not Role.OWNER:reject("owner_required")
+        with self._lock:
+            try:
+                v=self.routing.view(owner,meeting_id)
+                _, view=self._journal_view(owner,v.route)
+                key=(owner.owner_id,meeting_id)
+                frozen=(v.route.origin is Origin.AGENT or v.route.consent_id is not None or
+                        key in self._consents or key in self._by_meeting or
+                        key in self._revoked or view["transfer_state"]!="local_only")
+                cap=self._capture_capability_for_route(owner,meeting_id,v.route.selected_config_id)
+                return {"meeting_id":meeting_id,"journal_revision":view["revision"],
+                        "origin":v.route.origin.value,"action_label":v.action_label,
+                        "selected_config_id":v.route.selected_config_id,
+                        "selected_display_name":v.selected_agent.display_name if v.selected_agent else None,
+                        "connection":v.connection.value,"capture_scopes":list(cap.scopes) if cap else [],
+                        "selection_frozen":frozen,"transfer_state":view["transfer_state"]}
+            except Exception:reject("owner_route_unavailable")
+
     def _capture_capability_for_route(self, owner, meeting_id, config_id):
         """Ordinary per-configuration capability ceiling (unchanged)."""
         return self._capabilities.get((owner.owner_id, config_id))
