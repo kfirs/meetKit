@@ -25,6 +25,29 @@ class ProductCaptureHostTests(unittest.TestCase):
   for bad in (text.replace("1m 17s","1m 16s"),text.replace(" (includes breaks)",""),text.replace("Stored locally","Uploaded"),text.replace("Dec 29, 2026, 11:58 AM","Time not verified")):
    with self.assertRaises(Hold):verify_history_timing(raw,bad)
   with self.assertRaisesRegex(Hold,"HISTORY_JOURNAL_TIMING"):verify_history_timing(b"{}",text)
+ def test_audio_lower_bounds_use_immediate_real_footer_tap(self):
+  from pathlib import Path
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  footer=source.split("def active_footer_touch(",1)[1].split("def tap_add_note(",1)[0]
+  self.assertIn('started=time.monotonic();sh("input","tap",str(point[0]),str(point[1]),timeout=5);return started',footer)
+  self.assertIn('first_last=active_footer_touch("capture_pause","recording",meeting,2 if include_notes else 0)',source)
+  self.assertIn('second_last=active_footer_touch("capture_finish","recording",meeting,paused=first_manifest)',source)
+  self.assertNotIn('first_last=time.monotonic()',source);self.assertNotIn('second_last=time.monotonic()',source)
+ def test_resume_preserves_prior_items_and_owner(self):
+  from product_capture_smoke import verify_resumed_recording
+  for include in (False,True):
+   before=journal("paused")
+   if not include:before["items"]=before["items"][2:]
+   current=dict(before,state="recording",items=before["items"]+[note(5,"break","Resume")],open_segment={"id":ident(9),"filename":ident(9)+".m4a","captured_at":"fixture"})
+   self.assertTrue(verify_resumed_recording(manifest(current),ident(98),manifest(before),include_notes=include))
+   for bad in (dict(current,meeting_id=ident(99)),dict(current,title="other"),dict(current,automatic_upload=True),dict(current,items=current["items"][:-1]),dict(current,items=current["items"][:-1]+[note(4,"break","Resume")]),dict(current,open_segment={"id":ident(3),"filename":ident(3)+".m4a","captured_at":"fixture"}),dict(current,items=current["items"][1:]),dict(current,recovery_required=True)):
+    with self.assertRaises(Hold):verify_resumed_recording(manifest(bad),ident(98),manifest(before),include_notes=include)
+ def test_fitting_non_scrollable_note_has_no_swipe_fallback(self):
+  from product_capture_smoke import note_action_geometry
+  root=ET.Element("root");region=ET.SubElement(root,"node",{"package":PACKAGE,"class":"android.widget.ScrollView","scrollable":"false","bounds":"[20,100][700,1100]"})
+  note=ET.SubElement(region,"node",{"package":PACKAGE,"class":"android.widget.EditText","text":"Quick note","content-desc":"Quick note","enabled":"true","clickable":"true","focusable":"true","bounds":"[40,300][680,420]"})
+  self.assertEqual(note_action_geometry(root),((40,300,680,420),(20,100,700,1100)))
+  note.set("bounds","[40,1040][680,1100]");self.assertIsNone(note_action_geometry(root))
  def test_exact_action_scope_and_bounds(self):
   root=ET.Element("root")
   button=ET.SubElement(root,"node",{"package":PACKAGE,"text":"Start meeting","clickable":"true","enabled":"true","bounds":"[0,100][600,220]"})
@@ -216,6 +239,15 @@ class ProductCaptureHostTests(unittest.TestCase):
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
   self.assertIn("try:return accepted_capture_ui(evidence,label)",source)
   self.assertNotIn("return status(tree,label)",source)
+ def test_friendly_idle_requires_exact_single_clean_line(self):
+  from product_capture_smoke import capture_ui_evidence,accepted_capture_ui
+  def ui(value,pkg=PACKAGE):
+   root=ET.Element("root");ET.SubElement(root,"node",{"package":pkg,"class":"android.widget.TextView","text":value});return root
+  ready="Ready · no meeting recording"
+  self.assertTrue(accepted_capture_ui(capture_ui_evidence(ui(ready)),"Microphone not observed"))
+  self.assertFalse(accepted_capture_ui(capture_ui_evidence(ui(ready,"other.app")),"Microphone not observed"))
+  for suffix in ("\nunexpected","\nCapture diagnostic: NATIVE_ERROR","\nCapture diagnostic: broken"):
+   with self.assertRaises(Hold):accepted_capture_ui(capture_ui_evidence(ui(ready+suffix)),"Microphone not observed")
  def test_note_ime_owned_focus_and_exact_readback(self):
   from product_capture_smoke import note_ime_evidence,note_ime_details,note_window_evidence,note_own_window,wait_note_own_focus
   name="com.android.inputmethod.latin";cls=name+".LatinIME"

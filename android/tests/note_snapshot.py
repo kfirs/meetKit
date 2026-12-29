@@ -1,8 +1,8 @@
 """Strict owned, synthetic-only note observation. The caller performs physical UI taps."""
-import base64,binascii,re,subprocess,xml.etree.ElementTree as ET
+import base64,binascii,re,subprocess,time,xml.etree.ElementTree as ET
 PACKAGE="com.inpersonmeetkit.app";HELPER="com.meetmekit.syntheticnote"
 ATTRS={"package","resource-id","class","text","content-desc","visible-to-user","clickable","enabled","focused","focusable","scrollable","bounds"}
-IDS={"capture_note":("android.widget.EditText",{"","Quick note","Synthetic fixture note A"},"Quick note"),"capture_save_note":("android.widget.Button",{"Save note"},""),"capture_mark":("android.widget.Button",{"Mark important moment"},"")}
+IDS={"capture_add_note":("android.widget.Button",{"Add note"},""),"capture_note":("android.widget.EditText",{"","Quick note","Synthetic fixture note A"},"Quick note"),"capture_save_note":("android.widget.Button",{"Save note"},""),"capture_mark":("android.widget.Button",{"Mark important moment"},"")}
 class NoteSnapshotHold(Exception):pass
 def need(ok,code):
     if not ok:raise NoteSnapshotHold(code)
@@ -15,7 +15,7 @@ def parse(raw):
     need(len(codes)==len(results)==1,"RECEIPT_COUNT")
     if codes==["INSTRUMENTATION_CODE: 0"]:
         status=results[0].removeprefix("INSTRUMENTATION_RESULT: status=")
-        need(status in {"CONNECT","ROOT","TRAVERSAL"},"HELPER_UNKNOWN")
+        need(status in {"CONNECT","ROOT_QUERY","ROOT_NOT_READY","ROOT_SCOPE","TRAVERSAL"},"HELPER_UNKNOWN")
         raise NoteSnapshotHold("HELPER_"+status)
     need(codes==["INSTRUMENTATION_CODE: -1"] and results[0].startswith("INSTRUMENTATION_RESULT: snapshot="),"RECEIPT_STATUS")
     try:b=base64.b64decode(results[0].split("snapshot=",1)[1],validate=True)
@@ -30,7 +30,7 @@ def parse(raw):
         need(all(n.get(k) in {"true","false"} for k in ("clickable","enabled","focused","focusable","scrollable")),"SCHEMA")
         m=re.fullmatch(r"\[(\d{1,4}),(\d{1,4})\]\[(\d{1,4}),(\d{1,4})\]",n.get("bounds",""))
         need(m is not None,"GEOMETRY");x,y,z,w=map(int,m.groups());need(0<=x<z<=720 and 0<=y<w<=1280,"GEOMETRY")
-    shape(region);need(region.get("class")=="android.widget.ScrollView" and region.get("scrollable")=="true" and region.get("resource-id")==region.get("text")==region.get("content-desc")=="" and len(region)<=3,"SCOPE")
+    shape(region);need(region.get("class")=="android.widget.ScrollView" and region.get("scrollable") in {"true","false"} and region.get("resource-id")==region.get("text")==region.get("content-desc")=="" and len(region)<=4,"SCOPE")
     for n in region:
         shape(n);rid=n.get("resource-id");k=rid.removeprefix(PACKAGE+":id/")
         need(len(n)==0 and rid==PACKAGE+":id/"+k and k in IDS and k not in seen,"SCOPE");seen.add(k)
@@ -45,3 +45,16 @@ def read(serial,own,runner=subprocess.run):
     need(not r.stderr,"STDERR")
     tree=parse(r.stdout);need(own() is True,"WINDOW")
     return tree
+
+def read_fresh(serial,own,*,reader=read,sleep=time.sleep,on_retry=lambda _:None):
+    """Bounded fresh retry only after explicit null-root result. No gestures."""
+    for attempt in range(3):
+        need(own() is True,"WINDOW")
+        try:result=reader(serial,own)
+        except NoteSnapshotHold as exc:
+            need(own() is True,"WINDOW")
+            if str(exc)!="HELPER_ROOT_NOT_READY" or attempt==2:raise
+            on_retry("HELPER_ROOT_NOT_READY");sleep(.35);continue
+        need(own() is True,"WINDOW")
+        return result
+    raise AssertionError("unreachable")

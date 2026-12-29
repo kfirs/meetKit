@@ -1,6 +1,6 @@
 import base64,subprocess,types,unittest,xml.etree.ElementTree as ET
 from pathlib import Path
-from note_snapshot import parse,read,NoteSnapshotHold,PACKAGE,HELPER
+from note_snapshot import parse,read,read_fresh,NoteSnapshotHold,PACKAGE,HELPER
 from product_capture_smoke import note_action_geometry,verify_editable_focus,exact_action
 def tree():
     root=ET.Element("hierarchy")
@@ -34,12 +34,36 @@ class Tests(unittest.TestCase):
         values=iter([True,False])
         with self.assertRaisesRegex(NoteSnapshotHold,"WINDOW"):read("emulator-5554",lambda:next(values),runner)
         self.assertEqual(len(calls),2)
+    def test_disclosure_exact_allowlist_and_non_scrollable_region(self):
+        t=tree();t[0].set("scrollable","false")
+        add=ET.fromstring(ET.tostring(t[0][1]));add.set("resource-id",PACKAGE+":id/capture_add_note");add.set("text","Add note");add.set("bounds","[250,150][470,278]");t[0].append(add)
+        self.assertEqual(exact_action(parse(receipt(t)),"Add note"),(360,214))
+        add.set("text","Other note")
+        with self.assertRaises(NoteSnapshotHold):parse(receipt(t))
     def test_finite_errors_no_payload(self):
-        with self.assertRaisesRegex(NoteSnapshotHold,"HELPER_ROOT"):parse(b"INSTRUMENTATION_RESULT: status=ROOT\nINSTRUMENTATION_CODE: 0\n")
+        with self.assertRaisesRegex(NoteSnapshotHold,"HELPER_ROOT_NOT_READY"):parse(b"INSTRUMENTATION_RESULT: status=ROOT_NOT_READY\nINSTRUMENTATION_CODE: 0\n")
         with self.assertRaisesRegex(NoteSnapshotHold,"HELPER_UNKNOWN"):parse(b"INSTRUMENTATION_RESULT: status=PRIVATE\nINSTRUMENTATION_CODE: 0\n")
+    def test_bounded_fresh_retry_only_confirmed_null(self):
+        calls=[];retries=[];checks=[]
+        def reader(serial,own):
+            calls.append(serial)
+            if len(calls)<3:raise NoteSnapshotHold("HELPER_ROOT_NOT_READY")
+            return tree()
+        read_fresh("emulator-5554",lambda:checks.append(1) or True,reader=reader,sleep=lambda _:None,on_retry=retries.append)
+        self.assertEqual(len(calls),3);self.assertEqual(len(checks),6);self.assertEqual(retries,["HELPER_ROOT_NOT_READY"]*2)
+        for bad in ("HELPER_ROOT_SCOPE","HELPER_ROOT_QUERY","HELPER_CONNECT","SCOPE","TIMEOUT","WINDOW"):
+            seen=[]
+            def fail(*a):seen.append(1);raise NoteSnapshotHold(bad)
+            with self.assertRaisesRegex(NoteSnapshotHold,"^"+bad+"$"):read_fresh("emulator-5554",lambda:True,reader=fail,sleep=lambda _:self.fail())
+            self.assertEqual(seen,[1])
+        values=iter([True,False])
+        def null(*a):raise NoteSnapshotHold("HELPER_ROOT_NOT_READY")
+        with self.assertRaisesRegex(NoteSnapshotHold,"WINDOW"):read_fresh("emulator-5554",lambda:next(values),reader=null,sleep=lambda _:self.fail())
     def test_source_scope(self):
         base=Path(__file__).resolve().parents[2];s=(base/"experiments/product-capture-smoke/note-observer/NoteSnapshot.java").read_text()
         self.assertIn("getRootInActiveWindow()",s)
+        self.assertIn("for(int attempt=0;attempt<5;attempt++)",s);self.assertIn("if(root!=null)break;",s);self.assertIn("if(attempt<4)SystemClock.sleep(150);",s);self.assertIn('if(root==null){failure="ROOT_NOT_READY";throw new IllegalStateException();}',s)
+        self.assertIn('failure="ROOT_SCOPE";',s)
         for bad in (".waitForIdle(","performAction(","injectInputEvent(","getWindows(","executeShellCommand("):self.assertNotIn(bad,s)
         source=(base/"experiments/product-capture-smoke/run-in-namespace.sh").read_text()
         self.assertIn('if [[ "$capture_scope" == full ]];then',source);self.assertIn('pm list instrumentation "$note_observer"',source)

@@ -27,6 +27,12 @@ def receipts(raw,*,media_only=False):
     scope="PRODUCT_UI_SCOPE:"+("OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS")
     other="PRODUCT_UI_SCOPE:"+("OBSERVED_HISTORY_MEDIA_PASS" if media_only else "OBSERVED_MEDIA_ONLY_PASS")
     if raw.splitlines().count(scope)!=1 or other in raw.splitlines() or raw.splitlines().count("PRODUCT_UI_STAGE:CLEANUP:PASS")!=1:raise ValueError("SCOPE")
+    for orient in (6,8):
+        stage="PHOTO"+str(orient)+"_CLOSE"
+        if raw.splitlines().count("PRODUCT_UI_PHOTO_CLOSE_DIAG:"+stage+":READY")!=1:raise ValueError("PHOTO_CLOSE")
+        returns=[x for x in raw.splitlines() if x.startswith("PRODUCT_UI_PHOTO_RETURN_DIAG:"+stage+":")]
+        if len(returns)!=1 or returns[0].split(":")[-1] not in {"ROW_VISIBLE","HEADER_BACK_VISIBLE"}:raise ValueError("PHOTO_RETURN")
+        if any(raw.splitlines().count("PRODUCT_UI_MEDIA_STEP:PHOTO"+str(orient)+"_RETURN:"+state)!=1 for state in ("BEGIN","PASS")):raise ValueError("PHOTO_READBACK")
     if media_only:
         steps=[line for line in raw.splitlines() if line.startswith("PRODUCT_UI_MEDIA_STEP:") and line.split(":")[1] in TRANSFER_STEPS]
         expected_steps=["PRODUCT_UI_MEDIA_STEP:"+step+":"+state for step in TRANSFER_STEPS for state in ("BEGIN","PASS")]

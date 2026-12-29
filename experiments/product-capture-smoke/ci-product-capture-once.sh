@@ -3,6 +3,8 @@
 set -euo pipefail
 # Scope fixed before any startup; separately reviewed one-shot may select full.
 capture_scope=full
+animation_proof=${MEETKIT_CAPTURE_ANIMATION_PROOF:-0}
+[[ "$animation_proof" == 0 || "$animation_proof" == 1 ]] || exit 1
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-capture-smoke"; shared="$repo/experiments/product-ui-smoke"
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-wave2-3-adapters && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
@@ -38,6 +40,9 @@ cleanup(){
     pids=$(timeout -k 2 5 sudo ip netns pids "$ns") || failed=1
     [[ -z "$pids" ]] || failed=1
     if ((failed==0)); then timeout -k 2 5 sudo ip netns del "$ns" >/dev/null 2>&1 || failed=1;fi
+  fi
+  if ((failed==0 && rc==0 && qualified==1)) && [[ "$animation_proof" == 1 ]];then
+    python "$lane/animation_receipt.py" "$base/child.log" "$base/animation-png" "$RUNNER_TEMP/meetmekit-synthetic-animation" --scope "$capture_scope" || failed=1
   fi
   if ((failed==0)); then timeout -k 2 10 rm -rf -- "$base" || failed=1;fi
   if ((failed));then echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_TEARDOWN";exit 1;fi
@@ -96,6 +101,8 @@ decoder_version=$(decoder_package_version) || { decoder_marker PRODUCT_VIRTUAL_C
 mkdir -p "$base/tmp"
 # Host-only deterministic capture harness tests, separate from device journey.
 test -f android/tests/test_product_capture_smoke.py && python android/tests/test_product_capture_smoke.py >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CAPTURE_PARSER";exit 1; }
+python android/tests/test_product_active_ergonomics.py >/dev/null 2>&1 && python android/tests/test_product_capture_animation.py >/dev/null 2>&1 && python experiments/product-capture-smoke/test_animation_receipt.py >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_ACTIVE_LAYOUT_PARSER";exit 1; }
+if [[ "$capture_scope" == full ]];then python android/tests/test_note_snapshot.py >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_NOTE_PARSER";exit 1; };fi
 # New private Linux network namespace without external interfaces or veth.
 # ADB and emulator share its loopback; runner network remains separate.
 timeout -k 2 5 sudo ip netns add "$ns" >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_NAMESPACE";exit 1; }
@@ -120,12 +127,13 @@ echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-wave2-3-adapters bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 800 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-wave2-3-adapters bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" "$animation_proof" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.
 python "$lane/receipt_filter.py" "$base/child.log" --filter || true
-grep -E '^PRODUCT_(CAPTURE_NOTE_COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|CAPTURE_NOTE_SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR)|VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_(INSTALLED|REMOVED|HOLD_[A-Z_]{1,24}))$' "$base/child.log" | tail -8 || true
+grep -E '^PRODUCT_CAPTURE_VIEWPORT:(RECORDING|PAUSED|RESUMED):PASS$' "$base/child.log" || true
+grep -E '^PRODUCT_(CAPTURE_NOTE_COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|CAPTURE_NOTE_SNAPSHOT_RETRY:HELPER_ROOT_NOT_READY|CAPTURE_NOTE_SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT_QUERY|HELPER_ROOT_NOT_READY|HELPER_ROOT_SCOPE|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR)|VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_(INSTALLED|REMOVED|HOLD_[A-Z_]{1,24}))$' "$base/child.log" | tail -8 || true
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/child.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log" | sort -u || true
 grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(DECODER_READY|DECODER_VERSION:[0-9A-Za-z.+:~_-]{1,64}|GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE|RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log" | tail -4 || true
@@ -135,7 +143,7 @@ if [[ "${child_status[*]}" == "0 0" ]]; then
   if [[ "$capture_scope" == full ]];then
     [[ $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_INSTALLED "$base/child.log") == 1 && $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_REMOVED "$base/child.log") == 1 ]] || { echo PRODUCT_VIRTUAL_CAPTURE:HOLD_NOTE_OBSERVER_RECEIPT;exit 1; }
   fi
-  if [[ "$guest_markers" == 1 && "$radio_markers" == 1 ]] && grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass --scope "$capture_scope" >/dev/null; then
+  if [[ "$guest_markers" == 1 && "$radio_markers" == 1 ]] && grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass --scope "$capture_scope" --require-viewport >/dev/null; then
     # After child exit and before namespace teardown, independently recheck
     # host confinement. No missing or foreign interface can qualify.
     post_links=$(timeout -k 2 5 sudo ip netns exec "$ns" ip -o link show) || exit 1

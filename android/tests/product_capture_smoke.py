@@ -29,9 +29,9 @@ RECORD="android.permission.RECORD_AUDIO"
 NOTIFY="android.permission.POST_NOTIFICATIONS"
 PERMISSION_PACKAGES={"com.android.permissioncontroller","com.google.android.permissioncontroller"}
 STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","NOTE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
-ACTIONS={"Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
+ACTIONS={"Add note","Upload options","Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
 # Names of test-owned controls only, never text from actual UI.
-CONTROL_REASON={"Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
+CONTROL_REASON={"Add note":"ADD_NOTE","Upload options":"UPLOAD_OPTIONS","Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
 EDITABLE_FIELDS={"Meeting title (optional)","Quick note"}
 UUID_RE=re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 SHA_RE=re.compile(r"[0-9a-f]{64}")
@@ -91,7 +91,7 @@ def exact_editable_action(tree,label):
 
 def note_scroll_region(tree):
     """Only the exact app's one visible scrolling viewport."""
-    regions=[n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("class")=="android.widget.ScrollView" and n.get("scrollable")=="true" and n.get("visible-to-user")!="false"]
+    regions=[n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("class")=="android.widget.ScrollView" and n.get("scrollable") in {"true","false"} and n.get("visible-to-user")!="false"]
     if len(regions)!=1:return None
     b=rect(regions[0])
     if not (b and 0<=b[0]<b[2]<=SCREEN_W and 0<=b[1]<b[3]<=SCREEN_H and b[2]-b[0]>=200 and b[3]-b[1]>=240):return None
@@ -135,7 +135,7 @@ def touch_note_field(read_tree,read_window,swipe,touch,*,clock=time.monotonic,sl
                 touch((f[0]+f[2])//2,(f[1]+f[3])//2)
                 return
             region=note_scroll_region(tree)
-            if region is None:break
+            if region is None or region[0].get("scrollable")!="true":break
             signature=tuple((n.get("class"),n.get("content-desc"),rect(n)) for n in region[0].iter("node") if n.get("package")==PACKAGE)
             if signature==last:break
             last=signature
@@ -374,6 +374,7 @@ CAPTURE_UI_CODES={
     "Microphone recording":"RECORDING",
     "Paused · microphone off":"PAUSED",
     "Microphone not observed":"NOT_OBSERVED",
+    "Ready · no meeting recording":"NOT_OBSERVED",
     "Microphone status unconfirmed · Pause available":"UNCONFIRMED",
     "Interrupted · review local evidence":"INTERRUPTED",
     "Capture status unavailable":"UNAVAILABLE",
@@ -420,7 +421,7 @@ def capture_ui_evidence(tree):
         else:
             reason=candidate[len(prefix):]
             details=lines[:-1]
-    failure="NONE" if len(details)==2 and not diagnostic_lines else "DIAGNOSTIC_PRESENT" if len(details)==2 else CAPTURE_FAILURE_CODES.get(details[-1],"UNKNOWN") if len(details)>2 else "UNKNOWN"
+    failure=("NONE" if lines==["Ready · no meeting recording"] else "UNKNOWN") if lines[0]=="Ready · no meeting recording" else "NONE" if len(details)==2 and not diagnostic_lines else "DIAGNOSTIC_PRESENT" if len(details)==2 else CAPTURE_FAILURE_CODES.get(details[-1],"UNKNOWN") if len(details)>2 else "UNKNOWN"
     preparing=kind=="UNCONFIRMED" and not diagnostic_lines and lines==["Microphone status unconfirmed · Pause available","STARTING • "+TITLE+" • 0 saved items"]
     return kind,failure,preparing,reason
 
@@ -596,6 +597,23 @@ def verify_manifest(data,meeting,state,expected_audio,*,include_notes=True):
     for i in audio:
         require(i.get("filename")==i["id"]+".m4a" and i.get("mime")=="audio/mp4" and type(i.get("size_bytes")) is int and 0<i["size_bytes"]<=MAX_SEGMENT and isinstance(i.get("sha256"),str) and SHA_RE.fullmatch(i["sha256"]),"MEDIA_METADATA")
     return audio
+
+def verify_resumed_recording(data,meeting,paused,*,include_notes):
+    require(type(data) is bytes and 0<len(data)<=MAX_MANIFEST,"RESUME_JOURNAL")
+    verify_manifest(paused,meeting,"paused",1,include_notes=include_notes)
+    try:j=json.loads(data);prior=json.loads(paused)
+    except (ValueError,UnicodeError):raise Hold("RESUME_JOURNAL") from None
+    require(isinstance(j,dict) and len(data)<=MAX_MANIFEST and j.get("meeting_id")==meeting and j.get("title")==TITLE and j.get("state")=="recording","RESUME_JOURNAL")
+    require(j.get("consent") is True and j.get("automatic_upload") is False and not j.get("endpoint") and not j.get("token_key") and not j.get("open_photo") and not j.get("recovery_required"),"RESUME_JOURNAL")
+    for key in ("started_at","meeting_id","title","consent","automatic_upload","endpoint","token_key"):
+        require(j.get(key)==prior.get(key),"RESUME_OWNER")
+    items=j.get("items");old=prior["items"];segment=j.get("open_segment")
+    require(isinstance(items,list) and len(items)==len(old)+1 and items[:-1]==old and isinstance(items[-1],dict),"RESUME_ITEMS")
+    marker=items[-1];ids={i["id"] for i in old}
+    require(marker.get("kind")=="break" and marker.get("text")=="Resume" and valid_id(marker.get("id")) and marker["id"] not in ids,"RESUME_MARKER")
+    ids.add(marker["id"])
+    require(isinstance(segment,dict) and valid_id(segment.get("id")) and segment["id"] not in ids and segment.get("filename")==segment["id"]+".m4a" and isinstance(segment.get("captured_at"),str) and bool(segment["captured_at"]),"RESUME_SEGMENT")
+    return True
 
 def verify_history_timing(raw, text):
     """Compare displayed wall elapsed with the exact validated journal bytes."""
@@ -775,7 +793,8 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--virtual-silence-host-mic-disabled",action="store_true",required=True)
     parser.add_argument("--scope",choices=("core","full"),required=True)
-    a=parser.parse_args();include_notes=a.scope=="full"
+    parser.add_argument("--animation-folder",type=Path)
+    a=parser.parse_args();include_notes=a.scope=="full";animation=None
     stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set();observed_start_id=""
     def adb(*args,timeout=8):
         try:return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
@@ -877,6 +896,11 @@ def main():
                 require(len(nodes)<=1,"AMBIGUOUS_CONTROL")
                 if not scroll(tree,direction):break
         raise Hold("UI_MISSING")
+    def open_upload_options():
+        n=find("Upload options");state=n.get("content-desc")
+        require(state in {"Upload options, collapsed","Upload options, expanded"},"UPLOAD_OPTIONS_STATE")
+        if state=="Upload options, collapsed":tap("Upload options")
+        require(find("Upload options").get("content-desc")=="Upload options, expanded","UPLOAD_OPTIONS_STATE")
     def top():
         for _ in range(5):
             tree=dump()
@@ -905,7 +929,7 @@ def main():
             active=re.findall(r"ServiceRecord\{[^}\r\n]*\bu0 "+re.escape(PACKAGE)+r"/(?:\.CaptureService|"+re.escape(PACKAGE)+r"\.CaptureService)(?:[ \t]|\})",raw)
             marker("SERVICE","PRESENT" if active else "ABSENT" if no_service(raw) else "UNKNOWN")
         except Hold:marker("SERVICE","UNKNOWN")
-    def wait_status(label,seconds=45):
+    def wait_status(label,seconds=45,*,reveal=True):
         nonlocal observed_start_id
         def get_tree():
             tree=dump();require(focus()==PACKAGE,"UI_FOCUS");return tree
@@ -930,7 +954,7 @@ def main():
                 diagnose_status(evidence);raise
         tree=get_tree()
         if inspect(tree):return
-        top()
+        if reveal:top()
         deadline=time.monotonic()+seconds
         while time.monotonic()<deadline:
             tree=get_tree()
@@ -948,9 +972,9 @@ def main():
             time.sleep(.3)
         raise Hold("APPOPS_UNCONFIRMED")
     def note_tree():
-        from note_snapshot import read,NoteSnapshotHold
+        from note_snapshot import read_fresh,NoteSnapshotHold
         try:
-            return read(a.serial,lambda:note_own_window(sh("dumpsys","window",timeout=5)))
+            return read_fresh(a.serial,lambda:note_own_window(sh("dumpsys","window",timeout=5)),on_retry=lambda code:print("PRODUCT_CAPTURE_NOTE_SNAPSHOT_RETRY:"+code,flush=True))
         except NoteSnapshotHold as exc:
             print("PRODUCT_CAPTURE_NOTE_SNAPSHOT_HOLD:"+str(exc),flush=True);raise Hold("NOTE_SNAPSHOT_HOLD") from None
     def type_fixture(field,content):
@@ -1006,6 +1030,74 @@ def main():
         require(valid_id(meeting),"MEETING_SCOPE")
         data=adb("exec-out","run-as",PACKAGE,"head","-c",str(MAX_MANIFEST+1),"files/meetings/"+meeting+"/meeting.json",timeout=10)
         require(len(data)<=MAX_MANIFEST,"JOURNAL_LIMIT");return data
+    def own_window():return note_own_window(sh("dumpsys","window",timeout=5))
+    def safe_rect():
+        from product_usability_observer import source_safe,Hold as GeometryHold
+        try:return source_safe(sh("dumpsys","window","displays",timeout=5),SCREEN_W,SCREEN_H)
+        except GeometryHold as exc:raise Hold(str(exc)) from None
+    def active_authority(phase,meeting,progress,paused=None):
+        require(own_window() and selected_meeting()==meeting,"ACTIVE_OWNER_WINDOW")
+        require(op() is (phase=="recording") and startup_notice() is True,"ACTIVE_MIC_NOTICE")
+        if phase=="paused":
+            verify_manifest(manifest(meeting),meeting,"paused",1,include_notes=include_notes)
+        elif paused is not None:
+            verify_resumed_recording(manifest(meeting),meeting,paused,include_notes=include_notes)
+        elif progress:
+            require(live_note_evidence(meeting,manifest(meeting),progress)=="READY","ACTIVE_NOTE_JOURNAL")
+        else:require(read_startup_journal(meeting)=="RECORDING_OPEN","ACTIVE_JOURNAL")
+    def active_view(phase,meeting,progress=0,paused=None):
+        from product_active_ergonomics import verify_active_view
+        from product_usability_observer import Hold as GeometryHold
+        active_authority(phase,meeting,progress,paused);safe=safe_rect()
+        tree=dump();require(own_window(),"ACTIVE_WINDOW")
+        try:view=verify_active_view(tree,safe,DPI,phase,160,TITLE)
+        except GeometryHold as exc:raise Hold(str(exc)) from None
+        require(safe_rect()==safe,"ACTIVE_INSETS_CHANGED");active_authority(phase,meeting,progress,paused)
+        return view
+    def settled_active_view(phase,meeting,progress=0,paused=None):
+        # Read-only, bounded settling; never scroll or touch to make a target fit.
+        for attempt in range(3):
+            try:return active_view(phase,meeting,progress,paused)
+            except Hold as exc:
+                if str(exc) not in {"ACTIVE_ELAPSED","ACTIVE_TARGET_ENABLED","ACTIVE_STATUS"} or attempt==2:raise
+                time.sleep(.35)
+        raise Hold("ACTIVE_GEOMETRY")
+    def active_footer_touch(resource,phase,meeting,progress=0,paused=None):
+        from product_active_ergonomics import stable_action
+        from product_usability_observer import Hold as GeometryHold
+        first=settled_active_view(phase,meeting,progress,paused);fresh=active_view(phase,meeting,progress,paused)
+        try:point=stable_action(first,fresh,resource)
+        except GeometryHold as exc:raise Hold(str(exc)) from None
+        require(own_window(),"ACTIVE_TOUCH_WINDOW")
+        started=time.monotonic();sh("input","tap",str(point[0]),str(point[1]),timeout=5);return started
+    def tap_add_note(visible,meeting):
+        # Verify the actual disclosed button in the non-idle helper twice.
+        # No stock-idle wait, no scroll, no stale editor or hidden action.
+        active_authority("recording",meeting,0)
+        from product_usability_observer import app_semantic_node,box,inside,Hold as GeometryHold
+        expected=dict(visible.controls)["capture_add_note"];safe=visible.safe
+        for _ in range(2):
+            active_authority("recording",meeting,0)
+            try:n=app_semantic_node(note_tree(),"capture_add_note","Add note",action=True)
+            except GeometryHold as exc:raise Hold(str(exc)) from None
+            require(n is not None and n.get("class")=="android.widget.Button" and box(n.get("bounds",""))==expected and inside(expected,safe) and safe_rect()==safe and own_window(),"ADD_NOTE_TARGET_CHANGED")
+        point=((expected[0]+expected[2])//2,(expected[1]+expected[3])//2)
+        require(own_window(),"ADD_NOTE_WINDOW");sh("input","tap",str(point[0]),str(point[1]),timeout=5)
+    def animation_capture(phase,meeting,progress=0):
+        if animation is None:return
+        from product_visual_evidence import VisualHold
+        def checkpoint():
+            if phase!="finished":return active_view(phase,meeting,progress).ring
+            require(own_window() and selected_meeting()==meeting and op() is False and startup_notice() is False,"ANIMATION_FINISHED")
+            tree=dump();require(own_window() and accepted_capture_ui(capture_ui_evidence(tree),"Microphone not observed"),"ANIMATION_FINISHED")
+            verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=include_notes)
+            from product_usability_observer import app_semantic_node
+            require(app_semantic_node(tree,"finish_saved_receipt","Meeting saved locally. Open Meetings to review.") is not None,"ANIMATION_FINISHED")
+            return "FINISHED"
+        try:animation.take(phase,boundary=assert_offline,checkpoint=checkpoint,own_window=own_window,screenshot=lambda:adb("exec-out","screencap","-p",timeout=8))
+        except VisualHold as exc:
+            code=str(exc);raise Hold(code if re.fullmatch(r"[A-Z_]+",code) else "ANIMATION_HOLD") from None
+        print("PRODUCT_CAPTURE_ANIMATION:"+phase.upper()+(":TERMINAL_SCREENSHOTS" if phase=="finished" else ":PASS"),flush=True)
     def stage_begin(value):
         nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
     def stage_pass():assert_offline();emit(stage,"PASS")
@@ -1032,6 +1124,9 @@ def main():
         require(re.search(r"^package: name='com\.inpersonmeetkit\.app'",badging,re.M) and "application-label:'MeetMeKit'" in badging and "launchable-activity: name='com.inpersonmeetkit.app.MainActivity'" in badging and "application-debuggable" in badging,"APK_MANIFEST")
         require(not sh("pm","list","packages",PACKAGE).strip(),"PACKAGE_EXISTS")
         stage_pass()
+        if a.animation_folder:
+            from product_capture_animation import Evidence
+            animation=Evidence(a.animation_folder,expected_size=320)
         stage_begin("INSTALL")
         install_capture_apk(a.serial,a.apk);installed=True
         require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
@@ -1042,7 +1137,7 @@ def main():
         stage_pass()
         stage_begin("UNCONSENTED")
         require(find("Everyone agrees to recording and photos").get("checked")=="false","CONSENT_DEFAULT")
-        share=find("Allow automatic upload for this meeting")
+        open_upload_options();share=find("Allow automatic upload for this meeting")
         require(share.get("checked")=="false" and share.get("enabled")=="false","UPLOAD_DEFAULT")
         tap("Start meeting");time.sleep(1)
         # Re-find exact UI controls after the negative gesture; no permission dialog.
@@ -1072,12 +1167,12 @@ def main():
         else:raise Hold("PERMISSION_SEQUENCE")
         stage_pass()
         stage_begin("ACTIVE")
-        wait_status("Microphone recording");assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
+        wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
         meeting=selected_meeting();require(not observed_start_id or observed_start_id==meeting,"START_JOURNAL_OWNER_CHANGED")
-        wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);stage_pass()
+        wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);first_view=settled_active_view("recording",meeting);animation_capture("recording",meeting);print("PRODUCT_CAPTURE_VIEWPORT:RECORDING:PASS",flush=True);stage_pass()
         if include_notes:
             stage_begin("NOTE")
-            type_fixture("Quick note",NOTE)
+            tap_add_note(first_view,meeting);type_fixture("Quick note",NOTE)
             tap("Save note",read_tree=note_tree)
             wait_live_note(lambda:live_note_evidence(meeting,manifest(meeting),1))
             assert_op(True);notice(True)
@@ -1102,18 +1197,18 @@ def main():
             if parse_screen(sh("dumpsys","power"),sh("dumpsys","display"))=="ON":break
             time.sleep(.5)
         else:raise Hold("SCREEN_WAKE_UNCONFIRMED")
-        wait_status("Microphone recording");assert_op(True);notice(True);stage_pass()
+        wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);stage_pass()
         stage_begin("PAUSE")
-        assert_op(True);first_last=time.monotonic();tap("Pause microphone")
-        first_release=wait_op(False);wait_status("Paused · microphone off")
+        assert_op(True);first_last=active_footer_touch("capture_pause","recording",meeting,2 if include_notes else 0)
+        first_release=wait_op(False);wait_status("Paused · microphone off",reveal=False)
         first_manifest=manifest(meeting);verify_manifest(first_manifest,meeting,"paused",1,include_notes=include_notes)
-        stage_pass()
+        settled_active_view("paused",meeting);animation_capture("paused",meeting);print("PRODUCT_CAPTURE_VIEWPORT:PAUSED:PASS",flush=True);stage_pass()
         stage_begin("BREAK");time.sleep(5);assert_op(False)
         require(manifest(meeting)==first_manifest,"BREAK_JOURNAL_CHANGED");assert_offline();stage_pass()
         stage_begin("RESUME")
-        assert_offline();second_start=tap("Resume recording");wait_status("Microphone recording");assert_op(True);notice(True);second_active=time.monotonic();stage_pass()
+        assert_offline();second_start=active_footer_touch("capture_pause","paused",meeting);wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);second_active=time.monotonic();settled_active_view("recording",meeting,paused=first_manifest);print("PRODUCT_CAPTURE_VIEWPORT:RESUMED:PASS",flush=True);stage_pass()
         time.sleep(10)
-        stage_begin("FINISH");assert_op(True);second_last=time.monotonic();tap("Finish meeting")
+        stage_begin("FINISH");assert_op(True);second_last=active_footer_touch("capture_finish","recording",meeting,paused=first_manifest)
         # A visible exact native receipt, not just backend sealing. A fast save
         # can reach the terminal local message before the first UI dump.
         from product_usability_observer import app_semantic_node
@@ -1129,7 +1224,7 @@ def main():
         finish_receipt();print("PRODUCT_CAPTURE_FINISH_UI:REQUEST_OR_SAVED_PASS",flush=True)
         second_release=wait_op(False);wait_status("Microphone not observed")
         wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=include_notes),op,startup_notice)
-        finish_receipt(True);print("PRODUCT_CAPTURE_FINISH_UI:SAVED_PASS",flush=True);stage_pass()
+        finish_receipt(True);animation_capture("finished",meeting);print("PRODUCT_CAPTURE_FINISH_UI:SAVED_PASS",flush=True);stage_pass()
         stage_begin("SEALED")
         stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2,include_notes=include_notes)
         assert_offline();stage_pass()
@@ -1174,6 +1269,8 @@ def main():
         sh("am","force-stop",PACKAGE,timeout=5);wait_op(False)
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity",timeout=20);history()
         require(manifest(meeting)==stored,"HISTORY_JOURNAL_CHANGED");assert_offline();stage_pass()
+        if animation is not None:
+            for name,digest in animation.finish():print("PRODUCT_CAPTURE_ANIMATION_IMAGE:"+name+":"+digest,flush=True)
         stage_begin("COMPLETE");journey_complete=True;return 0
     except Hold as exc:
         emit(stage,"HOLD")

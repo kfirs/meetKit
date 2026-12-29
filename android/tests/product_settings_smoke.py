@@ -29,7 +29,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","SHELL_V2","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF")
+MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","SHELL_V2","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF","PHOTO6_RETURN","PHOTO8_RETURN")
 MEDIA_ERRORS=("PREDICATE","COMMAND","READ","PARSE","IMPORT","CONTRACT","SHELL_V2_UNAVAILABLE","PATH_SCOPE","WRITE_RECEIPT","READ_STDERR","SIZE_FORMAT","SIZE_MISMATCH","HASH_FORMAT","HASH_MISMATCH","BYTE_MISMATCH")
 
 class MediaTransferHold(Exception):pass
@@ -168,6 +168,49 @@ def visible_rect(node, width, height, min_height=1):
         return None
     x1,y1,x2,y2=b
     return b if 0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height and y2-y1 >= min_height and x2-x1 >= min_height else None
+
+
+PHOTO_CLOSE_CODES=frozenset({"READY","ID_MISSING","ID_AMBIGUOUS","CLASS","LABEL_CASE","LABEL_OTHER","HIDDEN","DISABLED","NOT_CLICKABLE","BOUNDS","UNDERSIZED","OCCLUDED","OVERLAY"})
+def photo_close_evidence(tree,width,height,dpi,safe):
+    """Read-only finite modal diagnosis; never emits label or geometry."""
+    if any(n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")):return "OVERLAY"
+    nodes=[n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("resource-id")==PACKAGE+":id/photo_close"]
+    if len(nodes)!=1:return "ID_MISSING" if not nodes else "ID_AMBIGUOUS"
+    n=nodes[0]
+    if n.get("class")!="android.widget.Button":return "CLASS"
+    label=n.get("text","")
+    if label!="Close":return "LABEL_CASE" if label.casefold()=="close" else "LABEL_OTHER"
+    if n.get("visible-to-user")=="false":return "HIDDEN"
+    if n.get("enabled")!="true":return "DISABLED"
+    if n.get("clickable")!="true":return "NOT_CLICKABLE"
+    b=visible_rect(n,width,height)
+    if b is None:return "BOUNDS"
+    minimum=round(dpi*48/160)
+    if min(b[2]-b[0],b[3]-b[1])<minimum:return "UNDERSIZED"
+    if not(safe[0]<=b[0]<b[2]<=safe[2] and safe[1]<=b[1]<b[3]<=safe[3]):return "OCCLUDED"
+    return "READY"
+
+
+PHOTO_RETURN_CODES=frozenset({"MODAL_PRESENT","OVERLAY","WRONG_HEADING","AMBIGUOUS","ROW_VISIBLE","HEADER_BACK_VISIBLE","DETAIL_NOT_VISIBLE"})
+def photo_return_evidence(tree,row_desc,title,width,height):
+    """Affirmative same selected synthetic detail after native Close.
+    Scroll can legitimately leave the heading and Back above the viewport.
+    Modal absence alone or generic Back presence never qualifies.
+    """
+    if any(n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")):return "OVERLAY"
+    own=[n for n in tree.iter("node") if n.get("package")==PACKAGE]
+    def byid(rid):return [n for n in own if n.get("resource-id")==PACKAGE+":id/"+rid]
+    if byid("photo_image") or byid("photo_close"):return "MODAL_PRESENT"
+    def visible(n):return n.get("visible-to-user")!="false" and visible_rect(n,width,height) is not None
+    headings=[n for n in byid("history_selected_heading") if visible(n)]
+    if len(headings)>1:return "AMBIGUOUS"
+    if headings and headings[0].get("text")!=title:return "WRONG_HEADING"
+    rows=[n for n in byid("photo_view") if n.get("content-desc")==row_desc]
+    backs=[n for n in byid("history_back") if n.get("text")=="Back to previous meetings"]
+    if len(rows)>1 or len(backs)>1:return "AMBIGUOUS"
+    if len(rows)==1 and visible(rows[0]) and rows[0].get("enabled")=="true" and rows[0].get("clickable")=="true":return "ROW_VISIBLE"
+    if len(headings)==1 and len(backs)==1 and visible(backs[0]) and backs[0].get("enabled")=="true" and backs[0].get("clickable")=="true":return "HEADER_BACK_VISIBLE"
+    return "DETAIL_NOT_VISIBLE"
 
 
 def find_control(root, text, width, height, match="exact", action=False, min_height=1):
@@ -1162,7 +1205,14 @@ def main():
             # snapshot has exact app-owned button identity/geometry; no idle
             # dump or scroll while live progress is updating.
             try:
-                if non_idle:
+                if stage in {"PHOTO6_CLOSE","PHOTO8_CLOSE"}:
+                    require(rid=="photo_close" and label=="Close" and not desc,"Photo close target scope")
+                    safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    evidence=photo_close_evidence(tree(),width,height,dpi,safe)
+                    require(evidence in PHOTO_CLOSE_CODES,"Photo close diagnostic scope")
+                    print("PRODUCT_UI_PHOTO_CLOSE_DIAG:"+stage+":"+evidence,flush=True)
+                    require(evidence=="READY" and own(),"Photo close evidence unavailable")
+                elif non_idle:
                     try:wait_playback_ready(playback_tree,rid,label,dpi=dpi)
                     except SnapshotHold as exc:
                         if exc.code.startswith("PLAYBACK_TARGET_"):print("PRODUCT_UI_PLAYBACK_READY_HOLD:"+stage+":"+exc.code,flush=True)
@@ -1275,19 +1325,39 @@ def main():
                 bounds=box(photo.get('bounds',''));safe=source_safe(read("dumpsys","window","displays"),width,height);require(inside(bounds,safe),"Synthetic photo clipped")
                 png=shot();screenshot_hash(png,width,height);photo_orientation_oracle(png,bounds,orientation)
             print("PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),flush=True)
-            observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
+            last_return=["DETAIL_NOT_VISIBLE"]
+            def returned(t):
+                last_return[0]=photo_return_evidence(t,row_desc,MEDIA_TITLE,width,height)
+                return last_return[0] in {"ROW_VISIBLE","HEADER_BACK_VISIBLE"}
+            try:observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",returned)
+            except Exception:
+                print("PRODUCT_UI_PHOTO_RETURN_DIAG:PHOTO"+str(orientation)+"_CLOSE:"+last_return[0],flush=True);raise
+            print("PRODUCT_UI_PHOTO_RETURN_DIAG:PHOTO"+str(orientation)+"_CLOSE:"+last_return[0],flush=True)
+            with media_step("PHOTO"+str(orientation)+"_RETURN"):
+                reveal(row_desc,action=True)
+                require(photo_return_evidence(tree(),row_desc,MEDIA_TITLE,width,height)=="ROW_VISIBLE","Same selected photo row not confirmed")
+                boundary()
+                for role,name,data,digest in prepared:
+                    if role in {"PHOTO"+str(orientation),"MANIFEST"}:readback_fixture(args.serial,role,name,data,digest)
         observe("SETTINGS","nav_settings","Settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after observed history");boundary()
         expected=tuple(x for x in OBSERVED_STAGES if x not in {"OPEN","NEXT","PREVIOUS","BACK","REOPEN","MEDIA_LIST"}) if media_only else OBSERVED_STAGES
         require(tuple(stages)==expected,"Incomplete observed stages")
         emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:"+("OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS"),flush=True)
 
+    def upload_options(expanded):
+        toggle=reveal("Upload options",action=True)
+        state=toggle.get("content-desc")
+        require(state in {"Upload options, collapsed","Upload options, expanded"},"Upload options state unavailable")
+        wanted="Upload options, "+("expanded" if expanded else "collapsed")
+        if state!=wanted:tap("Upload options")
+        require(reveal("Upload options",action=True).get("content-desc")==wanted,"Upload options state mismatch")
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
         require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
-        reveal("Microphone not observed","contains")
+        reveal("Ready · no meeting recording")
         require(reveal("Everyone agrees to recording and photos").get("checked")=="false","Consent unexpectedly checked")
-        require(reveal("Allow automatic upload for this meeting").get("checked")=="false","Upload unexpectedly approved")
+        upload_options(True);require(reveal("Allow automatic upload for this meeting").get("checked")=="false","Upload unexpectedly approved")
 
     try:
         advance("LAUNCH")
@@ -1309,12 +1379,12 @@ def main():
             emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:INSETS_DIAGNOSTIC_ONLY",flush=True);return
         advance("INITIAL_CAPTURE")
         reveal(LABEL)
-        reveal("Agent preference: No default (local only)","contains")
+        upload_options(True);reveal("Agent preference: No default (local only)","contains")
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
         if args.observe_history or args.observe_media_only:
-            observe_local_history(media_only=args.observe_media_only);return
+            upload_options(False);observe_local_history(media_only=args.observe_media_only);return
         if args.settings_only:
             print("PRODUCT_UI_SCOPE:HISTORY_NOT_TESTED",flush=True)
         else:
@@ -1368,11 +1438,11 @@ def main():
         with settings_detail_step("PREFERENCE_SAVE"):tap("Save agent and language preferences")
         with settings_detail_step("PREFERENCE_CONFIRM"):tap("Save");time.sleep(1);tap("Capture")
         with settings_detail_step("PREFERENCE_READBACK"):
-            reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+            upload_options(True);reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
             capture_idle()
         advance("REOPEN");offline("before reopen");sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2);offline("after reopen")
         with settings_detail_step("REOPEN_READBACK"):
-            reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+            upload_options(True);reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
         advance("SERVER_ORIGIN")
         with settings_detail_step("SERVER_OPEN"):tap("Settings")
         type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
@@ -1381,7 +1451,7 @@ def main():
         with settings_detail_step("SERVER_SAVE"):tap("Save private server setup")
         with settings_detail_step("SERVER_CONFIRM"):tap("Save");time.sleep(2);tap("Capture")
         with settings_detail_step("SERVER_READBACK"):
-            reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
+            upload_options(True);reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
             reveal("Agent preference: FixtureAgent (not connected)","contains")
         advance("FINAL");capture_idle();offline("after final consent check")
         emit_ui_stage(stage,"PASS")

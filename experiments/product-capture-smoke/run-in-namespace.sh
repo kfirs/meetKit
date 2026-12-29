@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Executed only in the fresh loopback-only host namespace by ci-product-ui-once.sh.
 set -euo pipefail
-repo=$1;base=$2;aapt=$3;apksigner=$4;python=$5;netns=$6;digest=$7;signer=$8;decoder_version=$9;capture_scope=${10}
+repo=$1;base=$2;aapt=$3;apksigner=$4;python=$5;netns=$6;digest=$7;signer=$8;decoder_version=$9;capture_scope=${10};animation_proof=${11:-0}
+[[ "$animation_proof" == 0 || "$animation_proof" == 1 ]] || exit 1
+animation_args=();if [[ "$animation_proof" == 1 ]];then animation_args=(--animation-folder "$base/animation-png");fi
 case "$capture_scope" in core|full) :;; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_SCOPE";exit 1;;esac
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] && ! compgen -G "/dev/video*" >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_CONTEXT";exit 1; }
@@ -185,16 +187,30 @@ if [[ "$capture_scope" == full ]];then
 fi
 echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:SMOKE"
 set +e
-timeout -k 5 480 "$python" "$repo/android/tests/product_capture_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/product-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled --scope "$capture_scope" 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
+timeout -k 5 480 "$python" "$repo/android/tests/product_capture_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/product-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled --scope "$capture_scope" "${animation_args[@]}" 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
 capture_status=("${PIPESTATUS[@]}")
 set -e
 # Exact fixed optional diagnostic only; never raw guest data.
-grep -E '^PRODUCT_CAPTURE_NOTE_(COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR))$' "$base/capture.log" | tail -4 || true
+grep -E '^PRODUCT_CAPTURE_NOTE_(COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|SNAPSHOT_RETRY:HELPER_ROOT_NOT_READY|SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT_QUERY|HELPER_ROOT_NOT_READY|HELPER_ROOT_SCOPE|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR))$' "$base/capture.log" | tail -4 || true
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/capture.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/capture.log" | sort -u || true
-if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass --scope "$capture_scope"; then
+if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass --scope "$capture_scope" --require-viewport >/dev/null; then
+  "$python" - "$lane" "$base/capture.log" <<'PYRECEIPT'
+import sys,pathlib,re
+sys.path.insert(0,sys.argv[1])
+from receipt_filter import collect,VIEWPORT_MARKERS
+text=pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+safe,invalid=collect(text)
+if invalid:raise SystemExit(1)
+for line in text.splitlines():
+    if line in safe or line in VIEWPORT_MARKERS:print(line)
+PYRECEIPT
+  if [[ "$animation_proof" == 1 ]];then
+    grep -E '^PRODUCT_CAPTURE_ANIMATION:(RECORDING:PASS|PAUSED:PASS|FINISHED:TERMINAL_SCREENSHOTS)$|^PRODUCT_CAPTURE_ANIMATION_IMAGE:[a-z]+-[12]\.png:[0-9a-f]{64}$' "$base/capture.log" || exit 1
+  fi
   echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS"
 else
   "$python" "$lane/receipt_filter.py" "$base/capture.log" --filter || true
+  grep -E '^PRODUCT_CAPTURE_VIEWPORT:(RECORDING|PAUSED|RESUMED):PASS$' "$base/capture.log" || true
   echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_SMOKE";exit 1
 fi

@@ -51,4 +51,7 @@
     <item name="capture_preference_summary" type="id"/>
     <item name="settings_language_availability" type="id"/>
     <item name="capture_elapsed" type="id"/>
+    <item name="capture_upload_options" type="id"/>
+    <item name="capture_privacy_badge" type="id"/>
+    <item name="capture_add_note" type="id"/>
 </resources>
