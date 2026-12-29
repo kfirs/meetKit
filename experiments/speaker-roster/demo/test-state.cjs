@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict');const {fresh,update,label}=require('./state.cjs');let s=fresh();
+assert.deepEqual(s.roster,[]);assert.equal(s.includeNames,false);assert.equal(label(s,'unknown'),'Unknown');
+s=update(s,{kind:'togglePerson',id:'sample-noa'});assert.equal(label(s,'talker-1'),'Talker 1');
+assert.equal(update(s,{kind:'assign',talker:'talker-1',person:'sample-noa'}),s);
+s=update(s,{kind:'sampleTranscript'});s=update(s,{kind:'assign',talker:'talker-1',person:'sample-noa'});
+assert.equal(label(s,'talker-1'),'Noa');assert.equal(label(s,'talker-1',true),'Talker 1');assert.equal(label(s,'unknown',true),'Unknown');
+const manuallySplit=update(s,{kind:'assign',talker:'talker-2',person:'sample-noa'});assert.equal(label(manuallySplit,'talker-2'),'Noa');assert.equal(label(s,'talker-2'),'Talker 2');assert.equal(label(manuallySplit,'talker-2',true),'Talker 2');
+assert.equal(update(s,{kind:'assign',talker:'unknown',person:'sample-noa'}),s);
+s=update(s,{kind:'includeNames',value:true});assert.equal(label(s,'talker-1',true),'Noa');
+s=update(s,{kind:'togglePerson',id:'sample-dan'});assert.equal(s.includeNames,false);s=update(s,{kind:'assign',talker:'talker-2',person:'sample-dan'});
+s=update(s,{kind:'includeNames',value:true});s=update(s,{kind:'assign',talker:'talker-2',person:''});assert.equal(s.includeNames,false);
+s=update(s,{kind:'togglePerson',id:'sample-noa'});assert.equal(label(s,'talker-1'),'Talker 1');assert.equal(s.includeNames,false);assert.deepEqual(update(s,{kind:'reset'}),fresh());console.log('speaker display-state assertions PASS, explicitly mapped split cluster');
+s=fresh();s=update(s,{kind:'addName',name:'  Alex  '});assert.equal(s.people.find(p=>p.id==='fiction-1').label,'Alex');assert.ok(s.roster.includes('fiction-1'));assert.equal(update(s,{kind:'addName',name:'alex'}),s);assert.equal(update(s,{kind:'addName',name:' '.repeat(40)}),s);
+s=update(s,{kind:'sampleTranscript'});s=update(s,{kind:'assign',talker:'talker-1',person:'fiction-1'});assert.equal(label(s,'talker-1'),'Alex');assert.equal(label(s,'talker-1',true),'Talker 1');s=update(s,{kind:'includeNames',value:true});assert.equal(label(s,'talker-1',true),'Alex');s=update(s,{kind:'addName',name:'Robin'});assert.equal(s.includeNames,false);assert.equal(label(update(s,{kind:'reset'}),'talker-1'),'Talker 1');console.log('9 fictional name state checks PASS');
