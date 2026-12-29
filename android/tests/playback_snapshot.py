@@ -71,22 +71,22 @@ def snapshot(serial,runner=subprocess.run):
     return parse_snapshot(r.stdout)
 
 
-def snapshot_fresh(serial,own_window,*,reader=snapshot,sleep=time.sleep,on_retry=lambda _:None):
+def snapshot_fresh(serial,own_window,*,reader=snapshot,sleep=time.sleep,on_retry=lambda _:None,on_step=lambda _:None):
     """Only explicit transient helper observations may retry. No actions.
     Every attempt checks the exact own window independently, including after
     failed instrumentation. Unknown transport/receipt/scope failures stop.
     At most two retries, with a bounded teardown settle between attempts.
     """
     for attempt in range(3):
-        need(own_window() is True,"SNAPSHOT_WINDOW")
+        on_step("OWN_BEFORE");need(own_window() is True,"SNAPSHOT_WINDOW")
         try:
-            result=reader(serial)
+            on_step("INSTRUMENT");result=reader(serial)
         except SnapshotHold as exc:
-            need(own_window() is True,"SNAPSHOT_WINDOW")
+            on_step("OWN_FAILURE");need(own_window() is True,"SNAPSHOT_WINDOW")
             if exc.code not in RETRYABLE or attempt==2:raise
-            on_retry(exc.code)
+            on_step("RETRY_WAIT");on_retry(exc.code)
             sleep(0.35)
             continue
-        need(own_window() is True,"SNAPSHOT_WINDOW")
+        on_step("OWN_AFTER");need(own_window() is True,"SNAPSHOT_WINDOW")
         return result
     raise AssertionError("unreachable")

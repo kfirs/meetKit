@@ -86,6 +86,22 @@ class Tests(unittest.TestCase):
   for kind,v in (("ime","false"),("displayCutout","false"),("systemGestures","true")):
    line="InsetsSource id=22 type="+kind+" frame=[0,0][0,0] visible="+v+" flags= sideHint=NONE boundingRects=null"
    self.assertEqual(source_safe(add_source(RAW,line),720,1280),(0,48,720,1184))
+ def test_after_tap_exception_stage_is_precise_no_second_touch(self):
+  points=[];checkpoints=[]
+  def tree():
+   if points:raise TypeError("private")
+   return 0
+  with self.assertRaises(TypeError):
+   observed_touch("MEDIA_PLAY",width=720,height=1280,dpi=320,read_insets=lambda:RAW,read_own_tree=tree,own_window=lambda:True,screenshot=lambda:png(1),exact_target=lambda _:((30,100,600,220),"play"),touch=lambda *x:points.append(x),postcondition=lambda _:False,check_boundary=lambda:None,checkpoint=checkpoints.append)
+  self.assertEqual(points,[(315,160)]);self.assertEqual(checkpoints[-3:],["AFTER_DEADLINE","AFTER_WINDOW","AFTER_TREE"])
+ def test_after_positive_play_state_requires_boundary(self):
+  points=[];checks=[];checkpoints=[];pictures=iter((png(1),png(2)))
+  def boundary():
+   checks.append(1)
+   if len(checks)>1:raise RuntimeError("private")
+  with self.assertRaises(RuntimeError):
+   observed_touch("MEDIA_PLAY",width=720,height=1280,dpi=320,read_insets=lambda:RAW,read_own_tree=lambda:bool(points),own_window=lambda:True,screenshot=lambda:next(pictures),exact_target=lambda _:((30,100,600,220),"play"),touch=lambda *x:points.append(x),postcondition=lambda tree:tree,check_boundary=boundary,checkpoint=checkpoints.append)
+  self.assertEqual(len(points),1);self.assertEqual(checkpoints[-1],"AFTER_BOUNDARY")
  def test_touch(self):
   pts=[];p=iter((png(1),png(2))); boundaries=[]
   o=observed_touch("OPEN",width=720,height=1280,dpi=320,read_insets=lambda:RAW,read_own_tree=lambda:len(pts),own_window=lambda:True,screenshot=lambda:next(p),exact_target=lambda _:((30,100,600,220),"open"),touch=lambda *x:pts.append(x),postcondition=lambda n:n==1,check_boundary=lambda:boundaries.append(1))

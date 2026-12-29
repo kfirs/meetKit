@@ -111,37 +111,46 @@ class Observation:
  after_png:str
 def observed_touch(stage,*,width,height,dpi,read_insets,read_own_tree,own_window,
  screenshot,exact_target,touch,postcondition,check_boundary,
- clock=time.monotonic,sleep=time.sleep,timeout=20,seek=False):
+ clock=time.monotonic,sleep=time.sleep,timeout=20,seek=False,checkpoint=lambda _:None):
  """Called only within trusted disposable no-mic preflight. Command callbacks
  must have individual timeouts. Target returns unique exact app-owned enabled
  visible control bounds and stable semantic identity. Postcondition proves
  changed state, not original control presence. No blind touch or retries."""
  need(stage in OBSERVED_STAGES and 160<=dpi<=640,"STAGE")
- check_boundary();need(own_window() is True,"WINDOW")
- safe=source_safe(read_insets(),width,height)
- initial=read_own_tree();need(postcondition(initial) is not True,"POSTCONDITION_ALREADY_TRUE")
- one=exact_target(initial);need(one is not None,"TARGET")
- need(own_window() is True,"WINDOW")
- two=exact_target(read_own_tree())
- need(one==two and source_safe(read_insets(),width,height)==safe,"TARGET_CHANGED")
+ checkpoint("BEFORE_BOUNDARY");check_boundary()
+ checkpoint("BEFORE_WINDOW");need(own_window() is True,"WINDOW")
+ checkpoint("BEFORE_INSETS");safe=source_safe(read_insets(),width,height)
+ checkpoint("BEFORE_TREE");initial=read_own_tree()
+ checkpoint("BEFORE_STATE");need(postcondition(initial) is not True,"POSTCONDITION_ALREADY_TRUE")
+ checkpoint("BEFORE_TARGET");one=exact_target(initial);need(one is not None,"TARGET")
+ checkpoint("BEFORE_WINDOW");need(own_window() is True,"WINDOW")
+ checkpoint("BEFORE_TREE");fresh=read_own_tree()
+ checkpoint("BEFORE_TARGET");two=exact_target(fresh)
+ checkpoint("BEFORE_INSETS");need(one==two and source_safe(read_insets(),width,height)==safe,"TARGET_CHANGED")
  bounds,identity=two;need(inside(bounds,safe),"TARGET_OCCLUDED")
  need((bounds[2]-bounds[0])*160>=48*dpi and (bounds[3]-bounds[1])*160>=48*dpi,"TARGET_48DP")
  need(not seek or stage=="MEDIA_SEEK","STAGE")
  point=((bounds[0]+3*bounds[2])//4 if seek else (bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2)
- before=screenshot_hash(screenshot(),width,height)
- need(own_window() is True and source_safe(read_insets(),width,height)==safe,"WINDOW")
- need(exact_target(read_own_tree())==two and own_window() is True,"TARGET_CHANGED")
- touch(*point)
- deadline=clock()+timeout
+ checkpoint("BEFORE_SCREENSHOT");before=screenshot_hash(screenshot(),width,height)
+ checkpoint("BEFORE_WINDOW");need(own_window() is True,"WINDOW")
+ checkpoint("BEFORE_INSETS");need(source_safe(read_insets(),width,height)==safe,"WINDOW")
+ checkpoint("BEFORE_TREE");fresh=read_own_tree()
+ checkpoint("BEFORE_TARGET");need(exact_target(fresh)==two,"TARGET_CHANGED")
+ checkpoint("BEFORE_WINDOW");need(own_window() is True,"TARGET_CHANGED")
+ checkpoint("TAP");touch(*point)
+ checkpoint("AFTER_DEADLINE");deadline=clock()+timeout
  while clock()<deadline:
-  need(own_window() is True,"WINDOW_AFTER")
-  if postcondition(read_own_tree()) is True:
-   after=screenshot_hash(screenshot(),width,height)
+  checkpoint("AFTER_WINDOW");need(own_window() is True,"WINDOW_AFTER")
+  checkpoint("AFTER_TREE");fresh=read_own_tree()
+  checkpoint("AFTER_STATE")
+  if postcondition(fresh) is True:
+   checkpoint("AFTER_SCREENSHOT");after=screenshot_hash(screenshot(),width,height)
    need(after!=before,"SCREEN_UNCHANGED")
-   need(own_window() is True,"WINDOW_AFTER")
-   source_safe(read_insets(),width,height);check_boundary()
+   checkpoint("AFTER_WINDOW");need(own_window() is True,"WINDOW_AFTER")
+   checkpoint("AFTER_INSETS");source_safe(read_insets(),width,height)
+   checkpoint("AFTER_BOUNDARY");check_boundary()
    return Observation(stage,safe,bounds,point,before,after)
-  sleep(.25)
+  checkpoint("AFTER_WAIT");sleep(.25)
  raise Hold("POSTCONDITION_TIMEOUT")
 
 OBSERVED_STAGES=('MEETINGS','OPEN','NEXT','PREVIOUS','BACK','REOPEN','MEDIA_LIST','MEDIA_OPEN','MEDIA_AUDIO','MEDIA_PLAY','MEDIA_PAUSE','MEDIA_SEEK','MEDIA_STOP','MEDIA_AUDIO_REOPEN','MEDIA_CLOSE','PHOTO6_OPEN','PHOTO6_CLOSE','PHOTO8_OPEN','PHOTO8_CLOSE','SETTINGS')

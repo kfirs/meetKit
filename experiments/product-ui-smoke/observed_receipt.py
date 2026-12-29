@@ -21,7 +21,7 @@ def receipts(raw,*,media_only=False):
             if not all(type(value[k]) is str and re.fullmatch(r'[0-9a-f]{64}',value[k]) for k in ('before_png','after_png')) or value['before_png']==value['after_png']:raise ValueError('HASH')
             rows.append(value['stage'])
         elif line.startswith('PRODUCT_UI_MEDIA_PROOF:'):proofs.append(line.removeprefix('PRODUCT_UI_MEDIA_PROOF:'))
-        elif line.startswith(("PRODUCT_UI_OBSERVED_HOLD:","PRODUCT_UI_OBSERVED_PHASE_HOLD:","PRODUCT_UI_MEDIA_STEP_HOLD:","PRODUCT_UI_OBSERVED_COMMAND_HOLD:","PRODUCT_UI_PLAYBACK_SNAPSHOT_HOLD:")):raise ValueError("HOLD")
+        elif line.startswith(("PRODUCT_UI_OBSERVED_HOLD:","PRODUCT_UI_OBSERVED_PHASE_HOLD:","PRODUCT_UI_MEDIA_STEP_HOLD:","PRODUCT_UI_OBSERVED_COMMAND_HOLD:","PRODUCT_UI_OBSERVED_CHECKPOINT_HOLD:","PRODUCT_UI_PLAYBACK_SNAPSHOT_HOLD:")):raise ValueError("HOLD")
     expected=MEDIA_ONLY_STAGES if media_only else STAGES
     if tuple(rows)!=expected or tuple(proofs)!=PROOFS:raise ValueError("STAGES")
     scope="PRODUCT_UI_SCOPE:"+("OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS")

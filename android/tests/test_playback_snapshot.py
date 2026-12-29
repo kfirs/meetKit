@@ -77,6 +77,12 @@ class SnapshotTests(unittest.TestCase):
         def transient(serial):raise SnapshotHold("SNAPSHOT_HELPER_ROOT_NOT_READY")
         with self.assertRaisesRegex(SnapshotHold,"^SNAPSHOT_WINDOW$"):
             snapshot_fresh("emulator-5554",lambda:next(checks),reader=transient,sleep=lambda _:self.fail())
+    def test_unexpected_reader_error_has_exact_checkpoint(self):
+        steps=[]
+        def fail(serial):raise TypeError("private")
+        with self.assertRaises(TypeError):
+            snapshot_fresh("emulator-5554",lambda:True,reader=fail,on_step=steps.append,sleep=lambda _:self.fail())
+        self.assertEqual(steps,["OWN_BEFORE","INSTRUMENT"])
     def test_source_is_test_only_and_no_idle_wait_or_controls(self):
         java=(ROOT/"experiments/product-ui-smoke/observer/PlaybackSnapshot.java").read_text()
         self.assertIn("getRootInActiveWindow()",java)
@@ -87,7 +93,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn('non_idle=stage in {"MEDIA_PLAY","MEDIA_PAUSE"}',host)
         self.assertIn('read_own_tree=playback_tree if non_idle else tree',host)
         self.assertIn('phase="TAP";read("input","tap",str(x),str(y));phase="AFTER"',host)
-        self.assertIn("first=player_label(playback_tree())",host)
+        self.assertIn('first=sample_player("Playing")',host);self.assertIn('second=sample_player("Ready or paused")',host)
         wrapper=(ROOT/"experiments/product-ui-smoke/run-in-namespace.sh").read_text()
         self.assertIn('observer=com.meetmekit.syntheticobserver',wrapper)
         self.assertIn('pm list instrumentation "$observer"',wrapper)
