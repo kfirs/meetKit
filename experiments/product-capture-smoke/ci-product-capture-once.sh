@@ -79,6 +79,14 @@ digest=$(sha256sum "$base/apk/product-debug.apk"|cut -d' ' -f1)
 certs=$("$bt/apksigner" verify --print-certs "$base/apk/product-debug.apk") || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SIGNER";exit 1; }
 signer=$(printf '%s\n' "$certs"|python "$lane/receipt_filter.py" --signer) || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SIGNER";exit 1; }
 printf 'PRODUCT_VIRTUAL_CAPTURE:PACKAGE_PASS SHA256=%s SIGNER_SHA256=%s\n' "$digest" "$signer"
+if [[ "$capture_scope" == full ]];then
+  set +e
+  bash "$lane/note-observer/build.sh" "$repo" "$base" 2>&1 | python "$shared/bounded_log.py" "$base/note-observer-build.log" 1048576
+  note_build_status=("${PIPESTATUS[@]}")
+  set -e
+  [[ "${note_build_status[*]}" == "0 0" ]] && grep -qx NOTE_OBSERVER_PACKAGE:PASS "$base/note-observer-build.log" || { echo PRODUCT_VIRTUAL_CAPTURE:HOLD_NOTE_OBSERVER_BUILD;exit 1; }
+  echo PRODUCT_VIRTUAL_CAPTURE:NOTE_OBSERVER_PACKAGE_PASS
+fi
 # Official signed Ubuntu ffmpeg package if absent; provision on disposable host before namespace.
 # Prefer exact /usr/bin tools in both parent and child; no third-party downloader.
 export PATH="/usr/bin:/bin:$PATH"
@@ -117,12 +125,16 @@ child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.
 python "$lane/receipt_filter.py" "$base/child.log" --filter || true
+grep -E '^PRODUCT_(CAPTURE_NOTE_COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|CAPTURE_NOTE_SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR)|VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_(INSTALLED|REMOVED|HOLD_[A-Z_]{1,24}))$' "$base/child.log" | tail -8 || true
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/child.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log" | sort -u || true
 grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(DECODER_READY|DECODER_VERSION:[0-9A-Za-z.+:~_-]{1,64}|GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE|RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log" | tail -4 || true
 if [[ "${child_status[*]}" == "0 0" ]]; then
   guest_markers=$(grep -Ec '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE)$' "$base/child.log") || true
   radio_markers=$(grep -Ec '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log") || true
+  if [[ "$capture_scope" == full ]];then
+    [[ $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_INSTALLED "$base/child.log") == 1 && $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_REMOVED "$base/child.log") == 1 ]] || { echo PRODUCT_VIRTUAL_CAPTURE:HOLD_NOTE_OBSERVER_RECEIPT;exit 1; }
+  fi
   if [[ "$guest_markers" == 1 && "$radio_markers" == 1 ]] && grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass --scope "$capture_scope" >/dev/null; then
     # After child exit and before namespace teardown, independently recheck
     # host confinement. No missing or foreign interface can qualify.

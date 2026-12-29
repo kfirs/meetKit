@@ -18,10 +18,21 @@ adb_probe(){ timeout -k 1 3 adb -s emulator-5554 "$@"; }
 # Independent proof the child actually inherited a one-interface loopback namespace.
 links=$(ip -o link show)
 [[ $(printf '%s\n' "$links"|wc -l) == 1 && "$links" =~ ^[0-9]+:\ lo:\ \<LOOPBACK,UP,LOWER_UP\> ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_NAMESPACE";exit 1; }
-epid="";sinkpid=""
+epid="";sinkpid="";note_observer=com.meetmekit.syntheticnote;note_observer_touched=0
 cleanup(){
   local rc=$? failed=0
   trap - EXIT;set +e
+  if ((note_observer_touched)); then
+    uid=$(read_receipt adb_local shell id -u) || uid=""
+    removed="";remaining="UNKNOWN"
+    if [[ "$uid" == 2000 ]];then
+      removed=$(read_receipt adb_local uninstall "$note_observer") || removed=""
+      remaining=$(read_receipt adb_local shell pm list packages "$note_observer") || remaining="UNKNOWN"
+    fi
+    if [[ "$uid" == 2000 && "$removed" == Success && -z "$remaining" ]];then
+      echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_REMOVED
+    else echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_TEARDOWN;failed=1;fi
+  fi
   if [[ -n "$epid" ]]; then
     timeout -k 2 5 adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
     if kill -0 "$epid" 2>/dev/null; then kill -TERM "$epid" 2>/dev/null || true; sleep 2; fi
@@ -156,12 +167,29 @@ adb_local shell settings put system font_scale 1.0
 adb_local shell settings put system screen_off_timeout 600000
 adb_local shell wm dismiss-keyguard >/dev/null
 [[ "$(read_receipt adb_local shell settings get system screen_off_timeout)" == 600000 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_SCREEN_TIMEOUT";exit 1; }
+if [[ "$capture_scope" == full ]];then
+  [[ "$(read_receipt adb_local shell id -u)" == 2000 ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_IDENTITY;exit 1; }
+  prior=$(read_receipt adb_local shell pm list packages "$note_observer") || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_PREEXISTING;exit 1; }
+  [[ -z "$prior" ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_PREEXISTING;exit 1; }
+  note_observer_touched=1
+  received=$(read_receipt adb_local install -t --no-incremental "$base/apk/note-observer-debug.apk") || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_INSTALL;exit 1; }
+  [[ "$received" == Success || "$received" == "Performing Streamed Install"$'\n'"Success" ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_INSTALL;exit 1; }
+  note_path=$(read_receipt adb_local shell pm path "$note_observer") || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_PATH;exit 1; }
+  [[ "$note_path" =~ ^package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk$ ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_PATH;exit 1; }
+  note_sha=$(sha256sum "$base/apk/note-observer-debug.apk");note_sha=${note_sha%% *}
+  actual=$(read_receipt adb_local shell sha256sum "${note_path#package:}") || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_HASH;exit 1; }
+  [[ "${actual%% *}" == "$note_sha" ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_HASH;exit 1; }
+  target=$(read_receipt adb_local shell pm list instrumentation "$note_observer") || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_TARGET;exit 1; }
+  [[ "$target" == "instrumentation:$note_observer/.NoteSnapshot (target=$note_observer)" || "$target" == "instrumentation:$note_observer/$note_observer.NoteSnapshot (target=$note_observer)" ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_HOLD_TARGET;exit 1; }
+  echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_INSTALLED
+fi
 echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:SMOKE"
 set +e
 timeout -k 5 480 "$python" "$repo/android/tests/product_capture_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/product-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled --scope "$capture_scope" 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
 capture_status=("${PIPESTATUS[@]}")
 set -e
 # Exact fixed optional diagnostic only; never raw guest data.
+grep -E '^PRODUCT_CAPTURE_NOTE_(COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR))$' "$base/capture.log" | tail -4 || true
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/capture.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/capture.log" | sort -u || true
 if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass --scope "$capture_scope"; then

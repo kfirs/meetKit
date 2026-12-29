@@ -1,0 +1,69 @@
+package com.meetmekit.syntheticnote;
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.util.Base64;
+import android.util.Xml;
+import android.view.accessibility.AccessibilityNodeInfo;
+import org.xmlpull.v1.XmlSerializer;
+import java.io.ByteArrayOutputStream;
+import java.util.HashSet;
+import java.util.Set;
+
+/** Disposable emulator only: read allowlisted note controls from one owned active root, no input. */
+public final class NoteSnapshot extends Instrumentation {
+    private static final String PRODUCT="com.inpersonmeetkit.app",PREFIX=PRODUCT+":id/";
+    private int nodes,regions;
+    private final Set<String> selected=new HashSet<>();
+    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    @Override public void onStart(){
+        Bundle result=new Bundle();String failure="CONNECT";
+        try {
+            UiAutomation auto=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            AccessibilityServiceInfo info=auto.getServiceInfo();
+            if(info==null)throw new IllegalStateException();
+            info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;info.flags&=~AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;auto.setServiceInfo(info);
+            failure="ROOT";
+            AccessibilityNodeInfo root=auto.getRootInActiveWindow();
+            if(root==null)throw new IllegalStateException();
+            if(!PRODUCT.contentEquals(root.getPackageName())){root.recycle();throw new IllegalStateException();}
+            failure="TRAVERSAL";
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();XmlSerializer xml=Xml.newSerializer();xml.setOutput(bytes,"UTF-8");
+            xml.startDocument("UTF-8",true);xml.startTag(null,"hierarchy");
+            try {walk(root,xml,false,0);} finally {root.recycle();}
+            xml.endTag(null,"hierarchy");xml.endDocument();xml.flush();
+            if(regions!=1||bytes.size()>16384)throw new IllegalStateException();
+            result.putString("snapshot",Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP));finish(Activity.RESULT_OK,result);
+        }catch(Exception e){result.clear();result.putString("status",failure);finish(Activity.RESULT_CANCELED,result);}
+    }
+    private void walk(AccessibilityNodeInfo n,XmlSerializer xml,boolean inRegion,int depth)throws Exception{
+        if(++nodes>240||depth>40||!PRODUCT.contentEquals(n.getPackageName()))throw new IllegalStateException();
+        String id=n.getViewIdResourceName(),cls=n.getClassName()==null?"":n.getClassName().toString();
+        boolean scroll=n.isVisibleToUser()&&"android.widget.ScrollView".equals(cls)&&n.isScrollable();
+        if(scroll){if(inRegion||++regions!=1)throw new IllegalStateException();emit(n,xml,"","android.widget.ScrollView","","");}
+        boolean inside=inRegion||scroll;
+        boolean isNote=(PREFIX+"capture_note").equals(id),isSave=(PREFIX+"capture_save_note").equals(id),isMark=(PREFIX+"capture_mark").equals(id);
+        if("android.widget.EditText".equals(cls)&&n.isFocused()&&!isNote)throw new IllegalStateException();
+        if(n.isVisibleToUser()&&(isNote||isSave||isMark)){
+            if(!inside||!selected.add(id))throw new IllegalStateException();
+            String text=n.getText()==null?"":n.getText().toString(),desc=n.getContentDescription()==null?"":n.getContentDescription().toString();
+            if(isNote){if(!"android.widget.EditText".equals(cls)||!"Quick note".equals(desc)||!(text.isEmpty()||"Quick note".equals(text)||"Synthetic fixture note A".equals(text)))throw new IllegalStateException();}
+            else {if(!"android.widget.Button".equals(cls)||!desc.isEmpty()||!(isSave?"Save note":"Mark important moment").equals(text))throw new IllegalStateException();}
+            emit(n,xml,id,cls,text,desc);xml.endTag(null,"node");
+        }
+        for(int i=0;i<n.getChildCount();i++){
+            AccessibilityNodeInfo c=n.getChild(i);if(c==null)continue;
+            try{walk(c,xml,inside,depth+1);}finally{c.recycle();}
+        }
+        if(scroll)xml.endTag(null,"node");
+    }
+    private static void emit(AccessibilityNodeInfo n,XmlSerializer xml,String id,String cls,String text,String desc)throws Exception{
+        Rect r=new Rect();n.getBoundsInScreen(r);if(r.left<0||r.top<0||r.right>720||r.bottom>1280||r.left>=r.right||r.top>=r.bottom)throw new IllegalStateException();
+        xml.startTag(null,"node");String[] keys={"package","resource-id","class","text","content-desc","visible-to-user","clickable","enabled","focused","focusable","scrollable","bounds"};
+        String[] values={PRODUCT,id,cls,text,desc,"true",Boolean.toString(n.isClickable()),Boolean.toString(n.isEnabled()),Boolean.toString(n.isFocused()),Boolean.toString(n.isFocusable()),Boolean.toString(n.isScrollable()),"["+r.left+","+r.top+"]["+r.right+","+r.bottom+"]"};
+        for(int i=0;i<keys.length;i++)xml.attribute(null,keys[i],values[i]);
+    }
+}

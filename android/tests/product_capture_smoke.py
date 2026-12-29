@@ -777,7 +777,14 @@ def main():
     parser.add_argument("--scope",choices=("core","full"),required=True)
     a=parser.parse_args();include_notes=a.scope=="full"
     stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set();observed_start_id=""
-    def adb(*args,timeout=8):return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
+    def adb(*args,timeout=8):
+        try:return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
+        except Hold as exc:
+            if stage=="NOTE" and str(exc)=="COMMAND_HOLD":
+                pair=args[:3]
+                kind="WINDOW" if pair==("shell","dumpsys","window") else "IME" if pair==("shell","dumpsys","input_method") else "INPUT" if args[:2]==("shell","input") else "APPOPS" if pair==("shell","cmd","appops") else "NOTIFICATION" if pair==("shell","cmd","notification") else "JOURNAL" if args[:2]==("shell","run-as") else "DUMP" if pair==("shell","uiautomator","dump") else "OTHER"
+                print("PRODUCT_CAPTURE_NOTE_COMMAND_HOLD:"+kind,flush=True)
+            raise
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
     def dump(timeout=8):
         sh("uiautomator","dump","/data/local/tmp/meetkit-product-capture.xml",timeout=timeout)
@@ -822,9 +829,11 @@ def main():
         x=(b[0]+b[2])//2;y1=b[1]+(b[3]-b[1])//4;y2=b[3]-(b[3]-b[1])//4
         sh("input","swipe",str(x),str(y1 if top else y2),str(x),str(y2 if top else y1),"300",timeout=5)
         return True
-    def tap(label,package=PACKAGE,editable=False):
+    def tap(label,package=PACKAGE,editable=False,read_tree=None):
         require(package==PACKAGE and label in ACTIONS,"ACTION_SCOPE")
         require(not editable or (package==PACKAGE and label in EDITABLE_FIELDS),"ACTION_SCOPE")
+        reader=read_tree or dump
+        if read_tree is not None:require(stage=="NOTE" and label in {"Save note","Mark important moment"} and not editable,"NOTE_READER_SCOPE")
         def selector(tree):
             try:return exact_editable_action(tree,label) if editable else exact_action(tree,label,package)
             except Hold as exc:
@@ -832,12 +841,13 @@ def main():
                 raise
         for direction in (True,False):
             for _ in range(5 if package==PACKAGE else 1):
-                tree=dump();require(focus()==package,"UI_FOCUS")
+                tree=reader();require(focus()==package,"UI_FOCUS")
                 point=selector(tree)
                 if point:
-                    fresh=dump();require(focus()==package,"UI_FOCUS")
+                    fresh=reader();require(focus()==package,"UI_FOCUS")
                     latest=selector(fresh)
                     if latest!=point:continue
+                    if read_tree is not None:require(note_own_window(sh("dumpsys","window",timeout=5)),"NOTE_ACTION_WINDOW")
                     started=time.monotonic();sh("input","tap",str(point[0]),str(point[1]),timeout=5)
                     return started
                 if package!=PACKAGE or not scroll(tree,direction):break
@@ -937,6 +947,12 @@ def main():
                 return time.monotonic()
             time.sleep(.3)
         raise Hold("APPOPS_UNCONFIRMED")
+    def note_tree():
+        from note_snapshot import read,NoteSnapshotHold
+        try:
+            return read(a.serial,lambda:note_own_window(sh("dumpsys","window",timeout=5)))
+        except NoteSnapshotHold as exc:
+            print("PRODUCT_CAPTURE_NOTE_SNAPSHOT_HOLD:"+str(exc),flush=True);raise Hold("NOTE_SNAPSHOT_HOLD") from None
     def type_fixture(field,content):
         require((field,content) in {("Meeting title (optional)",TITLE),("Quick note",NOTE)},"ACTION_SCOPE")
         if field=="Quick note":
@@ -948,8 +964,8 @@ def main():
                 for key,value in (("WINDOW",top),("APP",activity),("IME",ime)):
                     print("PRODUCT_CAPTURE_HOLD:NOTE:DIAG_"+key+"_"+value,flush=True)
             def wait_note(expected,phase,focused=True):
-                wait_note_own_focus(read_window,read_ime_details,lambda:dump(timeout=3),expected,phase,focused=focused,diagnose=note_diagnostic)
-            touch_note_field(lambda:dump(timeout=3),read_window,
+                wait_note_own_focus(read_window,read_ime_details,note_tree,expected,phase,focused=focused,diagnose=note_diagnostic)
+            touch_note_field(note_tree,read_window,
                 lambda x,y1,y2:sh("input","swipe",str(x),str(y1),str(x),str(y2),"240",timeout=5),
                 lambda x,y:sh("input","tap",str(x),str(y),timeout=5),diagnose=note_diagnostic)
             wait_note(None,"AFTER_FIELD_TAP")
@@ -1062,10 +1078,10 @@ def main():
         if include_notes:
             stage_begin("NOTE")
             type_fixture("Quick note",NOTE)
-            tap("Save note")
+            tap("Save note",read_tree=note_tree)
             wait_live_note(lambda:live_note_evidence(meeting,manifest(meeting),1))
             assert_op(True);notice(True)
-            tap("Mark important moment")
+            tap("Mark important moment",read_tree=note_tree)
             wait_live_note(lambda:live_note_evidence(meeting,manifest(meeting),2))
             assert_op(True);notice(True)
             stage_pass()
