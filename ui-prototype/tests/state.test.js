@@ -22,18 +22,21 @@ step("ADD_MOMENT",7100,{kind:"note",label:"Sample note"});
 assert.equal(s.items.at(-1).timing,"approximate");
 step("FINISH",8100);assert.equal(s.phase,"sealed");assert.equal(s.view,"replay");
 assert.equal(S.snapshot(s,100000).activeMs,s.activeMs);same("ADD_MOMENT",10000,{kind:"note",label:"after"});
-assert.equal(s.destination,"local");assert.equal(s.autoHandoff,false);assert.equal(s.reportStatus,"preparing");
-same("OPEN_HANDOFF",8200);same("ADVANCE_DEMO",8200);
-step("ADVANCE_DEMO",s.nextStageAtMs);assert.equal(s.reportStatus,"ready");assert.equal(s.handoffStatus,"idle");assert.equal(s.requestCount,0);
+assert.equal(s.destination,"local");assert.equal(s.autoHandoff,false);assert.equal(s.captureStatus,"preparing");
+same("OPEN_HANDOFF",8200);same("ADVANCE_DEMO",8101);
+step("ADVANCE_DEMO",s.nextStageAtMs);assert.equal(s.captureStatus,"ready");assert.equal(s.handoffStatus,"idle");assert.equal(s.requestCount,0);
 assert.deepEqual(S.selectedClip(s),{startMs:1127000,endMs:1157000});
 step("SEEK_EXAMPLE",0,{offsetMs:0});assert.equal(s.replayOffsetMs,1127000);
 step("SELECT_MOMENT",0,{id:"demo-1"});assert.equal(S.selectedClip(s),null);same("TOGGLE_EXAMPLE",0);
 step("SELECT_MOMENT",0,{id:"photo-1"});step("TOGGLE_EXAMPLE",0);assert.equal(s.playing,true);
 step("NAVIGATE",0,{view:"action"});assert.equal(s.playing,false);
+same("SAVE_DRAFT",0,{title:"Edited demo",description:"Local draft."});assert.equal(s.draft,null);assert.deepEqual(s.insights,[]);
+step("OPEN_HANDOFF",10000);step("CONFIRM_SCOPE",10001,{value:true});step("CONFIRM_HANDOFF",10002);
+for(const status of ["accepted","reviewing","insights_ready"]){step("ADVANCE_DEMO",s.nextStageAtMs);assert.equal(s.handoffStatus,status);}
 same("SAVE_DRAFT",0,{title:"",description:"a"});step("SAVE_DRAFT",0,{title:"Edited demo",description:"Local draft."});
 assert.equal(s.draft.status,"reviewed_local");assert.equal(s.draft.owner,null);assert.equal(s.draft.deadline,null);
 step("DISMISS_DRAFT",0);assert.equal(s.draft.status,"dismissed_local");
-step("RESET",0);assert.deepEqual(s,S.newState());
+step("RESET",0);assert.equal(s.phase,"idle");assert.equal(s.history.length,4);assert.equal(s.history[0].title,"A synthetic title");
 step("OPEN_CONSENT",0);step("CONSENT",0,{value:true});step("START",10);step("PAUSE",20);step("FINISH",30);
 assert.equal(s.phase,"sealed");assert.equal(s.breaks.at(-1).endWallMs-s.breaks.at(-1).startWallMs,10);
 assert.equal(s.segments.length,2);assert.equal(s.segments.at(-1).endMs,s.activeMs);
@@ -72,4 +75,39 @@ same("SET_DEFAULT_AGENT",12005,{agent:"dot-demo"});
 step("FINISH",12006);assert.equal(s.requestCount,0);step("ADVANCE_DEMO",s.nextStageAtMs);
 assert.equal(s.handoffRecipient,"review-demo");assert.equal(s.handoffStatus,"requested");assert.equal(s.requestCount,1);
 for(const status of ["accepted","reviewing","insights_ready"]){step("ADVANCE_DEMO",s.nextStageAtMs);assert.equal(s.handoffStatus,status);assert.equal(s.requestCount,1);}
+// Returned insights are tied to the exact meeting; background simulated
+// stages cannot mutate the selected previous meeting or retarget its agent.
+const current=s.meetingId;
+assert.equal(s.insights.length,2);
+step("NAVIGATE",20000,{view:"action"});step("ADD_FOLLOWUP",20001,{question:"A fictional follow-up?"});
+assert.equal(s.followups.length,1);same("ADD_FOLLOWUP",20002,{question:"A fictional follow-up?"});
+step("OPEN_HISTORY",20003,{id:"sample-feedback"});
+assert.equal(s.meetingId,"sample-feedback");assert.equal(s.draft.title,"Review customer feedback themes");assert.equal(s.followups.length,0);
+step("OPEN_HISTORY",20004,{id:current});assert.equal(s.followups.length,1);assert.equal(s.draft.title,"Validate onboarding flow");
+step("OPEN_HISTORY",20005,{id:"sample-planning"});assert.equal(s.draft,null);assert.equal(s.insights.length,0);
+step("OPEN_HANDOFF",20006);step("CONFIRM_SCOPE",20007,{value:true});step("CONFIRM_HANDOFF",20008);
+const pending=s.meetingId;
+step("OPEN_HISTORY",20009,{id:"sample-feedback"});
+const unchanged=s.draft.title;
+for(const status of ["accepted","reviewing","insights_ready"]){
+ const entry=s.history.find(i=>i.meetingId===pending);
+ step("ADVANCE_HISTORY",entry.nextStageAtMs,{id:pending});
+ assert.equal(s.meetingId,"sample-feedback");
+ assert.equal(s.draft.title,unchanged);
+ assert.equal(s.history.find(i=>i.meetingId===pending).handoffStatus,status);
+}
+step("OPEN_HISTORY",21000,{id:pending});assert.equal(s.draft.title,"Confirm sprint priorities");assert.equal(s.requestCount,1);
+step("OPEN_HISTORY",21001,{id:"sample-feedback"});assert.equal(s.requestCount,1);assert.equal(s.draft.title,unchanged);
+// Filling the synthetic archive to its bound refuses a new capture rather
+// than evicting an archived result. Active capture cannot switch history.
+s=S.newState();
+for(let i=s.history.length;i<S.MAX_HISTORY;i++){
+  step("OPEN_CONSENT",30000+i*100);step("CONSENT",30001+i*100,{value:true});step("START",30002+i*100);
+  same("OPEN_HISTORY",30003+i*100,{id:"sample-feedback"});
+  step("FINISH",30004+i*100);step("ADVANCE_DEMO",s.nextStageAtMs);
+}
+assert.equal(s.history.length,S.MAX_HISTORY);
+assert.ok(s.history.some(i=>i.meetingId==="sample-feedback"));
+same("OPEN_CONSENT",99999);same("OPEN_AGENT_REQUEST",99999,{agent:"review-demo"});
+console.log("PASS history isolation, bounded local archive, exact meeting background review and follow-up");
 console.log("PASS synthetic reducer: consent, clocks, pause, break evidence, clip, settings, manual/auto/agent-origin handoff, scope, dedupe, drafts and reset");
