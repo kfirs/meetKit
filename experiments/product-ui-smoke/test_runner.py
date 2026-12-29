@@ -275,4 +275,21 @@ printf 'unexpected continuation'
         self.assertNotIn("schedule:",s)
         self.assertNotIn("upload-artifact",s)
 
+    def test_settings_export_dedicated_one_shot(self):
+        active=ROOT.parent.parent/".github/workflows/meetmekit-product-ui-once.yml"
+        s=active.read_text();outer=(ROOT/"ci-product-ui-once.sh").read_text()
+        branch="codex/meetkit-settings-export-qualification";parent="2b4269f27b5d93b57b8042cb26edc4533b1d42c2"
+        self.assertIn("branches: ["+branch+"]",s)
+        self.assertIn("paths: ['.github/workflows/meetmekit-product-ui-once.yml']",s)
+        self.assertIn("github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/"+branch+"' && github.event.before == '"+parent+"'",s)
+        self.assertEqual(s.count(parent),2)
+        self.assertIn("MEETKIT_APPROVED_PARENT: "+parent,s)
+        self.assertIn("group: meetmekit-settings-export-one-shot",s)
+        self.assertIn("ci-product-ui-once.sh settings-export",s)
+        for term in ("contents: read","cancel-in-progress: false","timeout-minutes: 20","persist-credentials: false","fetch-depth: 2","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"):
+            self.assertIn(term,s)
+        for term in ("workflow_dispatch","schedule:","upload-artifact","codex/meetkit-wave2-3-adapters"):
+            self.assertNotIn(term,s)
+        self.assertIn('if [[ "$mode" == settings-export ]];then expected_ref=refs/heads/'+branch+';fi',outer)
+        self.assertIn('if [[ "$mode" == settings-export ]];then [[ "$MEETKIT_APPROVED_PARENT" == '+parent,outer)
 if __name__=="__main__":unittest.main()

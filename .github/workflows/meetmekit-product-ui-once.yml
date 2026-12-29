@@ -1,20 +1,20 @@
 # INERT TEMPLATE: keep outside .github/workflows until separately authorized.
 # Replace the exact approved prior commit only after final product safety review.
-name: One-shot MeetMeKit actual product no-mic smoke
+name: One-shot MeetMeKit settings and local ZIP export
 on:
   push:
-    branches: [codex/meetkit-wave2-3-adapters]
+    branches: [codex/meetkit-settings-export-qualification]
     paths: ['.github/workflows/meetmekit-product-ui-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-product-ui-one-shot
+  group: meetmekit-settings-export-one-shot
   cancel-in-progress: false
 jobs:
-  actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '345b6f5c159c4cf7ac5bacdd501b72d962e3828d'
+  actual-settings-export:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-settings-export-qualification' && github.event.before == '2b4269f27b5d93b57b8042cb26edc4533b1d42c2'
     env:
-      MEETKIT_APPROVED_PARENT: 345b6f5c159c4cf7ac5bacdd501b72d962e3828d
+      MEETKIT_APPROVED_PARENT: 2b4269f27b5d93b57b8042cb26edc4533b1d42c2
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -23,6 +23,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Actual product isolated no-mic smoke
+      - name: Actual product isolated local settings and export
         shell: bash
-        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh media-only
+        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh settings-export

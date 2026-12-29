@@ -47,3 +47,37 @@ Settings-only independent continuation: actual run 52576557378 retained history 
 
 ### Observed-history redesign gate (synthetic, no microphone)
 The candidate runner selects `--observe-history` with one generated synthetic media fixture; twenty mandatory observed actions cover history browse/page/reopen, local audio Play/Pause/Seek/Stop/reopen/Close, two EXIF photo viewers and Settings. Four local fixture files are copied by exact manifest/hash only into a new disposable app directory. Encoder/Pillow availability is required before isolated execution; missing tools HOLD. Each requires an actual own-Activity resource ID/label, stable visible bounds within observed system insets, 48dp minimum, one real touch, exact postcondition and CRC-validated in-memory before/after screenshot hashes. Only bounded enum pass/hold markers leave the runner; screenshots, XML and fixture content remain private in the disposable namespace. This route qualifies only synthetic AAC timeline playback and EXIF6/8 image orientation in addition to history. It does not qualify server setup, real photos/camera, recording, physical devices, or agent integration. The stock inset parser must HOLD if the deployed Android output is not the reviewed grammar.
+
+### Independent settings and local export scope (test-only, not yet activated)
+
+A separately reviewed one-shot may pass `settings-export` to the existing outer
+runner; the default and existing workflow are unchanged. On an exact fresh
+disposable three-button API35 phone guest with denied microphone/notification,
+synthetic-only media fixture and verified host external-egress isolation, the
+route saves a fictional display-name and Hebrew preference, verifies the local
+preference after a cold reopen, and never configures an upload server or agent.
+It checks the app export confirmation cancel, known native system document
+picker cancel, then a single positive Save only when exact Downloads root,
+generated fixed fixture filename and safe fully visible button geometry are
+observed. It reads only that bounded exported fixture ZIP, validates exact
+member set/hash and redacted manifest without extraction, and revalidates the
+private fixture unchanged. The native picker grammar is conservative and may
+HOLD; no external provider or arbitrary file location is used. No real user
+data, microphone, actual camera, agent connection, external delivery or
+physical-device qualification. Actual runtime is not yet exercised; host tests
+and source wrapper checks do not claim a pass.
+
+API35 AOSP source checked at exact tag android-15.0.0_r5: manifest
+(`d6213a071a3f1c29420946833105a56bf8080ab293993ca93afb2606a9c4dcf2`)
+registers CREATE_DOCUMENT on picker.PickActivity; SaveFragment
+(`9651424be3e8e70303336aea720e688fadc85f4c28e95f733b33d33a380f6d5f`)
+uses android:id/title and android:id/button1, corroborated by fragment_save.xml
+(`809011ccbc832ce7ba9afc3367547e0f22349c54389b6799a2946ae0604b5154`).
+NavigationViewManager (`acc5cada29eef9273a707b69b9129a5e1562319dbf69da9acc24a15b671f1901`)
+uses toolbar title from the current root/directory. Exact current Downloads
+label + fixture-only clean guest + exact local created-file readback are used
+conservatively; no claim of arbitrary external provider authorization.
+Source: https://android.googlesource.com/platform/packages/apps/DocumentsUI/+/refs/tags/android-15.0.0_r5/ .
+The actual installed resolver is checked before each picker launch; FilesActivity
+is not accepted. The unused playback observer is neither built nor installed
+for settings-export. Other runner scopes are unchanged.
