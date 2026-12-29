@@ -4,6 +4,7 @@ Never installs, grants permissions, checks capture consent, authorizes upload,
 launches camera or accesses real data. No recording qualification is implied.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import ipaddress
 import json
@@ -146,13 +147,43 @@ def scroll_region(tree,width,height,dpi):
     if len(nodes)!=1:return None
     return visible_rect(nodes[0],width,height,round(dpi*100/160))
 
+PREFLIGHT_STEPS=('APK','HOST_BOUNDARY','PACKAGE_PATH','PACKAGE_SHA','LAUNCHER','FRESHNESS','PERMISSIONS','VIEWPORT')
+PERMISSION_CODES=frozenset({'PERMISSION_EVIDENCE_FORMAT','PERMISSION_RECORD_INVALID','PERMISSION_NOTIFY_INVALID','PERMISSION_RECORD_AMBIGUOUS','PERMISSION_NOTIFY_AMBIGUOUS','PERMISSION_RECORD_UNEXPECTED_GRANTED','PERMISSION_NOTIFY_UNEXPECTED_GRANTED','PERMISSION_BOTH_MISSING','PERMISSION_RECORD_MISSING','PERMISSION_NOTIFY_MISSING','PERMISSION_READ_UNAVAILABLE'})
+
+
+@contextmanager
+def ui_preflight_step(step):
+    require(step in PREFLIGHT_STEPS,'Unknown preflight step')
+    print('PRODUCT_UI_PREFLIGHT:'+step+':BEGIN',flush=True)
+    try:yield
+    except Exception:
+        print('PRODUCT_UI_PREFLIGHT:'+step+':HOLD',flush=True);raise
+    else:print('PRODUCT_UI_PREFLIGHT:'+step+':PASS',flush=True)
+
+
 def permissions_from_dump(output):
-    result={}
-    for name, value in re.findall(r"(android\.permission\.(?:RECORD_AUDIO|POST_NOTIFICATIONS)): granted=(true|false)",output):
-        if name in result and result[name]!=value:
-            raise ValueError("Ambiguous permission receipt")
-        result[name]=value
-    return result
+    # Reuse the already-reviewed capture package-manager parser. Retain
+    # this adapter's string-valued public result for existing UI checks.
+    from product_capture_smoke import permissions,Hold
+    try:result=permissions(output)
+    except Hold as exc:raise ValueError(str(exc)) from None
+    return {key:str(value).lower() for key,value in result.items()}
+
+
+def ui_denied_permissions(read,sleep=time.sleep):
+    """Both permission booleans explicitly denied in one complete snapshot.
+    Shared capture retry semantics, no mutations or absent-as-denied inference.
+    """
+    from product_capture_smoke import wait_permission_evidence,Hold
+    def receipt():
+        try:return read()
+        except (OSError,subprocess.SubprocessError,UnicodeError):raise Hold('COMMAND_HOLD') from None
+    try:result=wait_permission_evidence(receipt,sleep=sleep,expect_denied=True)
+    except Hold as exc:
+        code=str(exc)
+        require(code in PERMISSION_CODES,'Unexpected permission failure')
+        print('PRODUCT_UI_PERMISSION_HOLD:'+code,flush=True);raise
+    return {key:str(value).lower() for key,value in result.items()}
 
 
 def network_lines(output, kind):
@@ -528,17 +559,18 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
     args=parser.parse_args()
-    require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
-    with args.apk.open("rb") as apk_file:
-        expected_sha=hashlib.file_digest(apk_file,"sha256").hexdigest()
-    badging=subprocess.check_output([args.aapt2,"dump","badging",str(args.apk)],text=True,timeout=30)
-    apk_identity(badging)
+    with ui_preflight_step("APK"):
+        require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
+        with args.apk.open("rb") as apk_file:
+            expected_sha=hashlib.file_digest(apk_file,"sha256").hexdigest()
+        badging=subprocess.check_output([args.aapt2,"dump","badging",str(args.apk)],text=True,timeout=30)
+        apk_identity(badging)
 
     def sh(*cmd):
         return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,timeout=30).strip()
 
     def permissions():
-        return permissions_from_dump(sh("dumpsys","package",PACKAGE))
+        return ui_denied_permissions(lambda:subprocess.check_output(["adb","-s",args.serial,"shell","dumpsys","package",PACKAGE],text=True,stderr=subprocess.PIPE,timeout=4))
 
     def offline(stage):
         try:
@@ -550,22 +582,29 @@ def main():
             print("HOST_BOUNDARY_HOLD:"+exc.code,flush=True);raise
         print("OFFLINE verified:",stage,classification,radio)
 
-    require(sh("getprop","ro.kernel.qemu")=="1","Not an emulator")
-    offline("before launch")
-    paths=sh("pm","path",PACKAGE).splitlines()
-    require(len(paths)==1 and re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk",paths[0]),"Expected one installed base APK")
-    installed=paths[0].removeprefix("package:")
-    require(sh("sha256sum",installed).split()[0]==expected_sha,"Installed APK does not match candidate")
-    resolved=sh("cmd","package","resolve-activity","--brief","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER",PACKAGE)
-    require(resolved.splitlines()[-1] in (PACKAGE+"/.MainActivity",PACKAGE+"/"+PACKAGE+".MainActivity"),"Launcher does not resolve to product Activity")
+    with ui_preflight_step("HOST_BOUNDARY"):
+        require(sh("getprop","ro.kernel.qemu")=="1","Not an emulator")
+        offline("before launch")
+    with ui_preflight_step("PACKAGE_PATH"):
+        paths=sh("pm","path",PACKAGE).splitlines()
+        require(len(paths)==1 and re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk",paths[0]),"Expected one installed base APK")
+        installed=paths[0].removeprefix("package:")
+    with ui_preflight_step("PACKAGE_SHA"):
+        require(sh("sha256sum",installed).split()[0]==expected_sha,"Installed APK does not match candidate")
+    with ui_preflight_step("LAUNCHER"):
+        resolved=sh("cmd","package","resolve-activity","--brief","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER",PACKAGE)
+        require(resolved.splitlines()[-1] in (PACKAGE+"/.MainActivity",PACKAGE+"/"+PACKAGE+".MainActivity"),"Launcher does not resolve to product Activity")
     # No listing/reading preexisting records; fresh data is a prerequisite.
-    sh("run-as",PACKAGE,"sh","-c","'test ! -e files/meetings && test ! -e shared_prefs'")
-    initial=permissions()
-    require(initial.get("android.permission.RECORD_AUDIO")=="false" and initial.get("android.permission.POST_NOTIFICATIONS")=="false","Fresh mic and notification permissions must be denied")
-    width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
-    rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
-    dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-    print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
+    with ui_preflight_step("FRESHNESS"):
+        sh("run-as",PACKAGE,"sh","-c","'test ! -e files/meetings && test ! -e shared_prefs'")
+    with ui_preflight_step("PERMISSIONS"):
+        initial=permissions()
+        require(initial.get("android.permission.RECORD_AUDIO")=="false" and initial.get("android.permission.POST_NOTIFICATIONS")=="false","Fresh mic and notification permissions must be denied")
+    with ui_preflight_step("VIEWPORT"):
+        width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
+        rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
+        dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
+        print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
     def focus():return focus_package(sh("dumpsys","window"))

@@ -254,6 +254,35 @@ class SmokeTest(unittest.TestCase):
         self.assertIsNone(smoke.focus_package('mCurrentFocus=null'))
         with self.assertRaises(AssertionError):smoke.emit_ui_stage('PRIVATE_TEXT','BEGIN')
 
+    def test_no_mic_permission_convergence_and_preflight_markers(self):
+        import contextlib,io,subprocess
+        from product_capture_smoke import Hold
+        record='android.permission.RECORD_AUDIO: granted=false'
+        notify='android.permission.POST_NOTIFICATIONS : granted = false, flags=[ USER_SET ]'
+        complete=record+'\n'+notify
+        receipts=iter((record,notify,complete));sleeps=[]
+        self.assertEqual(smoke.ui_denied_permissions(lambda:next(receipts),sleep=sleeps.append),{
+            'android.permission.RECORD_AUDIO':'false','android.permission.POST_NOTIFICATIONS':'false'})
+        self.assertEqual(sleeps,[.5,.5])
+        for receipt,code in ((record+'\n'+notify.replace('false','true'),'PERMISSION_NOTIFY_UNEXPECTED_GRANTED'),(record+'\nandroid.permission.POST_NOTIFICATIONS: granted=unknown','PERMISSION_NOTIFY_INVALID'),(record+'\n'+record.replace('false','true')+'\n'+notify,'PERMISSION_RECORD_AMBIGUOUS')):
+            # Unexpected grant, malformed and contradiction never retry.
+            calls=[];out=io.StringIO()
+            def read():calls.append(True);return receipt
+            with contextlib.redirect_stdout(out),self.assertRaises(Hold):smoke.ui_denied_permissions(read,sleep=lambda _:self.fail('unsafe retry'))
+            self.assertEqual(len(calls),1);self.assertIn('PRODUCT_UI_PERMISSION_HOLD:',out.getvalue());self.assertNotIn(receipt,out.getvalue())
+        calls=[];out=io.StringIO()
+        def missing():calls.append(True);raise subprocess.TimeoutExpired('synthetic',4)
+        with contextlib.redirect_stdout(out),self.assertRaises(Hold):smoke.ui_denied_permissions(missing,sleep=lambda _:None)
+        self.assertEqual(len(calls),8);self.assertEqual(out.getvalue(),'PRODUCT_UI_PERMISSION_HOLD:PERMISSION_READ_UNAVAILABLE\n')
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with smoke.ui_preflight_step('APK'):pass
+            with self.assertRaises(ValueError):
+                with smoke.ui_preflight_step('FRESHNESS'):raise ValueError('private path')
+        self.assertEqual(out.getvalue(),'PRODUCT_UI_PREFLIGHT:APK:BEGIN\nPRODUCT_UI_PREFLIGHT:APK:PASS\nPRODUCT_UI_PREFLIGHT:FRESHNESS:BEGIN\nPRODUCT_UI_PREFLIGHT:FRESHNESS:HOLD\n')
+        with self.assertRaises(AssertionError):
+            with smoke.ui_preflight_step('PRIVATE_VALUE'):pass
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>

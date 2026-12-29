@@ -60,6 +60,48 @@ class ProductCaptureHostTests(unittest.TestCase):
   self.assertIsNone(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/.MainActivity}\nmCurrentFocus=null"))
   self.assertEqual(permissions(RECORD+": granted=false\n"+NOTIFY+": granted=true"),{RECORD:False,NOTIFY:True})
   with self.assertRaises(Hold):permissions(RECORD+": granted=true")
+ def test_exact_native_permission_dialog_scope(self):
+  from product_capture_smoke import permission_dialog_focus,permission_dialog_action,stable_permission_dialog_action
+  from pathlib import Path
+  pkg="com.google.android.permissioncontroller";rid="com.android.permissioncontroller"
+  window="mCurrentFocus=Window{abc u0 "+pkg+"/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity}"
+  self.assertTrue(permission_dialog_focus(window,pkg))
+  for bad in (window.replace("GrantPermissionsActivity","OtherActivity"),window.replace("u0","u10"),window+"\nmCurrentFocus=null",window.replace(pkg,PACKAGE)):
+   self.assertFalse(permission_dialog_focus(bad,pkg))
+  def fixture(permission):
+   tree=ET.Element("root")
+   msg="Allow MeetMeKit to record audio?" if permission==RECORD else "Allow MeetMeKit to send you notifications?"
+   button="permission_allow_foreground_only_button" if permission==RECORD else "permission_allow_button"
+   title="While using the app" if permission==RECORD else "Allow"
+   ET.SubElement(tree,"node",{"package":pkg,"resource-id":rid+":id/permission_message","text":msg,"class":"android.widget.TextView","bounds":"[40,100][680,210]"})
+   ET.SubElement(tree,"node",{"package":pkg,"resource-id":rid+":id/"+button,"text":title,"class":"android.widget.Button","enabled":"true","clickable":"true","bounds":"[100,220][620,304]"})
+   return tree
+  for permission in (RECORD,NOTIFY):
+   tree=fixture(permission)
+   self.assertEqual(permission_dialog_action(tree,pkg,permission),(100,220,620,304))
+   self.assertEqual(stable_permission_dialog_action(lambda:tree,lambda:window,pkg,permission,sleep=lambda _:None),(100,220,620,304))
+   # Native OS 42dp button allowed here, product button threshold unchanged.
+   self.assertIsNone(exact_action(tree,tree[1].get("text"),pkg))
+   for i,k,v in [(0,"text","Allow OtherApp to record audio?"),(0,"resource-id",rid+":id/detail_message"),(0,"visible-to-user","false"),(1,"resource-id",rid+":id/permission_allow_one_time_button"),(1,"text","Only this time"),(1,"class","android.widget.TextView"),(1,"enabled","false"),(1,"clickable","false"),(1,"bounds","[100,220][620,280]"),(1,"package",PACKAGE),(1,"visible-to-user","false")]:
+    original=tree[i].get(k);tree[i].set(k,v)
+    with self.assertRaises(Hold):permission_dialog_action(tree,pkg,permission)
+    if original is None:del tree[i].attrib[k]
+    else:tree[i].set(k,original)
+   copy=ET.fromstring(ET.tostring(tree[1]));tree.append(copy)
+   with self.assertRaisesRegex(Hold,"BUTTON_AMBIGUOUS"):permission_dialog_action(tree,pkg,permission)
+   tree.remove(copy)
+   absent=ET.Element("root");samples=iter([absent,tree,tree])
+   self.assertEqual(stable_permission_dialog_action(lambda:next(samples),lambda:window,pkg,permission,sleep=lambda _:None),(100,220,620,304))
+   with self.assertRaisesRegex(Hold,"WINDOW_SCOPE"):stable_permission_dialog_action(lambda:tree,lambda:window.replace("GrantPermissionsActivity","Settings"),pkg,permission,sleep=lambda _:None)
+   shifted=fixture(permission);shifted[1].set("bounds","[80,210][640,314]") # changed rectangle, identical center
+   samples=iter([tree,shifted]*4)
+   with self.assertRaisesRegex(Hold,"BUTTON_UNSTABLE"):stable_permission_dialog_action(lambda:next(samples),lambda:window,pkg,permission,sleep=lambda _:None)
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  self.assertIn("for requested in (RECORD,NOTIFY,None)",source)
+  self.assertIn("tap_permission_dialog(pkg,requested)",source)
+  self.assertIn('perm()[permission] is False',source)
+  self.assertIn('perm()[permission] is True',source)
+  self.assertNotIn('tap("While using the app",pkg)',source)
  def test_bounded_explicit_permission_receipts(self):
   from product_capture_smoke import wait_permission_evidence,PERMISSION_READ_ATTEMPTS
   from pathlib import Path

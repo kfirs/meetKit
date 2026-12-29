@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '5301d98a4891d291ad0ed494bdee6ea3f7a588ba'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '5c396528796c350435e8ab5b7f6e2b4ae8789530'
     env:
-      MEETKIT_APPROVED_PARENT: 5301d98a4891d291ad0ed494bdee6ea3f7a588ba
+      MEETKIT_APPROVED_PARENT: 5c396528796c350435e8ab5b7f6e2b4ae8789530
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

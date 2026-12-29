@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '5301d98a4891d291ad0ed494bdee6ea3f7a588ba'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '5c396528796c350435e8ab5b7f6e2b4ae8789530'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: 5301d98a4891d291ad0ed494bdee6ea3f7a588ba
+      MEETKIT_CAPTURE_APPROVED_PARENT: 5c396528796c350435e8ab5b7f6e2b4ae8789530
       MEETKIT_CAPTURE_LAB_RUN_ID: 52538349894
       MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48
     runs-on: ubuntu-24.04

@@ -104,6 +104,69 @@ def focus_package(raw):
     m=re.fullmatch(r"Window\{[0-9a-fA-F]+ u[0-9]+ ([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+\}",lines[0].strip())
     return m[1] if m else None
 
+# Actual AOSP PermissionController grant dialog IDs; not generic text taps.
+PERMISSION_DIALOGS={
+    RECORD:("MIC","Allow MeetMeKit to record audio?","permission_allow_foreground_only_button","While using the app"),
+    NOTIFY:("NOTIFY","Allow MeetMeKit to send you notifications?","permission_allow_button","Allow"),
+}
+def permission_dialog_focus(raw,package):
+    if package not in PERMISSION_PACKAGES:return False
+    lines=re.findall(r"(?m)^\s*mCurrentFocus=([^\n]+)",raw)
+    if len(lines)!=1:return False
+    match=re.fullmatch(r"Window\{[0-9a-fA-F]+ u0 "+re.escape(package)+r"/([A-Za-z0-9_.$]+)\}",lines[0].strip())
+    return bool(match and match[1] in {".permission.ui.GrantPermissionsActivity"}|{p+".permission.ui.GrantPermissionsActivity" for p in PERMISSION_PACKAGES})
+
+def permission_dialog_action(tree,package,permission):
+    require(package in PERMISSION_PACKAGES and permission in PERMISSION_DIALOGS,"PERMISSION_SCOPE")
+    kind,expected_message,button_id,label=PERMISSION_DIALOGS[permission]
+    prefix="PERMISSION_"+kind+"_"
+    def resource(name):
+        ids={p+":id/"+name for p in PERMISSION_PACKAGES}
+        return [n for n in tree.iter("node") if n.get("package")==package and n.get("resource-id") in ids and n.get("visible-to-user")!="false"]
+    def on_screen(node,min_px=1):
+        b=rect(node)
+        return b if b and 0<=b[0]<b[2]<=SCREEN_W and 0<=b[1]<b[3]<=SCREEN_H and b[2]-b[0]>=min_px and b[3]-b[1]>=min_px else None
+    def text(value):return " ".join(value.split())
+    messages=resource("permission_message")
+    require(len(messages)<=1,prefix+"MESSAGE_AMBIGUOUS")
+    require(len(messages)==1,prefix+"MESSAGE_MISSING")
+    message=messages[0]
+    require(on_screen(message) is not None and message.get("class")=="android.widget.TextView",prefix+"MESSAGE_SCOPE")
+    require(text(message.get("text",""))==expected_message,prefix+"MESSAGE_MISMATCH")
+    buttons=resource(button_id)
+    require(len(buttons)<=1,prefix+"BUTTON_AMBIGUOUS")
+    require(len(buttons)==1,prefix+"BUTTON_MISSING")
+    button=buttons[0]
+    allowed_classes={"android.widget.Button"}|{p+".permission.ui.widget.SecureButton" for p in PERMISSION_PACKAGES}
+    require(button.get("class") in allowed_classes and button.get("enabled")=="true" and button.get("clickable")=="true",prefix+"BUTTON_SCOPE")
+    labels=[text(button.get(k,"")).casefold() for k in ("text","content-desc") if text(button.get(k,""))]
+    require(bool(labels) and all(v==label.casefold() for v in labels),prefix+"BUTTON_LABEL")
+    # This is an OS-rendered native dialog: bounded visible >=32dp target,
+    # not a pass on the product's independently enforced >=48dp buttons.
+    b=on_screen(button,64)
+    require(b is not None,prefix+"BUTTON_BOUNDS")
+    return b
+
+def stable_permission_dialog_action(read_tree,read_window,package,permission,sleep=time.sleep):
+    """At most four read-only UI samples pairs; never a blind tap."""
+    require(permission in PERMISSION_DIALOGS,"PERMISSION_SCOPE")
+    prefix="PERMISSION_"+PERMISSION_DIALOGS[permission][0]+"_"
+    last=prefix+"BUTTON_UNSTABLE"
+    for attempt in range(4):
+        require(permission_dialog_focus(read_window(),package),prefix+"WINDOW_SCOPE")
+        try:
+            first=permission_dialog_action(read_tree(),package,permission)
+            require(permission_dialog_focus(read_window(),package),prefix+"WINDOW_SCOPE")
+            second=permission_dialog_action(read_tree(),package,permission)
+            require(permission_dialog_focus(read_window(),package),prefix+"WINDOW_SCOPE")
+            if first==second:return second
+            last=prefix+"BUTTON_UNSTABLE"
+        except Hold as exc:
+            if str(exc) not in {prefix+"MESSAGE_MISSING",prefix+"BUTTON_MISSING",prefix+"BUTTON_BOUNDS"}:raise
+            last=str(exc)
+        if attempt<3:sleep(.3)
+    raise Hold(last)
+
 def appops(raw):
     values=[line.strip() for line in raw.splitlines() if re.match(r"^\s*RECORD_AUDIO:\s*allow(?:;|$)",line)]
     if len(values)!=1:return None
@@ -395,7 +458,7 @@ def main():
         sh("input","swipe",str(x),str(y1 if top else y2),str(x),str(y2 if top else y1),"300",timeout=5)
         return True
     def tap(label,package=PACKAGE,editable=False):
-        require(package in {PACKAGE}|PERMISSION_PACKAGES and (label in ACTIONS or package in PERMISSION_PACKAGES and label in {"While using the app","Allow"}),"ACTION_SCOPE")
+        require(package==PACKAGE and label in ACTIONS,"ACTION_SCOPE")
         require(not editable or (package==PACKAGE and label in EDITABLE_FIELDS),"ACTION_SCOPE")
         def selector(tree):
             try:return exact_editable_action(tree,label) if editable else exact_action(tree,label,package)
@@ -414,6 +477,22 @@ def main():
                     return started
                 if package!=PACKAGE or not scroll(tree,direction):break
         raise Hold("CONTROL_MISSING_"+CONTROL_REASON.get(label,"UNKNOWN"))
+    def tap_permission_dialog(package,permission):
+        prefix="PERMISSION_"+PERMISSION_DIALOGS[permission][0]+"_"
+        require(perm()[permission] is False,prefix+"ALREADY_GRANTED")
+        bounds=stable_permission_dialog_action(dump,lambda:sh("dumpsys","window",timeout=5),package,permission)
+        # Fresh system-window and permission state before the actual gesture.
+        require(perm()[permission] is False,prefix+"ALREADY_GRANTED")
+        fresh=dump()
+        require(permission_dialog_focus(sh("dumpsys","window",timeout=5),package),prefix+"WINDOW_SCOPE")
+        require(permission_dialog_action(fresh,package,permission)==bounds,prefix+"BUTTON_UNSTABLE")
+        point=((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2)
+        sh("input","tap",str(point[0]),str(point[1]),timeout=5)
+        for _ in range(10):
+            if focus()==PACKAGE:break
+            time.sleep(.3)
+        else:raise Hold(prefix+"RETURN")
+        require(perm()[permission] is True,prefix+"NOT_GRANTED")
     def find(label,first_line=False,enabled=None):
         for direction in (True,False):
             for _ in range(6):
@@ -512,21 +591,22 @@ def main():
         type_fixture("Meeting title (optional)",TITLE)
         tap("Everyone agrees to recording and photos")
         require(find("Everyone agrees to recording and photos").get("checked")=="true","CONSENT_UNCONFIRMED")
-        for _ in range(3):
+        expected={RECORD:False,NOTIFY:False}
+        for requested in (RECORD,NOTIFY,None):
+            # MainActivity requests mic first, notifications second, then
+            # requires another deliberate user-visible Start gesture.
+            require(find("Everyone agrees to recording and photos").get("checked")=="true","CONSENT_UNCONFIRMED")
+            require(find("Allow automatic upload for this meeting").get("checked")=="false","UPLOAD_UNCONFIRMED")
+            require(perm()==expected,"PERMISSION_SEQUENCE")
             assert_offline();start_tap=tap("Start meeting")
             time.sleep(.8);pkg=focus()
-            if pkg in PERMISSION_PACKAGES:
-                tree=dump();words=" ".join(n.get("text","") for n in tree.iter("node") if n.get("package")==pkg)
-                require("MeetMeKit" in words,"PERMISSION_SCOPE")
-                if "record audio" in words.lower() and not perm()[RECORD]:tap("While using the app",pkg)
-                elif "notification" in words.lower() and not perm()[NOTIFY]:tap("Allow",pkg)
-                else:raise Hold("PERMISSION_SCOPE")
-                for _ in range(10):
-                    if focus()==PACKAGE:break
-                    time.sleep(.3)
-                else:raise Hold("PERMISSION_RETURN")
-                continue
-            require(pkg==PACKAGE,"UI_FOCUS");break
+            if requested is None:
+                require(pkg==PACKAGE,"UI_FOCUS")
+                break
+            require(pkg in PERMISSION_PACKAGES,"PERMISSION_EXPECTED_DIALOG")
+            tap_permission_dialog(pkg,requested)
+            expected[requested]=True
+            require(perm()==expected,"PERMISSION_SEQUENCE")
         else:raise Hold("PERMISSION_SEQUENCE")
         stage_pass()
         stage_begin("ACTIVE")
