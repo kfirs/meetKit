@@ -49,6 +49,11 @@ def receipts(raw,*,media_only=False,photo_only=False):
                 prefix="PHOTO"+str(orientation)
                 wanted.extend(["PRODUCT_UI_OBSERVED:"+prefix+"_OPEN:PASS","PRODUCT_UI_MEDIA_STEP:"+prefix+"_PROOF:BEGIN","PRODUCT_UI_MEDIA_STEP:"+prefix+"_PROOF:PASS","PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),"PRODUCT_UI_OBSERVED:"+prefix+"_CLOSE:PASS"])
             if actual!=wanted:raise ValueError("PHOTO_PROOF_ORDER")
+            returns=[x for x in raw.splitlines() if x.startswith("PRODUCT_UI_PHOTO_RETURN_DIAG:")]
+            if len(returns)!=2 or any(re.fullmatch("PRODUCT_UI_PHOTO_RETURN_DIAG:PHOTO"+str(o)+"_CLOSE:(ROW_VISIBLE|HEADER_BACK_VISIBLE)",x) is None for o,x in zip((6,8),returns)):raise ValueError("PHOTO_RETURN")
+            for o,x in zip((6,8),returns):
+                close="PRODUCT_UI_OBSERVED:PHOTO"+str(o)+"_CLOSE:PASS";start="PRODUCT_UI_MEDIA_STEP:PHOTO"+str(o)+"_RETURN:BEGIN";end="PRODUCT_UI_MEDIA_STEP:PHOTO"+str(o)+"_RETURN:PASS"
+                if raw.splitlines().count(start)!=1 or raw.splitlines().count(end)!=1 or not raw.index(close)<raw.index(x)<raw.index(start)<raw.index(end):raise ValueError("PHOTO_RETURN_ORDER")
             reads=[x for x in raw.splitlines() if x.startswith("PRODUCT_UI_MEDIA_STEP:POST_READ_")]
             if reads!=["PRODUCT_UI_MEDIA_STEP:"+step+":"+state for step in POST_READ_STEPS for state in ("BEGIN","PASS")]:raise ValueError("PHOTO_SOURCE_RECHECK")
             if raw.index(reads[0])<raw.index("PRODUCT_UI_OBSERVED:PHOTO8_CLOSE:PASS"):raise ValueError("PHOTO_SOURCE_RECHECK_ORDER")

@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-photo-qualification' && github.event.before == 'dccafe29e7c7878ecdd0b0a9301b8a2e6bf0b57e'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-photo-qualification' && github.event.before == 'dd0b33076371882d275a08e4e3b270b8444fa0b8'
     env:
-      MEETKIT_APPROVED_PARENT: dccafe29e7c7878ecdd0b0a9301b8a2e6bf0b57e
+      MEETKIT_APPROVED_PARENT: dd0b33076371882d275a08e4e3b270b8444fa0b8
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

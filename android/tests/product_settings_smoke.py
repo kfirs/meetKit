@@ -29,7 +29,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","SHELL_V2","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF","POST_READ_AUDIO","POST_READ_PHOTO6","POST_READ_PHOTO8","POST_READ_MANIFEST")
+MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","SHELL_V2","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF","PHOTO6_RETURN","PHOTO8_RETURN","POST_READ_AUDIO","POST_READ_PHOTO6","POST_READ_PHOTO8","POST_READ_MANIFEST")
 MEDIA_ERRORS=("PREDICATE","COMMAND","READ","PARSE","IMPORT","CONTRACT","SHELL_V2_UNAVAILABLE","PATH_SCOPE","WRITE_RECEIPT","READ_STDERR","SIZE_FORMAT","SIZE_MISMATCH","HASH_FORMAT","HASH_MISMATCH","BYTE_MISMATCH")
 
 class MediaTransferHold(Exception):pass
@@ -189,6 +189,28 @@ def photo_close_evidence(tree,width,height,dpi,safe):
     if min(b[2]-b[0],b[3]-b[1])<minimum:return "UNDERSIZED"
     if not(safe[0]<=b[0]<b[2]<=safe[2] and safe[1]<=b[1]<b[3]<=safe[3]):return "OCCLUDED"
     return "READY"
+
+
+PHOTO_RETURN_CODES=frozenset({"MODAL_PRESENT","OVERLAY","WRONG_HEADING","AMBIGUOUS","ROW_VISIBLE","HEADER_BACK_VISIBLE","DETAIL_NOT_VISIBLE"})
+def photo_return_evidence(tree,row_desc,title,width,height):
+    """Affirmative same selected synthetic detail after native Close.
+    Scroll can legitimately leave the heading and Back above the viewport.
+    Modal absence alone or generic Back presence never qualifies.
+    """
+    if any(n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")):return "OVERLAY"
+    own=[n for n in tree.iter("node") if n.get("package")==PACKAGE]
+    def byid(rid):return [n for n in own if n.get("resource-id")==PACKAGE+":id/"+rid]
+    if byid("photo_image") or byid("photo_close"):return "MODAL_PRESENT"
+    def visible(n):return n.get("visible-to-user")!="false" and visible_rect(n,width,height) is not None
+    headings=[n for n in byid("history_selected_heading") if visible(n)]
+    if len(headings)>1:return "AMBIGUOUS"
+    if headings and headings[0].get("text")!=title:return "WRONG_HEADING"
+    rows=[n for n in byid("photo_view") if n.get("content-desc")==row_desc]
+    backs=[n for n in byid("history_back") if n.get("text")=="Back to previous meetings"]
+    if len(rows)>1 or len(backs)>1:return "AMBIGUOUS"
+    if len(rows)==1 and visible(rows[0]) and rows[0].get("enabled")=="true" and rows[0].get("clickable")=="true":return "ROW_VISIBLE"
+    if len(headings)==1 and len(backs)==1 and visible(backs[0]) and backs[0].get("enabled")=="true" and backs[0].get("clickable")=="true":return "HEADER_BACK_VISIBLE"
+    return "DETAIL_NOT_VISIBLE"
 
 
 def find_control(root, text, width, height, match="exact", action=False, min_height=1):
@@ -1312,7 +1334,25 @@ def main():
                     photo_orientation_oracle(png,bounds,orientation)
                     boundary()
             print("PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),flush=True)
-            observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
+            if photo_only:
+                last_return=["DETAIL_NOT_VISIBLE"]
+                def returned(t):
+                    last_return[0]=photo_return_evidence(t,row_desc,MEDIA_TITLE,width,height)
+                    return last_return[0] in {"ROW_VISIBLE","HEADER_BACK_VISIBLE"}
+                try:observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",returned)
+                except Exception:
+                    print("PRODUCT_UI_PHOTO_RETURN_DIAG:PHOTO"+str(orientation)+"_CLOSE:"+last_return[0],flush=True);raise
+                # Actual dismissal and changed-screen proof are already
+                # affirmative. Now safely reveal the exact same fixture row
+                # (no touch) even if the framework reset the scroll position.
+                print("PRODUCT_UI_PHOTO_RETURN_DIAG:PHOTO"+str(orientation)+"_CLOSE:"+last_return[0],flush=True)
+                with media_step("PHOTO"+str(orientation)+"_RETURN"):
+                    reveal(row_desc,action=True)
+                    require(photo_return_evidence(tree(),row_desc,MEDIA_TITLE,width,height)=="ROW_VISIBLE","Same selected photo row not confirmed")
+                    boundary()
+                    for role,name,data,digest in prepared:
+                        if role in {"PHOTO"+str(orientation),"MANIFEST"}:readback_fixture(args.serial,role,name,data,digest)
+            else:observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
         if photo_only:
             boundary()
             for role,name,data,digest in prepared:
