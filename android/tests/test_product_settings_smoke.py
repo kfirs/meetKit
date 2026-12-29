@@ -313,7 +313,7 @@ class SmokeTest(unittest.TestCase):
             with smoke.settings_detail_step('PRIVATE'):pass
         for name in ('ci-product-ui-once.sh','run-in-namespace.sh'):
             runner=Path(__file__).resolve().parents[2]/'experiments/product-ui-smoke'/name
-            expr=next(line.split("'")[1] for line in runner.read_text().splitlines() if "grep -E '^PRODUCT_UI_(FIELD_HOLD:" in line)
+            expr=next(line.split("'")[1] for line in runner.read_text().splitlines() if "grep -E '^PRODUCT_UI_(POPUP_HOLD:" in line)
             self.assertTrue(all(re.fullmatch(expr,line) for line in output.getvalue().splitlines()))
             for reason in smoke.FIELD_HOLD_CODES:self.assertIsNotNone(re.fullmatch(expr,'PRODUCT_UI_FIELD_HOLD:AGENT_NAME:'+reason))
             for bad in ('PRODUCT_UI_FIELD:SERVER_TOKEN:READBACK:PASS private','PRODUCT_UI_FIELD:OTHER:INPUT:PASS','PRODUCT_UI_FIELD_HOLD:SERVER_TOKEN:PRIVATE','PRODUCT_UI_SETTINGS:PRIVATE:PASS','prefix PRODUCT_UI_SETTINGS:OPEN:PASS'):
@@ -438,6 +438,52 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(AssertionError): fn("Preferred agent",action=True,min_height=48)
         root.remove(duplicate)
         self.assertIsNone(smoke.visible_rect(ET.fromstring('<node bounds="[-1,0][100,60]"/>'),320,640,48))
+
+    def test_owned_native_spinner_popup_selection(self):
+        import re,io,contextlib
+        uid=10123;title='Window{abc u0 PopupWindow:2def}';app='mFocusedApp=ActivityRecord{def u0 '+P+'/.MainActivity t15}'
+        owner='    mOwnerUid='+str(uid)+' showForAllUsers=false package='+P+' appop=NONE'
+        popup='mCurrentFocus='+title+'\n'+app+'\n  Window #0 '+title+':\n'+owner+'\n  Window #1 Window{123 u0 another.app/.Other}:\n    mOwnerUid=10124 showForAllUsers=false package=another.app appop=NONE\n'
+        own='mCurrentFocus=Window{def u0 '+P+'/.MainActivity}\n'+app
+        expected=('POPUP',title);activity=('ACTIVITY',None)
+        self.assertEqual(smoke.spinner_window_evidence(popup,uid),expected)
+        self.assertEqual(smoke.spinner_window_evidence(own,uid),activity)
+        for bad in (popup.replace(owner,owner.replace(P,'another.app')),popup.replace(owner,owner.replace(str(uid),'10124')),popup.replace(owner,owner.replace('false','true')),popup.replace(owner,'    unrelated=true'),popup.replace('Window #0 '+title,'Window #0 Window{333 u0 PopupWindow:2def}'),popup.replace(app,'mFocusedApp=null'),popup.replace(app,app.replace(P,'other.app')),popup+"mCurrentFocus=null\n",popup.replace('PopupWindow:2def','OtherWindow:2def'),popup.replace(owner,owner+'\n'+owner)):
+            with self.subTest(bad=bad),self.assertRaises(smoke.PopupHold):smoke.spinner_window_evidence(bad,uid)
+        for field,value in smoke.SPINNER_FIXTURES.items():
+            dims=(720,1280,320);tree=ET.Element('hierarchy');lst=ET.SubElement(tree,'node',{'package':P,'class':'android.widget.ListView','enabled':'true','clickable':'true','bounds':'[20,200][700,700]'})
+            row=ET.SubElement(lst,'node',{'package':P,'class':'android.widget.CheckedTextView','resource-id':'android:id/text1','text':value,'visible-to-user':'true','enabled':'true','clickable':'false','bounds':'[20,300][700,396]'})
+            self.assertEqual(smoke.popup_spinner_row(tree,field,*dims),(20,300,700,396))
+            for key,invalid in [('resource-id','other:id/text1'),('class','android.widget.TextView'),('text',value+' extra'),('enabled','false'),('bounds','[20,300][700,395]'),('bounds','[20,650][700,746]'),('package','another.app')]:
+                old=row.get(key);row.set(key,invalid);self.assertIsNone(smoke.popup_spinner_row(tree,field,*dims));row.set(key,old)
+            duplicate=ET.SubElement(lst,'node',row.attrib)
+            with self.assertRaises(smoke.PopupHold):smoke.popup_spinner_row(tree,field,*dims)
+            lst.remove(duplicate)
+            permission=ET.SubElement(tree,'node',{'package':'com.android.permissioncontroller'})
+            with self.assertRaises(smoke.PopupHold):smoke.popup_spinner_row(tree,field,*dims)
+            tree.remove(permission)
+            readback=ET.Element('hierarchy');spinner=ET.SubElement(readback,'node',{'package':P,'class':'android.widget.Spinner','content-desc':field,'enabled':'true','bounds':'[20,200][700,296]'})
+            value_node=ET.SubElement(spinner,'node',{'package':P,'text':value,'bounds':'[20,200][700,296]'})
+            self.assertTrue(smoke.selected_spinner_value(readback,field,*dims));value_node.set('text','wrong');self.assertFalse(smoke.selected_spinner_value(readback,field,*dims));value_node.set('text',value)
+            windows=iter([activity,expected,expected,expected,expected,expected,activity,activity]);reads=iter([tree,tree,readback]);taps=[]
+            smoke.select_owned_spinner(lambda:next(windows),lambda:next(reads),lambda x,y:taps.append((x,y)),field,*dims,clock=lambda:0,sleep=lambda _:None)
+            self.assertEqual(taps,[(360,348)])
+            taps=[];windows=iter([expected,expected,expected,expected,expected]+[activity]*10);value_node.set('text','wrong')
+            trees=iter([tree,tree]+[readback]*5)
+            with self.assertRaises(smoke.PopupHold) as exc:smoke.select_owned_spinner(lambda:next(windows),lambda:next(trees),lambda x,y:taps.append((x,y)),field,*dims,clock=lambda:0,sleep=lambda _:None)
+            self.assertEqual(exc.exception.code,'READBACK_UNCONFIRMED');self.assertEqual(len(taps),1)
+            with self.assertRaises(smoke.PopupHold):smoke.select_owned_spinner(lambda:activity,lambda:self.fail('no popup tree'),lambda *_:self.fail('never tap'),field,*dims,clock=lambda:0,sleep=lambda _:None)
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output),self.assertRaises(smoke.PopupHold):
+            with smoke.settings_detail_step('AGENT_SELECT'):raise smoke.PopupHold('OWNER_MISMATCH')
+        self.assertEqual(output.getvalue().splitlines(),['PRODUCT_UI_SETTINGS:AGENT_SELECT:BEGIN','PRODUCT_UI_POPUP_HOLD:AGENT_SELECT:OWNER_MISMATCH','PRODUCT_UI_SETTINGS:AGENT_SELECT:HOLD'])
+        for name in ('ci-product-ui-once.sh','run-in-namespace.sh'):
+            runner=Path(__file__).resolve().parents[2]/'experiments/product-ui-smoke'/name
+            expr=next(line.split("'")[1] for line in runner.read_text().splitlines() if "grep -E '^PRODUCT_UI_(POPUP_HOLD:" in line)
+            self.assertTrue(all(re.fullmatch(expr,line) for line in output.getvalue().splitlines()))
+            for code in smoke.POPUP_CODES:self.assertIsNotNone(re.fullmatch(expr,'PRODUCT_UI_POPUP_HOLD:LANGUAGE_SELECT:'+code))
+            for bad in ('PRODUCT_UI_POPUP_HOLD:AGENT_SELECT:PRIVATE','PRODUCT_UI_POPUP_HOLD:OTHER:OWNER_MISMATCH','PRODUCT_UI_POPUP_HOLD:AGENT_SELECT:OWNER_MISMATCH private'):
+                self.assertIsNone(re.fullmatch(expr,bad))
 
     def test_brand_fixture(self):
         good=f"package: name='{P}' versionCode='1'\napplication-label:'MeetMeKit'\napplication: label='MeetMeKit' icon='res/drawable/meetmekit_launcher.xml'\nlaunchable-activity: name='{P}.MainActivity' label='' icon=''\n"

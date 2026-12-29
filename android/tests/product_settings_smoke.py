@@ -216,6 +216,91 @@ def wait_settings_own_focus(read_window,read_ime,read_tree,label,expected,width,
         if attempt<4 and clock()<deadline:sleep(.3)
     raise FieldHold(reason)
 
+# Native product Spinner uses simple_spinner_dropdown_item (CheckedTextView)
+# with 48dp rows. AOSP PopupWindow names its focused window PopupWindow:<hex>.
+# WindowState identifies the actual owner UID and package in its own block.
+SPINNER_FIXTURES={"Preferred agent":"FixtureAgent","Preferred transcript language":"Hebrew"}
+SPINNER_REASON={'Preferred agent':'AGENT','Preferred transcript language':'LANGUAGE'}
+POPUP_CODES=frozenset({'WINDOW_UNKNOWN','WINDOW_FOREIGN','OWNER_MISMATCH','PERMISSION_OVERLAY','ROW_AMBIGUOUS','ROW_NOT_VISIBLE','ROW_CHANGED','READBACK_UNCONFIRMED','TIMEOUT'})
+class PopupHold(AssertionError):
+    def __init__(self,code):
+        require(code in POPUP_CODES,'Unknown popup HOLD code');self.code=code;super().__init__(code)
+
+def spinner_window_evidence(raw,uid):
+    from product_capture_smoke import note_window_evidence
+    top,activity=note_window_evidence(raw)
+    if activity!='OWN':raise PopupHold('WINDOW_FOREIGN' if activity=='FOREIGN' else 'WINDOW_UNKNOWN')
+    if top=='OWN':return ('ACTIVITY',None)
+    if top!='OTHER_WINDOW':raise PopupHold('WINDOW_FOREIGN' if top in {'FOREIGN','CONTROLLER','IME_WINDOW','IME_COMPONENT'} else 'WINDOW_UNKNOWN')
+    current=re.findall(r'(?m)^[ \t]*mCurrentFocus=(Window\{[0-9a-fA-F]+ u0 PopupWindow:[0-9a-fA-F]+\})[ \t]*$',raw)
+    if len(current)!=1:raise PopupHold('WINDOW_FOREIGN' if top in {'FOREIGN','CONTROLLER','IME_WINDOW','IME_COMPONENT'} else 'WINDOW_UNKNOWN')
+    # Same WindowState identity/title, not a previous or another window's UID.
+    sections=list(re.finditer(r'(?m)^[ \t]*Window #\d+ (Window\{[^{}\r\n]+\}):[ \t]*$',raw))
+    matches=[i for i,m in enumerate(sections) if m[1]==current[0]]
+    if len(matches)!=1:raise PopupHold('OWNER_MISMATCH')
+    i=matches[0];body=raw[sections[i].end():sections[i+1].start() if i+1<len(sections) else len(raw)]
+    owners=re.findall(r'(?m)^[ \t]*mOwnerUid=(\d+) showForAllUsers=(true|false) package=([A-Za-z0-9_.]+) appop=[A-Z0-9_]+[ \t]*$',body)
+    if owners!=[(str(uid),'false',PACKAGE)]:raise PopupHold('OWNER_MISMATCH')
+    return ('POPUP',current[0])
+
+def popup_spinner_row(tree,field,width,height,dpi):
+    require(field in SPINNER_FIXTURES,'Unknown fixture spinner')
+    if any(n.get('package','').endswith('permissioncontroller') for n in tree.iter('node')):raise PopupHold('PERMISSION_OVERLAY')
+    parents={c:p for p in tree.iter() for c in p};minimum=round(dpi*48/160)
+    rows=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.CheckedTextView' and n.get('resource-id')=='android:id/text1' and n.get('text')==SPINNER_FIXTURES[field] and n.get('visible-to-user')!='false']
+    if len(rows)>1:raise PopupHold('ROW_AMBIGUOUS')
+    if not rows:return None
+    row=rows[0];parent=parents.get(row)
+    while parent is not None and parent.get('class')!='android.widget.ListView':
+        if parent.get('package')!=PACKAGE:return None
+        parent=parents.get(parent)
+    if parent is None or parent.get('package')!=PACKAGE or parent.get('enabled')!='true' or row.get('enabled')!='true':return None
+    if row.get('clickable')!='true' and parent.get('clickable')!='true':return None
+    bound=visible_rect(row,width,height,minimum);region=visible_rect(parent,width,height,minimum)
+    if not bound or not region:return None
+    x1,y1,x2,y2=bound;a,b,c,d=region
+    return bound if a<=x1<x2<=c and b<=y1<y2<=d else None
+
+def selected_spinner_value(tree,field,width,height,dpi):
+    if any(n.get('package','').endswith('permissioncontroller') for n in tree.iter('node')):raise PopupHold('PERMISSION_OVERLAY')
+    nodes=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.Spinner' and n.get('content-desc')==field and n.get('enabled')=='true' and n.get('visible-to-user')!='false' and visible_rect(n,width,height,1)]
+    if len(nodes)>1:raise PopupHold('ROW_AMBIGUOUS')
+    return len(nodes)==1 and any(n.get('package')==PACKAGE and n.get('text')==SPINNER_FIXTURES[field] and n.get('visible-to-user')!='false' and visible_rect(n,width,height,1) for n in nodes[0].iter('node'))
+
+def select_owned_spinner(read_window,read_tree,tap_once,field,width,height,dpi,*,clock=time.monotonic,sleep=time.sleep):
+    require(field in SPINNER_FIXTURES,'Unknown fixture spinner')
+    deadline=clock()+15;previous=None;reason='ROW_NOT_VISIBLE';selected=False
+    for _ in range(6):
+        if clock()>=deadline:break
+        window=read_window()
+        if window[0]=='ACTIVITY':previous=None
+        else:
+            tree=read_tree();current=read_window()
+            if current!=window:previous=None;reason='ROW_CHANGED'
+            else:
+                bound=popup_spinner_row(tree,field,width,height,dpi)
+                if bound is None:previous=None;reason='ROW_NOT_VISIBLE'
+                elif previous==(window,bound):
+                    if read_window()!=window:raise PopupHold('ROW_CHANGED')
+                    if clock()>=deadline:raise PopupHold('TIMEOUT')
+                    tap_once((bound[0]+bound[2])//2,(bound[1]+bound[3])//2)
+                    selected=True
+                    break # never repeat selection
+                else:previous=(window,bound);reason='ROW_CHANGED'
+        sleep(.3)
+    else:raise PopupHold(reason)
+    if not selected:raise PopupHold(reason)
+    # No post-selection gestures; confirm the popup closed and exact spinner
+    # contains its newly selected fixture value in the own Activity.
+    deadline=clock()+12
+    for _ in range(5):
+        if clock()>=deadline:break
+        if read_window()[0]=='ACTIVITY':
+            tree=read_tree()
+            if read_window()[0]=='ACTIVITY' and selected_spinner_value(tree,field,width,height,dpi):return
+        sleep(.3)
+    raise PopupHold('READBACK_UNCONFIRMED')
+
 SETTINGS_DETAILS=('OPEN','AGENT_UNCONNECTED','AGENT_ADD','AGENT_SPINNER','AGENT_SELECT','LANGUAGE_SPINNER','LANGUAGE_SELECT','LANGUAGE_DISCLAIMER','PREFERENCE_SAVE','PREFERENCE_CONFIRM','PREFERENCE_READBACK','REOPEN_READBACK','SERVER_OPEN','SERVER_SAVE','SERVER_CONFIRM','SERVER_READBACK')
 FIELD_STEPS=('TAP','FOCUS','INPUT','READBACK','IME_DISMISS')
 
@@ -224,6 +309,9 @@ def settings_detail_step(step):
     require(step in SETTINGS_DETAILS,'Unknown settings detail')
     print('PRODUCT_UI_SETTINGS:'+step+':BEGIN',flush=True)
     try:yield
+    except PopupHold as exc:
+        print('PRODUCT_UI_POPUP_HOLD:'+step+':'+exc.code,flush=True)
+        print('PRODUCT_UI_SETTINGS:'+step+':HOLD',flush=True);raise
     except Exception:
         print('PRODUCT_UI_SETTINGS:'+step+':HOLD',flush=True);raise
     else:print('PRODUCT_UI_SETTINGS:'+step+':PASS',flush=True)
@@ -798,6 +886,13 @@ def main():
             sh("input","tap",str((x1+x2)//2),str((y1+y2)//2));time.sleep(.5);return
         raise AssertionError("Visible control changed before action")
 
+    def select_spinner(field):
+        uid_raw=sh("run-as",PACKAGE,"id","-u")
+        if not re.fullmatch(r'[1-9][0-9]{4,}',uid_raw):raise PopupHold('OWNER_MISMATCH')
+        def read(*cmd):return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=4).strip()
+        window=lambda:spinner_window_evidence(read("dumpsys","window"),int(uid_raw))
+        select_owned_spinner(window,lambda:raw_tree(read),lambda x,y:sh("input","tap",str(x),str(y)),field,width,height,dpi)
+
     def wait_list_fixture():
         # The selected detail and list row deliberately share a title. Verify
         # actual list heading + enabled 48dp Open action, never title alone.
@@ -923,10 +1018,10 @@ def main():
         type_text("Add agent display name","FixtureAgent")
         with settings_detail_step("AGENT_ADD"):tap("Add named agent")
         with settings_detail_step("AGENT_SPINNER"):tap("Preferred agent")
-        with settings_detail_step("AGENT_SELECT"):tap("FixtureAgent")
+        with settings_detail_step("AGENT_SELECT"):select_spinner("Preferred agent")
         advance("SETTINGS_LANGUAGE")
         with settings_detail_step("LANGUAGE_SPINNER"):tap("Preferred transcript language")
-        with settings_detail_step("LANGUAGE_SELECT"):tap("Hebrew")
+        with settings_detail_step("LANGUAGE_SELECT"):select_spinner("Preferred transcript language")
         with settings_detail_step("LANGUAGE_DISCLAIMER"):reveal("Hebrew offline model requires device and app qualification.","contains")
         advance("PREFERENCE_SAVE");offline("before preference save")
         with settings_detail_step("PREFERENCE_SAVE"):tap("Save agent and language preferences")

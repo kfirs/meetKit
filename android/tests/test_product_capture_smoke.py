@@ -279,6 +279,47 @@ class ProductCaptureHostTests(unittest.TestCase):
   times=iter((0,0,13))
   with self.assertRaisesRegex(Hold,"NOTE_AFTER_TEXT_FOCUS_TIMEOUT"):
    wait_note_own_focus(lambda:foreign,lambda:("UNKNOWN",None,"UNKNOWN"),lambda:self.fail("foreign focused hierarchy"),NOTE,"AFTER_TEXT",clock=lambda:next(times,13),sleep=lambda _:None)
+ def test_note_touch_requires_full_owned_scroll_viewport(self):
+  from product_capture_smoke import note_action_geometry,touch_note_field,note_window_evidence
+  own="mCurrentFocus=Window{abc u0 "+PACKAGE+"/.MainActivity}\nmFocusedApp=ActivityRecord{def u0 "+PACKAGE+"/.MainActivity t15}"
+  launcher=own.replace(PACKAGE+"/.MainActivity","com.android.launcher3/.Launcher")
+  systemui=own.replace(PACKAGE+"/.MainActivity","com.android.systemui/.SystemUI")
+  controller=own.replace(PACKAGE+"/.MainActivity","com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity")
+  ime=own.replace(PACKAGE+"/.MainActivity","com.android.inputmethod.latin/.LatinIME")
+  self.assertEqual(note_window_evidence(launcher),("LAUNCHER","LAUNCHER"))
+  self.assertEqual(note_window_evidence(systemui),("SYSTEM_UI","SYSTEM_UI"))
+  self.assertEqual(note_window_evidence(controller),("CONTROLLER","CONTROLLER"))
+  self.assertEqual(note_window_evidence(ime),("IME_COMPONENT","IME_COMPONENT"))
+  def tree(bounds,parent=True,scroll_bounds="[0,80][720,1160]",duplicate=False):
+   t=ET.Element("root")
+   r=ET.SubElement(t,"node",{"package":PACKAGE,"class":"android.widget.ScrollView","scrollable":"true","visible-to-user":"true","bounds":scroll_bounds})
+   if duplicate:ET.SubElement(t,"node",r.attrib)
+   ET.SubElement(r if parent else t,"node",{"package":PACKAGE,"class":"android.widget.EditText","content-desc":"Quick note","text":"Quick note","visible-to-user":"true","enabled":"true","clickable":"true","focusable":"true","bounds":bounds})
+   return t
+  full=tree("[20,600][700,720]")
+  self.assertEqual(note_action_geometry(full),((20,600,700,720),(0,80,720,1160)))
+  for bad in (tree("[20,1080][700,1160]"),tree("[20,1080][700,1190]"),tree("[20,1060][700,1160]"),
+   tree("[20,80][700,184]"),tree("[20,600][700,720]",parent=False),tree("[20,600][700,720]",duplicate=True),
+   tree("[20,600][700,720]",scroll_bounds="[0,80][720,600]")):
+   self.assertIsNone(note_action_geometry(bad))
+  clipped=tree("[20,1100][700,1160]")
+  # Two own snapshots before a bounded viewport swipe, then two fresh
+  # matching full field snapshots before the sole touch.
+  seq=iter((clipped,clipped,full,full));acts=[]
+  touch_note_field(lambda:next(seq),lambda:own,lambda *v:acts.append(("swipe",v)),lambda *v:acts.append(("tap",v)),clock=lambda:0,sleep=lambda _:None)
+  self.assertEqual(acts,[("swipe",(360,350,890)),("tap",(360,660))])
+  acts=[];seq=iter((full,tree("[20,640][700,760]"),full,full))
+  touch_note_field(lambda:next(seq),lambda:own,lambda *v:acts.append(("swipe",v)),lambda *v:acts.append(("tap",v)),clock=lambda:0,sleep=lambda _:None)
+  self.assertEqual(acts,[("tap",(360,660))])
+  for foreign_at in (0,1,2,3,4):
+   calls=[];diagnostics=[];windows=iter([own]*foreign_at+[launcher])
+   with self.assertRaisesRegex(Hold,"NOTE_FIELD_TAP_FOCUS"):
+    touch_note_field(lambda:full,lambda:next(windows),lambda *v:calls.append(v),lambda *v:calls.append(v),clock=lambda:0,sleep=lambda _:None,diagnose=lambda *v:diagnostics.append(v))
+   self.assertEqual(calls,[]);self.assertEqual(diagnostics,[("LAUNCHER","LAUNCHER","NOT_INSPECTED")])
+  calls=[]
+  with self.assertRaisesRegex(Hold,"NOTE_FIELD_TARGET_48DP"):
+   touch_note_field(lambda:clipped,lambda:own,lambda *v:calls.append(("swipe",v)),lambda *v:calls.append(("tap",v)),clock=lambda:0,sleep=lambda _:None)
+  self.assertTrue(calls);self.assertTrue(all(c[0]=="swipe" for c in calls))
  def test_full_active_note_journal_exact_order(self):
   from product_capture_smoke import live_note_evidence,wait_live_note
   mid=ident(98);seg=ident(99)

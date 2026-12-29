@@ -88,6 +88,67 @@ def exact_editable_action(tree,label):
     b=rect(node)
     return ((b[0]+b[2])//2,(b[1]+b[3])//2)
 
+def note_scroll_region(tree):
+    """Only the exact app's one visible scrolling viewport."""
+    regions=[n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("class")=="android.widget.ScrollView" and n.get("scrollable")=="true" and n.get("visible-to-user")!="false"]
+    if len(regions)!=1:return None
+    b=rect(regions[0])
+    if not (b and 0<=b[0]<b[2]<=SCREEN_W and 0<=b[1]<b[3]<=SCREEN_H and b[2]-b[0]>=200 and b[3]-b[1]>=240):return None
+    return regions[0],b
+
+def note_action_geometry(tree):
+    """Unlike read-only field evidence, a real note touch needs full 48dp."""
+    node=exact_editable(tree,"Quick note");region=note_scroll_region(tree)
+    if node is None or region is None:return None
+    parent,b=region;f=rect(node)
+    if not any(n is node for n in parent.iter("node")):return None
+    # Clip boundaries can masquerade as visible nodes. Require a full 48dp
+    # target strictly inside the viewport vertically, not at its edges.
+    if not(f[2]-f[0]>=96 and f[3]-f[1]>=96 and b[0]<=f[0]<f[2]<=b[2] and b[1]+4<=f[1]<f[3]<=b[3]-4):return None
+    return f,b
+
+def touch_note_field(read_tree,read_window,swipe,touch,*,clock=time.monotonic,sleep=time.sleep,diagnose=lambda *_:None):
+    """Bounded own-viewport reveal, one fresh stable touch, no retries after it."""
+    deadline=clock()+30
+    def own():
+        raw=read_window()
+        if not note_own_window(raw):
+            diagnose(*note_window_evidence(raw),"NOT_INSPECTED")
+            raise Hold("NOTE_FIELD_TAP_FOCUS")
+    def current():
+        own()
+        tree=read_tree()
+        own()
+        return tree
+    for direction in (True,False):
+        last=None
+        for attempt in range(6):
+            if clock()>=deadline:raise Hold("NOTE_FIELD_TARGET_TIMEOUT")
+            tree=current();geometry=note_action_geometry(tree)
+            if geometry is not None:
+                fresh=current()
+                if note_action_geometry(fresh)!=geometry:continue
+                require(clock()<deadline,"NOTE_FIELD_TARGET_TIMEOUT")
+                own()
+                f,_=geometry
+                touch((f[0]+f[2])//2,(f[1]+f[3])//2)
+                return
+            region=note_scroll_region(tree)
+            if region is None:break
+            signature=tuple((n.get("class"),n.get("content-desc"),rect(n)) for n in region[0].iter("node") if n.get("package")==PACKAGE)
+            if signature==last:break
+            last=signature
+            # Take another fresh own-app snapshot before moving anything.
+            fresh=current();new=note_scroll_region(fresh)
+            if new is None or new[1]!=region[1]:continue
+            if note_action_geometry(fresh) is not None:continue
+            b=new[1];x=(b[0]+b[2])//2;y1=b[1]+(b[3]-b[1])//4;y2=b[3]-(b[3]-b[1])//4
+            require(clock()<deadline,"NOTE_FIELD_TARGET_TIMEOUT")
+            own()
+            swipe(x,y1 if direction else y2,y2 if direction else y1)
+            sleep(.25)
+    raise Hold("NOTE_FIELD_TARGET_48DP")
+
 def verify_editable_focus(tree,label,expected):
     suffix=CONTROL_REASON.get(label,"FIELD")
     node=exact_editable(tree,label)
@@ -106,6 +167,17 @@ NOTE_IME_COMPONENTS={
     pkg+"/"+cls for pkg in KNOWN_NOTE_IMES
     for cls in (".LatinIME",pkg+".LatinIME","com.android.inputmethod.latin.LatinIME")
 }
+def note_component_category(name):
+    if re.fullmatch(NOTE_APP_COMPONENT,name):return "OWN"
+    if name in NOTE_IME_COMPONENTS:return "IME_COMPONENT"
+    if re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+",name):
+        pkg=name.split("/",1)[0]
+        if pkg in PERMISSION_PACKAGES:return "CONTROLLER"
+        if pkg in {"com.android.launcher3","com.google.android.apps.nexuslauncher"}:return "LAUNCHER"
+        if pkg=="com.android.systemui":return "SYSTEM_UI"
+        return "FOREIGN"
+    return "OTHER_WINDOW"
+
 def note_window_evidence(raw):
     """Current focused window and app independently; fixed enums only."""
     current=re.findall(r"(?m)^[ \t]*mCurrentFocus=([^\r\n]+)$",raw)
@@ -118,19 +190,14 @@ def note_window_evidence(raw):
             match=re.fullmatch(r"Window\{[0-9a-fA-F]+ u0 ([^{}\r\n]+)\}",value)
             if match:
                 name=match[1]
-                if re.fullmatch(NOTE_APP_COMPONENT,name):top="OWN"
-                elif name=="InputMethod":top="IME_WINDOW"
-                elif name in NOTE_IME_COMPONENTS:top="IME_COMPONENT"
-                elif re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+",name):
-                    pkg=name.split("/",1)[0]
-                    top="CONTROLLER" if pkg in PERMISSION_PACKAGES else "FOREIGN"
-                else:top="OTHER_WINDOW"
+                if name=="InputMethod":top="IME_WINDOW"
+                else:top=note_component_category(name)
     if len(app)==1:
         value=app[0].strip()
         if value=="null":activity="NONE"
         else:
             match=re.fullmatch(r"ActivityRecord\{[0-9a-fA-F]+ u0 ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+) t[0-9]+\}",value)
-            if match:activity="OWN" if re.fullmatch(NOTE_APP_COMPONENT,match[1]) else "FOREIGN"
+            if match:activity=note_component_category(match[1])
     return top,activity
 
 def note_own_window(raw):
@@ -851,10 +918,6 @@ def main():
     def type_fixture(field,content):
         require((field,content) in {("Meeting title (optional)",TITLE),("Quick note",NOTE)},"ACTION_SCOPE")
         if field=="Quick note":
-            try:tap(field,editable=True)
-            except Hold as exc:
-                if str(exc)=="UI_FOCUS":raise Hold("NOTE_FIELD_TAP_FOCUS") from None
-                raise
             read_window=lambda:sh("dumpsys","window",timeout=3)
             def read_ime_details():
                 try:return note_ime_details(sh("dumpsys","input_method",timeout=3))
@@ -864,6 +927,9 @@ def main():
                     print("PRODUCT_CAPTURE_HOLD:NOTE:DIAG_"+key+"_"+value,flush=True)
             def wait_note(expected,phase,focused=True):
                 wait_note_own_focus(read_window,read_ime_details,lambda:dump(timeout=3),expected,phase,focused=focused,diagnose=note_diagnostic)
+            touch_note_field(lambda:dump(timeout=3),read_window,
+                lambda x,y1,y2:sh("input","swipe",str(x),str(y1),str(x),str(y2),"240",timeout=5),
+                lambda x,y:sh("input","tap",str(x),str(y),timeout=5),diagnose=note_diagnostic)
             wait_note(None,"AFTER_FIELD_TAP")
             assert_op(True);notice(True)
             wait_note(None,"BEFORE_TEXT")
