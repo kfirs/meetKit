@@ -125,4 +125,25 @@ class Tests(unittest.TestCase):
   self.assertIsNone(app_semantic_node(t,'history_row','Other title',action=True,description=True))
   ET.SubElement(t,'node',n.attrib)
   with self.assertRaisesRegex(Hold,'TARGET_AMBIGUOUS'):app_semantic_node(t,'history_row','Open meeting: Synthetic prior meeting',action=True,description=True)
+ def test_seek_specific_adjustable_node_no_clickable_fallback(self):
+  import xml.etree.ElementTree as ET
+  t=ET.Element("hierarchy")
+  n=ET.SubElement(t,"node",{"package":"com.inpersonmeetkit.app","resource-id":RESOURCE_PREFIX+"playback_seek","content-desc":"Playback position","class":"android.widget.SeekBar","enabled":"true","clickable":"false","bounds":"[30,100][600,220]","visible-to-user":"true"})
+  self.assertIs(playback_seek_node(t,320),n)
+  self.assertIsNone(app_semantic_node(t,"playback_seek","Playback position",action=True,description=True))
+  for key,value,reason in (("class","android.widget.Button","SEEK_IDENTITY"),("package","foreign","SEEK_IDENTITY"),("content-desc","wrong","SEEK_IDENTITY"),("bounds","[30,100][600,150]","TARGET_48DP"),("enabled","false","SEEK_DISABLED"),("visible-to-user","false","SEEK_NOT_VISIBLE")):
+   before=n.get(key);n.set(key,value)
+   with self.assertRaisesRegex(Hold,"^"+reason+"$"):playback_seek_node(t,320)
+   n.set(key,before)
+  ET.SubElement(t,"node",n.attrib)
+  with self.assertRaisesRegex(Hold,"^TARGET_AMBIGUOUS$"):playback_seek_node(t,320)
+ def test_seek_readiness_and_single_75_percent_touch(self):
+  import xml.etree.ElementTree as ET
+  t=ET.Element("hierarchy")
+  n=ET.SubElement(t,"node",{"package":"com.inpersonmeetkit.app","resource-id":RESOURCE_PREFIX+"playback_seek","content-desc":"Playback position","class":"android.widget.SeekBar","enabled":"true","clickable":"false","bounds":"[30,100][600,220]"})
+  empty=ET.Element("hierarchy");reads=iter((empty,t));sleeps=[]
+  self.assertIs(wait_playback_seek(lambda:next(reads),320,sleep=sleeps.append),n);self.assertEqual(sleeps,[.3])
+  points=[];pictures=iter((png(1),png(2)))
+  o=observed_touch("MEDIA_SEEK",width=720,height=1280,dpi=320,read_insets=lambda:RAW,read_own_tree=lambda:t,own_window=lambda:True,screenshot=lambda:next(pictures),exact_target=lambda tree:(box(playback_seek_node(tree,320).get("bounds")),"seek"),touch=lambda *xy:points.append(xy),postcondition=lambda _:bool(points),check_boundary=lambda:None,seek=True)
+  self.assertEqual(points,[(457,160)]);self.assertEqual(o.point,points[0])
 if __name__=="__main__":unittest.main()

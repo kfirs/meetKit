@@ -1110,7 +1110,7 @@ def main():
 
     def observe_local_history(media_only=False):
         from dataclasses import asdict
-        from product_usability_observer import observed_touch,app_semantic_node,box,Hold,OBSERVED_STAGES
+        from product_usability_observer import observed_touch,app_semantic_node,box,Hold,OBSERVED_STAGES,playback_seek_node,wait_playback_seek
         from playback_snapshot import snapshot_fresh,wait_playback_ready,SnapshotHold
         stages=[]
         phase="BEFORE";active_stage=None;checkpoint_name="NONE";snapshot_checkpoint="NONE"
@@ -1167,12 +1167,17 @@ def main():
                     except SnapshotHold as exc:
                         if exc.code.startswith("PLAYBACK_TARGET_"):print("PRODUCT_UI_PLAYBACK_READY_HOLD:"+stage+":"+exc.code,flush=True)
                         raise
+                elif seek:
+                    require(stage=="MEDIA_SEEK" and rid=="playback_seek" and label=="Playback position" and desc,"Exact seek scope")
+                    try:wait_playback_seek(tree,dpi)
+                    except Hold as exc:
+                        print("PRODUCT_UI_OBSERVED_HOLD:"+stage+":"+str(exc),flush=True);raise
                 else:reveal(label,action=True)
             except Exception as exc:
                 diagnostic(exc)
                 print("PRODUCT_UI_OBSERVED_PHASE_HOLD:"+stage+":REVEAL:"+media_error(exc),flush=True);raise
             def target(root):
-                n=app_semantic_node(root,rid,label,action=True,description=desc)
+                n=playback_seek_node(root,dpi) if seek else app_semantic_node(root,rid,label,action=True,description=desc)
                 return (box(n.get('bounds','')),(rid,label)) if n is not None else None
             def one_touch(x,y):
                 nonlocal phase
@@ -1271,7 +1276,7 @@ def main():
                 png=shot();screenshot_hash(png,width,height);photo_orientation_oracle(png,bounds,orientation)
             print("PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),flush=True)
             observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
-        observe("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        observe("SETTINGS","nav_settings","Settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after observed history");boundary()
         expected=tuple(x for x in OBSERVED_STAGES if x not in {"OPEN","NEXT","PREVIOUS","BACK","REOPEN","MEDIA_LIST"}) if media_only else OBSERVED_STAGES
         require(tuple(stages)==expected,"Incomplete observed stages")
@@ -1349,7 +1354,7 @@ def main():
                 tap("Meetings");wait_list_fixture()
             offline("after selected history")
         advance("SETTINGS_AGENT")
-        with settings_detail_step("OPEN"):tap("Settings · Agents")
+        with settings_detail_step("OPEN"):tap("Settings")
         with settings_detail_step("AGENT_UNCONNECTED"):reveal("No verified agent connection is available here yet.","contains")
         type_text("Add agent display name","FixtureAgent")
         with settings_detail_step("AGENT_ADD"):tap("Add named agent")
@@ -1369,7 +1374,7 @@ def main():
         with settings_detail_step("REOPEN_READBACK"):
             reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
         advance("SERVER_ORIGIN")
-        with settings_detail_step("SERVER_OPEN"):tap("Settings · Agents")
+        with settings_detail_step("SERVER_OPEN"):tap("Settings")
         type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
         advance("SERVER_TOKEN");type_text("Writer token (never displayed or sent except to this server)","synthetic-fixture-only")
         advance("SERVER_SAVE");offline("before private origin save")

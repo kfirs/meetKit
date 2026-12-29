@@ -22,7 +22,7 @@ final class LocalPlaybackPanel {
         TextView info=new TextView(activity);info.setText(verified?"Saved local audio":"Unverified partial audio. Some audio may be missing or unavailable.");root.addView(info);
         status=new TextView(activity);root.addView(status);
         time=new TextView(activity);root.addView(time);
-        progress=new SeekBar(activity);progress.setMinHeight(dp(activity,48));progress.setContentDescription("Playback position");root.addView(progress);
+        progress=new SeekBar(activity);progress.setMinHeight(dp(activity,48));progress.setMinimumHeight(dp(activity,48));progress.setContentDescription("Playback position");root.addView(progress,new LinearLayout.LayoutParams(-1,dp(activity,48)));
         play=button(activity,"Play",()->{if(!closed&&state.ready&&!state.playing)onPlay.run();});
         pause=button(activity,"Pause",()->{if(!closed&&state.playing)onPause.run();});
         stop=button(activity,"Stop",()->{if(!closed){close();onStop.run();}});

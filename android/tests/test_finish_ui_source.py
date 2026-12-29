@@ -4,8 +4,9 @@ ROOT=Path(__file__).resolve().parents[2]
 S=(ROOT/'android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java').read_text()
 class FinishUiBoundary(unittest.TestCase):
  def test_persistent_control(self):
-  self.assertLess(S.index('finish=button("Finish meeting",this::finishMeeting)'),S.index('shell.addView(scroll,'))
-  self.assertEqual(S.count('finish=button("Finish meeting"'),1)
+  self.assertLess(S.index('finish=pagingButton("Finish meeting",this::finishMeeting)'),S.index('shell.addView(scroll,'))
+  self.assertEqual(S.count('finish=pagingButton("Finish meeting"'),1)
+  self.assertIn('shell.addView(captureFooter,new LinearLayout.LayoutParams(-1,-2))',S)
   self.assertIn('finish.setVisibility(active?View.VISIBLE:View.GONE)',S)
  def test_safe_insets(self):
   self.assertIn('if(Build.VERSION.SDK_INT>=35)',S)

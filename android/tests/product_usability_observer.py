@@ -162,3 +162,34 @@ def app_semantic_node(tree,resource,expected,*,action=False,description=False):
  need(len(nodes)<=1,"TARGET_AMBIGUOUS")
  if any(n.get('package','').endswith('permissioncontroller') for n in tree.iter('node')):raise Hold('PERMISSION_OVERLAY')
  return nodes[0] if nodes else None
+
+def playback_seek_node(tree,dpi):
+ """Native SeekBar consumes touches as an adjustable control, not a Button.
+ Its exact Android class, owned resource, label, enabled state, and real
+ 48dp bounds are required. No generic clickable bypass or ancestor fallback.
+ """
+ need(160<=dpi<=640,"TARGET")
+ if any(n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")):raise Hold("PERMISSION_OVERLAY")
+ nodes=[n for n in tree.iter("node") if n.get("resource-id")==RESOURCE_PREFIX+"playback_seek"]
+ need(len(nodes)<=1,"TARGET_AMBIGUOUS")
+ if not nodes:raise Hold("SEEK_MISSING")
+ n=nodes[0]
+ need(n.get("package")=="com.inpersonmeetkit.app" and n.get("class")=="android.widget.SeekBar" and n.get("content-desc")=="Playback position","SEEK_IDENTITY")
+ need(n.get("visible-to-user")!="false","SEEK_NOT_VISIBLE")
+ need(n.get("enabled") in {"true","false"},"SEEK_IDENTITY")
+ if n.get("enabled")!="true":raise Hold("SEEK_DISABLED")
+ b=box(n.get("bounds",""))
+ need(valid(b),"SEEK_GEOMETRY")
+ need((b[2]-b[0])*160>=48*dpi and (b[3]-b[1])*160>=48*dpi,"TARGET_48DP")
+ return n
+def wait_playback_seek(read,dpi,*,clock=time.monotonic,sleep=time.sleep):
+ deadline=clock()+12
+ reason="SEEK_MISSING"
+ for attempt in range(4):
+  if clock()>=deadline:break
+  try:return playback_seek_node(read(),dpi)
+  except Hold as exc:
+   reason=str(exc)
+   if reason not in {"SEEK_MISSING","SEEK_DISABLED","SEEK_NOT_VISIBLE"}:raise
+   if attempt<3:sleep(.3)
+ raise Hold(reason)
