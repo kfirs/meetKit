@@ -1223,6 +1223,7 @@ def main():
         advance("SETTINGS_AGENT")
         transition("SETTINGS","nav_settings","Settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         comfort("SETTINGS_ADD",lambda t:above_nav(t,node(t,"settings_agent_add","Add named agent",action=True),48) and above_nav(t,node(t,"settings_agent_name","Add agent display name",True),48))
+        comfort("SETTINGS_SAVE",lambda t:above_nav(t,node(t,"settings_save_preferences","Save agent and language preferences",action=True),48))
         capture("settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after visual screenshots");boundary()
         with visual_phase("FINAL_RECEIPT"):receipts=evidence.finish()

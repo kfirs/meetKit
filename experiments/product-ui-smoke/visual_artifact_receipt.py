@@ -4,10 +4,10 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'android/tests'))
 from product_visual_evidence import STAGES,VisualHold,need,valid_set
 
-ERGONOMIC_STAGES=('IDLE_PRIMARY','HISTORY_SINGLE_PAGE','DETAIL_FIRST_EVIDENCE','SETTINGS_ADD')
+ERGONOMIC_STAGES=('IDLE_PRIMARY','HISTORY_SINGLE_PAGE','DETAIL_FIRST_EVIDENCE','SETTINGS_ADD','SETTINGS_SAVE')
 def ergonomics(lines):
  rows=[re.fullmatch(r'PRODUCT_UI_ERGONOMICS:([A-Z_]+):(PASS|HOLD)',x) for x in lines if x.startswith('PRODUCT_UI_ERGONOMICS:')]
- need(len(rows)==4 and all(rows) and tuple(r[1] for r in rows)==ERGONOMIC_STAGES)
+ need(len(rows)==len(ERGONOMIC_STAGES)==5 and all(rows) and tuple(r[1] for r in rows)==ERGONOMIC_STAGES)
  return 'PASS' if all(r[2]=='PASS' for r in rows) else 'HOLD'
 def check(log,folder):
  raw=Path(log);need(raw.is_file() and not raw.is_symlink() and 0<raw.stat().st_size<=1048576)

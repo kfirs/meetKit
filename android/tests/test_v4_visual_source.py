@@ -14,7 +14,7 @@ class VisualV4(unittest.TestCase):
   helper=S.split('private void toggleUploadDetails()',1)[1].split('private void showUploadChoice()',1)[0]
   self.assertIn('uploadDetails.setVisibility(open?View.VISIBLE:View.GONE)',helper)
   self.assertNotIn('setChecked',helper);self.assertNotIn('uploadVerified=',helper)
-  self.assertIn('share.setSaveEnabled(false)',S);self.assertIn('startMeeting()',S);self.assertIn('visible=true;idlePrivacyVerified=false;headerPrivacy.setText("Checking")',S);self.assertIn('if(!active&&uploadDetails.getVisibility()==View.VISIBLE)toggleUploadDetails()',S)
+  self.assertIn('share.setSaveEnabled(false)',S);self.assertIn('startMeeting()',S);self.assertIn('visible=true;idlePrivacyVerified=false;headerPrivacy.setText("Checking")',S);self.assertIn('if(!active){noteEntry.setVisibility(View.GONE);if(uploadDetails.getVisibility()==View.VISIBLE)toggleUploadDetails()',S)
   ids={n.attrib['name'] for n in ET.parse(R/'app/src/main/res/values/product_ui_ids.xml').getroot()}
   self.assertTrue({'capture_upload_options','capture_privacy_badge'}<=ids)
  def test_icons_timeline_no_media_reads(self):

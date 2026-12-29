@@ -25,9 +25,9 @@ class Receipt(unittest.TestCase):
  def test_ergonomics_exact_independent_receipt(self):
   with tempfile.TemporaryDirectory() as temp:
    root=Path(temp).resolve();log,folder,text=self.setup_bundle(root);self.assertEqual(ergonomics(text.splitlines()),'PASS')
-   held=text.replace('PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:PASS','PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:HOLD');log.write_text(held)
+   held=text.replace('PRODUCT_UI_ERGONOMICS:SETTINGS_SAVE:PASS','PRODUCT_UI_ERGONOMICS:SETTINGS_SAVE:HOLD');log.write_text(held)
    self.assertEqual(ergonomics(held.splitlines()),'HOLD');self.assertEqual(len(check(log,folder)[2]),4)
-   for bad in (text.replace('PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:PASS',''),text+'PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:PASS\n',text.replace('IDLE_PRIMARY:PASS','UNKNOWN:PASS'),text.replace('IDLE_PRIMARY:PASS','SETTINGS_ADD:PASS')):
+   for bad in (text.replace('PRODUCT_UI_ERGONOMICS:SETTINGS_SAVE:PASS',''),text.replace('PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:PASS',''),text+'PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:PASS\n',text.replace('IDLE_PRIMARY:PASS','UNKNOWN:PASS'),text.replace('IDLE_PRIMARY:PASS','SETTINGS_ADD:PASS')):
     log.write_text(bad)
     with self.assertRaises(VisualHold):check(log,folder)
  def test_tamper_extra_symlink_denied(self):

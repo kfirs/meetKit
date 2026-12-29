@@ -29,9 +29,9 @@ RECORD="android.permission.RECORD_AUDIO"
 NOTIFY="android.permission.POST_NOTIFICATIONS"
 PERMISSION_PACKAGES={"com.android.permissioncontroller","com.google.android.permissioncontroller"}
 STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","NOTE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
-ACTIONS={"Upload options","Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
+ACTIONS={"Add note","Upload options","Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
 # Names of test-owned controls only, never text from actual UI.
-CONTROL_REASON={"Upload options":"UPLOAD_OPTIONS","Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
+CONTROL_REASON={"Add note":"ADD_NOTE","Upload options":"UPLOAD_OPTIONS","Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
 EDITABLE_FIELDS={"Meeting title (optional)","Quick note"}
 UUID_RE=re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 SHA_RE=re.compile(r"[0-9a-f]{64}")
@@ -1067,7 +1067,7 @@ def main():
         wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);stage_pass()
         if include_notes:
             stage_begin("NOTE")
-            type_fixture("Quick note",NOTE)
+            tap("Add note");type_fixture("Quick note",NOTE)
             tap("Save note")
             wait_live_note(lambda:live_note_evidence(meeting,manifest(meeting),1))
             assert_op(True);notice(True)
