@@ -12,7 +12,7 @@ The Android persistent network job uploads a manifest, individual binary objects
 
 - Writer credential: POST meeting manifest, PUT individual objects, POST completion, DELETE meeting. Separate reader grants cover a meeting UUID and protected reads.
 - Manifest has UTC timestamps, consent, item type, UUIDs, capture times and media filename, MIME, byte count, SHA-256; audio/photo objects stream separately.
-- HTTPS origin validation, no redirects; server streams, validates exact size and SHA-256, and probes actual media before committing a verified receipt. Default-agent grant optional at completion. Deleting journals a tombstone and revokes that meeting's access; the same UUID cannot be reopened.
+- HTTPS origin validation, no redirects; server streams, validates exact size and SHA-256, and probes actual media before committing a verified receipt. Optional default-agent grant at completion: durable immutable route intent precedes grant application; conflicting or ambiguous missing grants fail closed, no retarget or silent regrant. Deleting journals a tombstone and revokes that meeting's access; the same UUID cannot be reopened.
 - Current data store is single-owner local file-backed storage, not production object storage or a multi-tenant database.
 
 # Invariants

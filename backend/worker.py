@@ -4,7 +4,7 @@ import json, os, subprocess, time, urllib.request
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from typing import Callable
-from .api import root, meeting, manifest, state, atomic_json, objpath, utc_now, metadata_lock, job_lease, require_live, tombstone, load_grants, notification_binding
+from .api import root, meeting, manifest, state, atomic_json, objpath, utc_now, metadata_lock, job_lease, require_live, tombstone, load_grants, notification_binding, verify_processing_media, MEDIA_KINDS, route_binding_for
 from .storage import exclusive
 from email.message import EmailMessage
 import smtplib, ssl
@@ -80,8 +80,9 @@ def process_one(mid: UUID,speech: Callable,ocr: Callable,summarize: Callable):
             claim=str(uuid4())
             atomic_json(p/"state.json",{"state":"processing","updated_at":utc_now(),
                          "claim":claim,"attempts":prior.get("attempts",0)+1,"route_binding":prior.get("route_binding")})
-            m=manifest(mid)
         try:
+            m=manifest(mid)
+            verify_processing_media(mid,[x for x in m["items"] if x["kind"] in MEDIA_KINDS],claim)
             evidence=[]; transcript=[]
             for item in sorted(m["items"],key=lambda x:x["captured_at"]):
                 entry={k:item[k] for k in ("id","kind","captured_at")}
@@ -120,69 +121,103 @@ class RetryableBeforeSend(RuntimeError):
 
 MAX_NOTIFICATION_ATTEMPTS=5
 
-def smtp_send(payload):
-    # Runtime config is explicit; only event envelope reaches the recipient.
-    # Authentication/connect failure before submission can retry safely.
+class NotificationBlocked(RuntimeError):
+    """The grant/route was no longer valid at submit admission."""
+
+def smtp_send(payload, admit, settings):
+    # Runtime config is explicit and frozen for this attempt. Only the event
+    # envelope reaches the recipient. The admission callback must run AFTER
+    # connection/authentication and immediately BEFORE submission.
     msg=EmailMessage()
     msg["Subject"]="inPersonMeetKit meeting ready"
-    msg["From"]=os.environ["MEETKIT_NOTIFY_FROM"]
-    msg["To"]=os.environ["MEETKIT_NOTIFY_EMAIL"]
+    msg["From"]=settings["MEETKIT_NOTIFY_FROM"]
+    msg["To"]=settings["MEETKIT_NOTIFY_EMAIL"]
     msg["Message-ID"]="<"+payload["event_id"]+"@inpersonmeetkit.local>"
     msg.set_content(json.dumps(payload))
     try:
-        s=smtplib.SMTP_SSL(os.environ["MEETKIT_SMTP_HOST"],int(os.environ.get("MEETKIT_SMTP_PORT","465")),context=ssl.create_default_context(),timeout=30)
+        s=smtplib.SMTP_SSL(settings["MEETKIT_SMTP_HOST"],int(settings["MEETKIT_SMTP_PORT"]),
+                           context=ssl.create_default_context(),timeout=30)
     except (OSError,smtplib.SMTPException) as exc:
         raise RetryableBeforeSend() from exc
     try:
-        try: s.login(os.environ["MEETKIT_SMTP_USER"],os.environ["MEETKIT_SMTP_PASSWORD"])
+        try: s.login(settings["MEETKIT_SMTP_USER"],settings["MEETKIT_SMTP_PASSWORD"])
         except (OSError,smtplib.SMTPException) as exc: raise RetryableBeforeSend() from exc
-        # Once send_message begins, ambiguous failure must not automatically
-        # resend, even if the SMTP session cannot complete cleanly.
+        admit()
+        # Revocation after admission cannot recall an already in-flight submit.
+        # No global/meeting metadata lock is held during SMTP I/O.
         s.send_message(msg)
     finally:
         try: s.close()
         except OSError: pass
 
 def notify_ready(mid: UUID, sender=None, *, now=time.time):
-    """Run one durable outbox attempt. 'sent' is transport acceptance, not agent wake."""
+    """Run one durable outbox attempt. Sender(payload, admit) must call admit
+    exactly once after preparation and immediately before submission; 'sent'
+    is transport acceptance, not agent wake."""
+    settings=None
     if sender is None:
-        if not os.environ.get("MEETKIT_NOTIFY_EMAIL"): return False
-        if not all(os.environ.get(k) for k in ("MEETKIT_NOTIFY_FROM","MEETKIT_SMTP_HOST","MEETKIT_SMTP_USER","MEETKIT_SMTP_PASSWORD")):
-            return False
-        sender=smtp_send
+        fields=("MEETKIT_NOTIFY_EMAIL","MEETKIT_NOTIFY_FROM","MEETKIT_SMTP_HOST","MEETKIT_SMTP_USER","MEETKIT_SMTP_PASSWORD")
+        settings={k:os.environ.get(k) for k in fields}
+        if not all(settings.values()): return False
+        settings["MEETKIT_SMTP_PORT"]=os.environ.get("MEETKIT_SMTP_PORT","465")
+        sender=lambda payload,admit: smtp_send(payload,admit,settings)
     p=meeting(mid); marker=p/"notification.json"
     with job_lease(mid) as acquired:
         if not acquired: return False
         with metadata_lock(mid):
             if tombstone(mid).exists() or not p.exists(): return False
             current=state(mid)
-            if current["state"]!="ready" or not current.get("route_binding") or current["route_binding"]!=notification_binding():
-                return False
+            binding=notification_binding()
             key=os.environ.get("MEETKIT_DEFAULT_AGENT_SHA256")
-            with exclusive(root(),"grants"):
-                if not key or str(mid) not in load_grants().get(key,[]): return False
-            if marker.exists():
-                record=json.loads(marker.read_text())
+            if current["state"]!="ready": return False
+            if marker.exists(): record=json.loads(marker.read_text())
             else: record=pending_notification(mid)
-            # Older intent receipts lacked event geometry; preserve safe status.
             if "event_id" not in record:
                 record={**pending_notification(mid),**record}
             if record["state"]=="sending":
-                # Process ended after intent was durable. Result is uncertain,
-                # never automatically send a second notification.
+                # Admission was durable; a prior process may have submitted.
                 record.update(state="uncertain",updated_at=utc_now())
                 atomic_json(marker,record)
                 return False
-            if record["state"] not in {"pending","retry_wait"} or record.get("next_attempt_at",0)>now(): return False
-            record.update(state="sending",attempts=record.get("attempts",0)+1,updated_at=utc_now())
+            authorized=bool(binding and current.get("route_binding")==binding and key)
+            if settings is not None and route_binding_for(key,settings)!=binding: authorized=False
+            with exclusive(root(),"grants"):
+                authorized=authorized and str(mid) in load_grants().get(key,[])
+            if not authorized:
+                if record["state"]=="preparing":
+                    record.update(state="blocked",updated_at=utc_now()); atomic_json(marker,record)
+                return False
+            if record["state"] not in {"pending","retry_wait","preparing"} or record.get("next_attempt_at",0)>now(): return False
+            # A crash in preparing is retriable because admit never happened.
+            if record.get("attempts",0)>=MAX_NOTIFICATION_ATTEMPTS:
+                record.update(state="failed",updated_at=utc_now())
+                atomic_json(marker,record); return False
+            record.update(state="preparing",attempts=record.get("attempts",0)+1,updated_at=utc_now())
             atomic_json(marker,record)
             payload={k:record[k] for k in ("schema_version","meeting_id","event","event_id")}
+        admitted=False
+        def admit():
+            nonlocal admitted
+            if admitted: raise NotificationBlocked()
+            with metadata_lock(mid):
+                with exclusive(root(),"grants"):
+                    if (tombstone(mid).exists() or state(mid)["state"]!="ready" or
+                            state(mid).get("route_binding")!=binding or notification_binding()!=binding or
+                            os.environ.get("MEETKIT_DEFAULT_AGENT_SHA256")!=key or str(mid) not in load_grants().get(key,[])):
+                        raise NotificationBlocked()
+                    # Last authorization linearization point. Once intent is
+                    # durable, any concurrent revocation is after admission.
+                    record.update(state="sending",updated_at=utc_now())
+                    atomic_json(marker,record)
+                    admitted=True
         try:
-            sender(payload)
-            status="sent"
+            sender(payload,admit)
+            status="sent" if admitted else "uncertain"
+        except NotificationBlocked:
+            status="uncertain" if admitted else "blocked"
         except RetryableBeforeSend:
-            status="retry_wait" if record["attempts"]<MAX_NOTIFICATION_ATTEMPTS else "failed"
-            record["next_attempt_at"]=now()+min(300,2**record["attempts"])
+            status="uncertain" if admitted else ("retry_wait" if record["attempts"]<MAX_NOTIFICATION_ATTEMPTS else "failed")
+            if status=="retry_wait": record["next_attempt_at"]=now()+min(300,2**record["attempts"])
         except Exception:
             status="uncertain"
         with metadata_lock(mid):

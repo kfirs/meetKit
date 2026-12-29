@@ -71,25 +71,41 @@ def load_grants():
     p=grant_path()
     if not p.exists(): return {}
     return json.loads(p.read_text())
-def grant_default_agent(mid: UUID):
-    # Optional pre-approved single recipient: only finished consented upload sessions.
-    key=os.environ.get("MEETKIT_DEFAULT_AGENT_SHA256")
-    if not key: return
-    if len(key)!=64 or any(c not in "0123456789abcdef" for c in key):
+def snapshot_route():
+    # First completion attempt establishes the exact intended agent and
+    # notification configuration before any grant is written.
+    settings=dict(os.environ)
+    key=settings.get("MEETKIT_DEFAULT_AGENT_SHA256")
+    if key and (len(key)!=64 or any(c not in "0123456789abcdef" for c in key)):
         raise HTTPException(503,"agent grant configuration invalid")
+    return {"agent_sha256":key or None,"binding":route_binding_for(key,settings),"phase":"reserved"}
+
+def grant_intended_agent(mid: UUID, intent, *, may_write):
+    key=intent["agent_sha256"]
+    if key and (len(key)!=64 or any(c not in "0123456789abcdef" for c in key)):
+        raise HTTPException(503,"agent grant intent invalid")
     with exclusive(root(), "grants"):
-        grants=load_grants(); ids=grants.setdefault(key,[])
+        grants=load_grants()
+        if any(str(mid) in ids and hashed!=key for hashed,ids in grants.items()):
+            raise HTTPException(409,"conflicting agent grant")
+        if not key: return
+        ids=grants.setdefault(key,[])
         if str(mid) not in ids:
+            if not may_write:
+                # Grant application might have happened and been revoked.
+                # Never resurrect a missing grant after an ambiguous crash.
+                raise HTTPException(409,"agent grant reconciliation required")
             ids.append(str(mid)); atomic_json(grant_path(),grants)
-def notification_binding():
-    # Bind the optional SMTP route and agent identity at queue time; no
-    # recipient address or credential is included in API responses/events.
-    key=os.environ.get("MEETKIT_DEFAULT_AGENT_SHA256")
+
+def route_binding_for(key, settings):
     if not key: return None
-    return token_hash(json.dumps([key,os.environ.get("MEETKIT_NOTIFY_EMAIL",""),
-                                  os.environ.get("MEETKIT_NOTIFY_FROM",""),os.environ.get("MEETKIT_SMTP_HOST",""),
-                                  os.environ.get("MEETKIT_SMTP_PORT","465")],separators=(",",":")))
-def public_state(st): return {k:v for k,v in st.items() if k not in {"claim","route_binding"}}
+    return token_hash(json.dumps([key,settings.get("MEETKIT_NOTIFY_EMAIL",""),
+                                  settings.get("MEETKIT_NOTIFY_FROM",""),settings.get("MEETKIT_SMTP_HOST",""),
+                                  settings.get("MEETKIT_SMTP_PORT","465")],separators=(",",":")))
+def notification_binding():
+    # No recipient address or credential is included in API responses/events.
+    return route_binding_for(os.environ.get("MEETKIT_DEFAULT_AGENT_SHA256"),os.environ)
+def public_state(st): return {k:v for k,v in st.items() if k not in {"claim","route_binding","route_intent"}}
 def no_cache(response):
     response.headers["Cache-Control"]="private, no-store"
     response.headers["X-Content-Type-Options"]="nosniff"
@@ -268,23 +284,46 @@ async def upload(mid: UUID, iid: UUID, request: Request):
         Path(tmp).unlink(missing_ok=True)
         os.close(fd)
 
-def verify_legacy(mid, expected):
+def verify_unreceipted(mid, expected, *, claim=None):
     # Recover a valid object left by prior software or a crash between atomic
-    # object replacement and the receipt write. Hash and probe without lock.
+    # replacement and the receipt write. Hash/probe without metadata lock.
     iid=UUID(expected["id"]); path=objpath(mid,iid)
     sig=file_signature(path)
-    if sig is None or sig[2]!=expected["size_bytes"]: return
+    if sig is None or sig[2]!=expected["size_bytes"]: return False
     try:
-        if not exact_blob(path,expected): return
+        if not exact_blob(path,expected): return False
         verify_format(path,expected["mime"])
-    except FileNotFoundError: return
+    except FileNotFoundError: return False
     except HTTPException as exc:
         if exc.status_code==503: raise
-        return
+        return False
     with metadata_lock(mid):
         require_live(mid)
-        if state(mid)["state"]=="uploading" and file_signature(path)==sig:
+        st=state(mid)
+        permitted=(st["state"]=="uploading" if claim is None else
+                   st["state"]=="processing" and st.get("claim")==claim)
+        if permitted and file_signature(path)==sig:
             write_receipt(mid,iid,expected)
+            return True
+    return False
+
+def verify_processing_media(mid, media, claim):
+    # Called with job lease held, before invoking any model. A legacy queued
+    # meeting must satisfy the same actual-media gates as a new upload.
+    with metadata_lock(mid):
+        require_live(mid)
+        st=state(mid)
+        if st["state"]!="processing" or st.get("claim")!=claim:
+            raise HTTPException(409,"processing claim changed")
+        legacy=[x for x in media if not validated_blob(mid,UUID(x["id"]),x)]
+    for x in legacy: verify_unreceipted(mid,x,claim=claim)
+    with metadata_lock(mid):
+        require_live(mid)
+        st=state(mid)
+        if st["state"]!="processing" or st.get("claim")!=claim:
+            raise HTTPException(409,"processing claim changed")
+        if any(not validated_blob(mid,UUID(x["id"]),x) for x in media):
+            raise HTTPException(415,"unverified processing media")
 
 @app.post("/v1/meetings/{mid}/complete",dependencies=[Depends(writer)])
 def complete(mid: UUID):
@@ -295,15 +334,31 @@ def complete(mid: UUID):
             return {"meeting_id":str(mid),"state":current["state"]}
         media=[x for x in manifest(mid)["items"] if x["kind"] in MEDIA_KINDS]
         legacy=[x for x in media if not validated_blob(mid,UUID(x["id"]),x)]
-    for x in legacy: verify_legacy(mid,x)
+    for x in legacy: verify_unreceipted(mid,x)
     with metadata_lock(mid):
         require_live(mid)
         current=state(mid)
         if current["state"]=="uploading":
             missing=[x["id"] for x in media if not validated_blob(mid,UUID(x["id"]),x)]
             if missing: raise HTTPException(409,{"missing":missing})
-            grant_default_agent(mid)
-            current={"state":"queued","updated_at":utc_now(),"route_binding":notification_binding()}
+            if "route_intent" not in current:
+                intent=snapshot_route()
+                # A crash before the durable intent cannot have granted a
+                # recipient. Legacy mismatched grants then fail closed below.
+                with exclusive(root(),"grants"):
+                    if any(str(mid) in ids for ids in load_grants().values()):
+                        raise HTTPException(409,"legacy grant reconciliation required")
+                    current={**current,"route_intent":intent,"updated_at":utc_now()}
+                    atomic_json(meeting(mid)/"state.json",current)
+            else:
+                intent=current["route_intent"]
+            may_write=intent.get("phase")=="reserved"
+            if may_write:
+                intent={**intent,"phase":"granting"}
+                current={**current,"route_intent":intent,"updated_at":utc_now()}
+                atomic_json(meeting(mid)/"state.json",current)
+            grant_intended_agent(mid,intent,may_write=may_write)
+            current={"state":"queued","updated_at":utc_now(),"route_binding":intent["binding"]}
             atomic_json(meeting(mid)/"state.json",current)
             cleanup_staging(mid)
         return {"meeting_id":str(mid),"state":current["state"]}

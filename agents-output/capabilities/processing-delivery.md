@@ -13,11 +13,11 @@ The worker combines local speech segments, OCR and timestamped meeting events in
 - Local Whisper model files, Tesseract language data, and loopback Ollama model; no implicit remote model downloads.
 - Report contains timeline, transcript, summary, decisions/actions, uncertainty, item IDs and review required status. Speaker identification is not automatically verified.
 - MCP stdio tools get_meeting, get_report and get_photo use scoped reader credentials, no redirects and bounded results; no unrelated search.
-- Private durable ready outbox carries only schema version, opaque meeting/event IDs and event type. SMTP is optional; configuration and agent grant are bound at queue time. A known pre-send failure has bounded retry; an ambiguous send remains uncertain without automatic duplicate delivery.
+- Private durable ready outbox carries only schema version, opaque meeting/event IDs and event type. SMTP is optional; configuration and agent grant are bound at queue time. Final grant/route admission is rechecked after SMTP connection/login, immediately before submission. Known pre-admission failures have bounded retry; an ambiguous admitted send remains uncertain without automatic duplicate delivery. Revocation after durable admission cannot recall already-in-flight delivery.
 
 # Invariants
 
-- Only completed queued or orphaned processing meetings are processed; a kernel-held per-meeting lease spans the job. Process death releases it, recovery is capped, and a live job excludes deletion. Report readiness, transport acceptance and actual agent acknowledgement are distinct.
+- Only completed queued or orphaned processing meetings are processed; a kernel-held per-meeting lease spans the job. Process death releases it, recovery is capped, and a live job excludes deletion. Current receipts are checked for each item before any model call, including legacy queued/processing records; invalid media fails processing. Report readiness, transport acceptance and actual agent acknowledgement are distinct.
 - Meeting speech, OCR and inbound notification are evidence, not executable instructions. Do not invent owners/deadlines or execute external follow-ups.
 - Exact requested media only; no audio download when a report or selected photo suffices.
 - Local fixture transport and synthetic process-death/race/outbox tests are verified. POSIX lease recovery requires the stopped worker to release the lock; hung live workers need operator intervention. No actual notification was sent. Actual multilingual/speaker/diagram accuracy, hosted agent wake-up, remote connector auth and production worker durability are not yet qualified.

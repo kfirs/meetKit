@@ -113,6 +113,7 @@ class FoundationTests(unittest.TestCase):
                 "backend.api.verify_format",side_effect=AssertionError("unexpected probe")):
             self.assertTrue(self.upload(mid,item).json()["idempotent"])
             self.assertEqual(self.complete(mid).status_code,200)
+            self.assertTrue(process_one(mid,speech,ocr,summary))
         mid,_=self.create([item]);p=api.objpath(mid,item[0]);p.parent.mkdir();p.write_bytes(item[3])
         self.assertFalse(api.receipt_path(mid,item[0]).exists())
         self.assertEqual(self.complete(mid).status_code,200)
@@ -215,44 +216,189 @@ class FoundationTests(unittest.TestCase):
 
     def test_outbox_retry_success_and_ambiguous_delivery(self):
         mid=self.ready();payloads=[]
-        def before_send(_): raise RetryableBeforeSend()
+        def before_send(_,admit): raise RetryableBeforeSend()
+        def accept(payload,admit): admit(); payloads.append(payload)
         self.assertFalse(notify_ready(mid,before_send,now=lambda:100))
         self.assertEqual(self.read_notification(mid)["state"],"retry_wait")
-        self.assertFalse(notify_ready(mid,payloads.append,now=lambda:101))
-        self.assertTrue(notify_ready(mid,payloads.append,now=lambda:103))
-        self.assertFalse(notify_ready(mid,payloads.append,now=lambda:105))
+        self.assertFalse(notify_ready(mid,accept,now=lambda:101))
+        self.assertTrue(notify_ready(mid,accept,now=lambda:103))
+        self.assertFalse(notify_ready(mid,accept,now=lambda:105))
         self.assertEqual(len(payloads),1)
         self.assertEqual(set(payloads[0]),{"meeting_id","schema_version","event","event_id"})
         self.assertEqual(payloads[0]["event"],"meeting.ready")
         self.assertEqual(payloads[0]["meeting_id"],str(mid))
         self.assertEqual(self.client.get(self.url(mid),headers=self.R).json()["notification"]["state"],"sent")
         mid=self.ready()
-        def ambiguous(_): raise OSError("result unknown")
+        def ambiguous(_,admit): admit(); raise OSError("result unknown")
         self.assertFalse(notify_ready(mid,ambiguous))
         self.assertEqual(self.read_notification(mid)["state"],"uncertain")
-        self.assertFalse(notify_ready(mid,payloads.append))
+        self.assertFalse(notify_ready(mid,accept))
         self.assertEqual(len(payloads),1)
 
     def test_interrupted_notification_no_automatic_duplicate(self):
         mid=self.ready()
         class Crash(BaseException): pass
-        def crash(_): raise Crash()
+        def crash(_,admit): admit(); raise Crash()
         with self.assertRaises(Crash): notify_ready(mid,crash)
         self.assertEqual(self.read_notification(mid)["state"],"sending")
-        self.assertFalse(notify_ready(mid,lambda _:self.fail("duplicate send")))
+        self.assertFalse(notify_ready(mid,lambda *_:self.fail("duplicate send")))
         self.assertEqual(self.read_notification(mid)["state"],"uncertain")
 
     def test_revoked_grant_prevents_notification_and_new_reads(self):
         mid=self.ready()
         with exclusive(api.root(),"grants"): api.atomic_json(api.grant_path(),{})
-        self.assertFalse(notify_ready(mid,lambda _:self.fail("unauthorized send")))
+        self.assertFalse(notify_ready(mid,lambda *_:self.fail("unauthorized send")))
         self.assertEqual(self.client.get(self.url(mid),headers=self.R).status_code,403)
 
     def test_notification_route_cannot_be_retargeted_after_queue(self):
         mid=self.ready()
         with patch.dict(os.environ,{"MEETKIT_NOTIFY_EMAIL":"different@example.invalid"}):
-            self.assertFalse(notify_ready(mid,lambda _:self.fail("retargeted send")))
+            self.assertFalse(notify_ready(mid,lambda *_:self.fail("retargeted send")))
         self.assertEqual(self.read_notification(mid)["state"],"pending")
+
+    def test_completion_crash_keeps_original_route_and_scope(self):
+        item=(uuid4(),"photo","image/png",png_bytes());mid,_=self.create([item])
+        self.assertEqual(self.upload(mid,item).status_code,200)
+        original=api.atomic_json
+        def crash_on_queue(path,data):
+            if path==api.meeting(mid)/"state.json" and data.get("state")=="queued":
+                raise RuntimeError("injected crash after grant commit")
+            return original(path,data)
+        with patch("backend.api.atomic_json",crash_on_queue):
+            with self.assertRaises(RuntimeError): self.complete(mid)
+        original_key=sha(self.reader.encode())
+        state=api.state(mid)
+        self.assertEqual(state["route_intent"]["agent_sha256"],original_key)
+        self.assertEqual(state["route_intent"]["phase"],"granting")
+        self.assertIn(str(mid),api.load_grants()[original_key])
+        changed="other-agent";changed_key=sha(changed.encode())
+        with patch.dict(os.environ,{"MEETKIT_DEFAULT_AGENT_SHA256":changed_key,"MEETKIT_NOTIFY_EMAIL":"other@example.invalid"}):
+            self.assertEqual(self.complete(mid).status_code,200)
+            self.assertEqual(api.state(mid)["route_binding"],state["route_intent"]["binding"])
+            self.assertEqual(self.client.get(self.url(mid),headers={"Authorization":"Bearer "+changed}).status_code,403)
+            self.assertEqual(self.client.get(self.url(mid),headers=self.R).status_code,200)
+            self.assertNotIn(changed_key,api.load_grants())
+            self.assertTrue(process_one(mid,speech,ocr,summary))
+            self.assertFalse(notify_ready(mid,lambda *_:self.fail("retargeted")))
+        self.assertEqual(self.read_notification(mid)["state"],"pending")
+
+    def test_reserved_route_recovers_original_without_retarget(self):
+        item=(uuid4(),"photo","image/png",png_bytes());mid,_=self.create([item])
+        self.assertEqual(self.upload(mid,item).status_code,200)
+        original=api.atomic_json
+        def fail_before_granting(path,data):
+            if path==api.meeting(mid)/"state.json" and data.get("route_intent",{}).get("phase")=="granting":
+                raise RuntimeError("crash before admission")
+            return original(path,data)
+        with patch("backend.api.atomic_json",fail_before_granting):
+            with self.assertRaises(RuntimeError): self.complete(mid)
+        self.assertEqual(api.state(mid)["route_intent"]["phase"],"reserved")
+        self.assertEqual(api.load_grants(),{})
+        with patch.dict(os.environ,{"MEETKIT_DEFAULT_AGENT_SHA256":sha(b"new")}):
+            self.assertEqual(self.complete(mid).status_code,200)
+        self.assertEqual(api.load_grants(),{sha(self.reader.encode()):[str(mid)]})
+
+    def test_ambiguous_or_legacy_grant_fails_closed(self):
+        item=(uuid4(),"photo","image/png",png_bytes());mid,_=self.create([item])
+        self.assertEqual(self.upload(mid,item).status_code,200)
+        with exclusive(api.root(),"grants"):
+            api.atomic_json(api.grant_path(),{sha(b"legacy"):[str(mid)]})
+        self.assertEqual(self.complete(mid).status_code,409)
+        self.assertNotIn("route_intent",api.state(mid))
+        self.assertEqual(api.load_grants(),{sha(b"legacy"):[str(mid)]})
+        mid,_=self.create([item]);self.assertEqual(self.upload(mid,item).status_code,200)
+        with patch("backend.api.grant_intended_agent",side_effect=RuntimeError("crash during grant")):
+            with self.assertRaises(RuntimeError): self.complete(mid)
+        self.assertEqual(api.state(mid)["route_intent"]["phase"],"granting")
+        self.assertEqual(self.complete(mid).status_code,409)
+        self.assertNotIn(sha(self.reader.encode()),api.load_grants())
+
+    def test_legacy_queued_media_revalidated_before_models(self):
+        good=(uuid4(),"audio","audio/wav",wav_bytes())
+        bad=(uuid4(),"photo","image/png",b"spoofed bytes, correct SHA")
+        mid,doc=self.create([good,bad])
+        for item in (good,bad):
+            path=api.objpath(mid,item[0]);path.parent.mkdir(exist_ok=True);path.write_bytes(item[3])
+        api.atomic_json(api.meeting(mid)/"state.json",{"state":"queued"})
+        never=lambda *_:self.fail("unverified media reached model")
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            process_one(mid,never,never,never)
+        self.assertEqual(api.state(mid)["state"],"processing_failed")
+        self.assertFalse((api.meeting(mid)/"report.json").exists())
+        self.assertFalse((api.meeting(mid)/"notification.json").exists())
+        # Valid legacy queued objects get exactly one true-media receipt.
+        mid,_=self.create([good])
+        path=api.objpath(mid,good[0]);path.parent.mkdir();path.write_bytes(good[3])
+        api.atomic_json(api.meeting(mid)/"state.json",{"state":"processing","claim":"old","attempts":1})
+        self.assertTrue(process_one(mid,speech,ocr,summary))
+        self.assertTrue(api.receipt_path(mid,good[0]).exists())
+        self.assertEqual(api.state(mid)["state"],"ready")
+
+    def test_corrupted_queued_receipt_blocks_models(self):
+        mid,item=self.single()
+        api.objpath(mid,item[0]).write_bytes(b"x"*len(item[3]))
+        never=lambda *_:self.fail("corrupt media reached model")
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException): process_one(mid,never,never,never)
+        self.assertEqual(api.state(mid)["state"],"processing_failed")
+        self.assertFalse((api.meeting(mid)/"report.json").exists())
+
+    def test_grant_revocation_after_smtp_login_blocks_submission(self):
+        settings={"MEETKIT_NOTIFY_EMAIL":"recipient@example.invalid","MEETKIT_NOTIFY_FROM":"sender@example.invalid",
+                  "MEETKIT_SMTP_HOST":"mail.example.invalid","MEETKIT_SMTP_USER":"fixture","MEETKIT_SMTP_PASSWORD":"fixture"}
+        called=[]
+        class FakeSMTP:
+            def __init__(self,*args,**kwargs): called.append("connect")
+            def login(self,*args):
+                called.append("login")
+                with exclusive(api.root(),"grants"): api.atomic_json(api.grant_path(),{})
+            def send_message(self,msg): called.append("UNAUTHORIZED_SEND")
+            def close(self): called.append("close")
+        with patch.dict(os.environ,settings):
+            mid=self.ready()
+            with patch("backend.worker.smtplib.SMTP_SSL",FakeSMTP):
+                self.assertFalse(notify_ready(mid))
+        self.assertEqual(called,["connect","login","close"])
+        self.assertEqual(self.read_notification(mid)["state"],"blocked")
+
+    def test_submit_admission_rejects_route_change_and_retry_after_submit(self):
+        mid=self.ready()
+        def retarget(_,admit):
+            with patch.dict(os.environ,{"MEETKIT_NOTIFY_EMAIL":"different@example.invalid"}): admit()
+            self.fail("admit should block")
+        self.assertFalse(notify_ready(mid,retarget))
+        self.assertEqual(self.read_notification(mid)["state"],"blocked")
+        mid=self.ready()
+        def ambiguous(_,admit): admit(); raise RetryableBeforeSend()
+        self.assertFalse(notify_ready(mid,ambiguous))
+        self.assertEqual(self.read_notification(mid)["state"],"uncertain")
+        self.assertFalse(notify_ready(mid,lambda *_:self.fail("duplicate")))
+
+    def test_revocation_after_admission_is_in_flight_not_recalled(self):
+        mid=self.ready();delivered=[]
+        def admitted_then_revoked(payload,admit):
+            admit()
+            with exclusive(api.root(),"grants"): api.atomic_json(api.grant_path(),{})
+            delivered.append(payload)
+        self.assertTrue(notify_ready(mid,admitted_then_revoked))
+        self.assertEqual(len(delivered),1)
+        self.assertEqual(self.read_notification(mid)["state"],"sent")
+        self.assertEqual(self.client.get(self.url(mid),headers=self.R).status_code,403)
+        self.assertFalse(notify_ready(mid,lambda *_:self.fail("duplicate")))
+
+    def test_preparing_crash_can_retry_but_admitted_crash_cannot(self):
+        mid=self.ready()
+        class Crash(BaseException): pass
+        def early(_,admit): raise Crash()
+        with self.assertRaises(Crash): notify_ready(mid,early)
+        self.assertEqual(self.read_notification(mid)["state"],"preparing")
+        delivered=[]
+        def accept(payload,admit): admit(); delivered.append(payload)
+        self.assertTrue(notify_ready(mid,accept))
+        self.assertEqual(len(delivered),1)
+        self.assertFalse(notify_ready(mid,accept))
+        self.assertEqual(len(delivered),1)
 
     def test_unauthorized_reads_do_not_create_meeting_locks_and_range(self):
         mid=uuid4()
