@@ -635,7 +635,8 @@ public class MainActivity extends Activity {
         void open(){
             panel=new LocalPlaybackPanel(MainActivity.this,saved,()->command("play",0),()->command("pause",0),()->close(),p->command("seek",p));
             dialog=new AlertDialog.Builder(MainActivity.this).setTitle("Local playback").setView(panel.view()).setNegativeButton("Close",null).create();
-            selectedMediaDialog=dialog;dialog.setOnDismissListener(d->close());dialog.show();identify(dialog.getButton(AlertDialog.BUTTON_NEGATIVE),"playback_close");
+            selectedMediaDialog=dialog;dialog.setOnDismissListener(d->close());dialog.show();Button closeButton=dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            closeButton.setAllCaps(false);closeButton.setText("Close");closeButton.setContentDescription("Close");closeButton.setMinHeight(dp(48));closeButton.setMinimumHeight(dp(48));closeButton.setMinWidth(dp(64));closeButton.setMinimumWidth(dp(64));identify(closeButton,"playback_close");
             PLAYBACK.execute(()->prepare());
         }
         void prepare(){
