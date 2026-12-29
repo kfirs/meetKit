@@ -1,0 +1,59 @@
+# Exact product stock system Camera2 / virtualscene-only qualification
+
+Parent 32d12dcea5a801aa3a456c8800c8c6401d8d9c72, reviewed camera retention V3
+product bytes unchanged. Separate branch codex/meetmekit-stock-camera-qualification.
+No fixture responder, no changed camera intent, no additional manifest permission,
+no product code change, no APK release or physical-device action.
+
+Android 11+ implicit IMAGE_CAPTURE may resolve only to a preinstalled system camera;
+official Android behavior: https://developer.android.com/about/versions/11/behavior-changes-11#media-intent-actions
+The earlier dedicated synthetic-provider run 52634550064 safely held on unknown
+responder, before fixture Save. This experiment uses the original actual product
+intent, and confirms installed exact Camera2 CaptureActivity system APK.
+No app install or alteration of the system camera, no permission pregrant, no ADB
+root/unroot, no default-handler changes. Unknown foreign responder or permission
+dialog holds. If the stock Camera2 first-run location dialog is exactly known,
+explicitly decline location tagging using the native negative control only.
+
+Pinned official SDK/API35 emulator, fresh dedicated AVD + loopback-only host namespace,
+ordinary guest UID, exact unprivileged pinned SDK QEMU executable, exact full runtime
+argv (software virtualscene back, front none, no file/webcam/qemu overrides), no
+/dev/video*, /dev/media*, /dev/v4l or /dev/snd, fresh HOME/AVD, no custom image, scene,
+file, webcam, host device or personal data. Emulated/VirtualScene software source:
+https://developer.android.com/studio/run/managing-avds and official AOSP emulator
+help https://android.googlesource.com/platform/external/qemu/+/emu-master-qemu/android/android-emu/android/help.c
+Configuration proves software-only intended source, not exact virtual-scene pixels;
+emulator may fall back to software fake camera if virtualscene is unsupported.
+No claim of pixel-identity, real Samsung output quality or descriptor closure.
+Raw photo bytes never exported outside the guest/host ephemeral namespace;
+no screenshots/artifact upload.
+
+Actual user-like path: fresh app negative unconsented Start; visible consent and
+normal product mic+notification permission; affirmative ACTIVE AppOps/notice and
+journal. Exact visible Take photo, explicit local-only confirmation and exact
+preinstalled system Camera2 resolver. One actual uniquely owned 48dp shutter
+and confirmation in native capture Activity, after paired current focus/owning
+Activity, observed safe insets and two identical full target bounds. Stock Camera2
+uses shutter_button ("Shutter"), done_button ("Review done"), cancel_button
+("Review cancel") as documented in AOSP Camera2 layouts/ButtonManager/strings:
+https://android.googlesource.com/platform/packages/apps/Camera2/+/refs/tags/android-8.1.0_r22/res/layout/bottom_bar_contents.xml
+https://android.googlesource.com/platform/packages/apps/Camera2/+/2eb8298/src/com/android/camera/ButtonManager.java
+https://android.googlesource.com/platform/packages/apps/Camera2/+/5d241fcb2e86a6a36ba1906894064550e45a0e80/res/values/strings.xml
+No blind or text-only camera fallback. For stock immersive camera only, exact
+authoritative API35 observed insets parser conservatively RESERVES actual valid
+status/navigation bar frames even when hidden; missing, empty, malformed or
+foreign overlays do not qualify. Existing no-camera shared proof unchanged.
+
+Exact current product photo journal and retained-source request receipt; actual
+canonical JPEG and retained staging source bytes initially match exact manifest
+size/hash, independently decode full JPEG with pinned ffprobe/ffmpeg, positive
+bounded dimensions and EOF. Explicit second photo shutter then cancel, distinct
+request, no canonical canceled photo and stage retained, pause microphone and
+affirmative release; exact journal and canonical saved file unchanged across pause,
+resume, finish and cold reopen/viewer actual Close. Two strict actual AAC segments.
+Explicit local-only synthetic Downloads ZIP (existing verified DocumentsUI selector)
+contains only sealed photo/audio+manifest, retained sources count two, no stage,
+upload or agent. Confirm no microphone/notice at end and destroy fresh guest/netns.
+This stock journey DOES NOT prove adversarial late file descriptor writes,
+new URI read-open denial, or OS stale callback routing. Those remain separately
+testable with explicit test-only fixture variant / host contract regression.
