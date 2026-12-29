@@ -17,6 +17,7 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Structured evidence validation reference](evidence-validation.md) | scoped citations, literal support, human review requirement |
 
 | [Native canonical timeline adapter](native-canonical-timeline-adapter.md) | prospective event mapping and exact receipts; not wired |
+| [Optional private-candidate AUTO coordinator](handoff-coordinator.md) | future synthetic report candidate reference; not capture-only MVP |
 
 [Design decision: separate capture, processing and delivery](../decisions/0001-capture-processing-delivery.md).
 See the [architecture](../../docs/ARCHITECTURE.md) and [validation](../../docs/VALIDATION.md) for planned hosting and remaining gates. Structural validator: `python scripts/check_capabilities.py`.
