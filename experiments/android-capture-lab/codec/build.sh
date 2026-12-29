@@ -20,7 +20,7 @@ mkdir -p "$stage/classes" "$stage/apk" "$stage/assets"
 base64 -d synthetic-silence.m4a.b64 > "$stage/assets/synthetic-silence.m4a"
 (cd "$stage/assets" && printf '%s  synthetic-silence.m4a\n' 43a585b6d5adc0aadb5f75a8f7315f3eca82528dc38d47eba901dd3cbd3e1e77 | sha256sum -c)
 java -jar "$tools/ecj.jar" -source 1.8 -target 1.8 -proc:none -nowarn -classpath "$sdk" -d "$stage/classes" \
- "$core"/{CanonicalCaptureLifecycle,CanonicalMeetingStore,CaptureOwnership,NativeTimeline,MeetingStore,FoundationPolicy}.java \
+ "$core"/{CanonicalCaptureLifecycle,CanonicalMeetingStore,CaptureOwnership,NativeTimeline,MeetingStore,FoundationPolicy,CanonicalPhotoStaging,CanonicalStageReview,SelectedMeetingCompanion}.java \
  "$lab"/{CaptureLabValidator,CaptureLabPacketTimeline,CaptureLabDiagnostics}.java \
  src/com/inpersonmeetkit/app/CodecProbeActivity.java
 "$bt/aapt2" link -I "$sdk" --manifest AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 35 --version-code 1 --version-name 0.1-probe -A "$stage/assets" -o "$stage/apk/base.apk"

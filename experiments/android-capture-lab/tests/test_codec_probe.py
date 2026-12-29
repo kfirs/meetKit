@@ -15,6 +15,21 @@ class CodecProbeTests(unittest.TestCase):
         self.assertIn("new CaptureLabValidator(diag).validate",source)
         for forbidden in ("MediaRecorder","AudioRecord","android.permission","java.net.","CaptureLabService","CaptureLabRecorder","startService"):
             self.assertNotIn(forbidden,source)
+    def test_pure_transitive_core_build_parity(self):
+        # Both APKs compile the same validator-facing canonical layer; a new
+        # transitive helper must not be omitted from the independent codec build.
+        import re
+        recorder=(ROOT/"build.sh").read_text()
+        codec=(ROOT/"codec/build.sh").read_text()
+        def core_sources(script):
+            found=re.findall(r'"\$core"/\{([^}]+)\}\.java',script)
+            self.assertEqual(len(found),1)
+            return found[0].split(",")
+        shared=core_sources(recorder)
+        self.assertEqual(shared,core_sources(codec))
+        self.assertTrue({"CanonicalPhotoStaging","CanonicalStageReview","SelectedMeetingCompanion"}<=set(shared))
+        for forbidden in ("MainActivity","CaptureLabActivity","CaptureLabService","CaptureLabRecorder","PhotoProvider","AndroidCanonicalCompanion","UploadJob"):
+            self.assertNotIn(forbidden,codec)
     def test_fixture_pin(self):
         codec=ROOT/"codec";raw=base64.b64decode("".join((codec/"synthetic-silence.m4a.b64").read_text().splitlines()),validate=True)
         pin=(codec/"fixture.sha256").read_text().split()[0]
