@@ -9,6 +9,7 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Report processing and agent delivery](processing-delivery.md) | speech, OCR, summary, agent authorization and selected artifacts |
 | [Paired agent/device command protocol](control-protocol.md) | synthetic consent, expiry, replay-safe commands and observed acknowledgements |
 | [Opt-in local durable control snapshot reference](control-store.md) | synthetic transactional recovery, writer fencing, restart expiry |
+| [Synthetic local control HTTP transport](control-transport.md) | isolated test entry point, scoped identities, bounded local requests |
 
 [Design decision: separate capture, processing and delivery](../decisions/0001-capture-processing-delivery.md).
 See the [architecture](../../docs/ARCHITECTURE.md) and [validation](../../docs/VALIDATION.md) for planned hosting and remaining gates. Structural validator: `python scripts/check_capabilities.py`.
