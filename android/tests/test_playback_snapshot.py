@@ -96,6 +96,17 @@ class SnapshotTests(unittest.TestCase):
             tree=example();tree[-1].set(field,value)
             with self.assertRaisesRegex(SnapshotHold,"^"+reason+"$"):
                 wait_playback_ready(lambda:tree,"playback_play","Play",dpi=320,sleep=lambda _:self.fail())
+    def test_same_connection_only_null_root_is_retried(self):
+        java=(ROOT/"experiments/product-ui-smoke/observer/PlaybackSnapshot.java").read_text()
+        start=java.index("for(int attempt=0;attempt<5;attempt++)")
+        finish=java.index('failureCode="ROOT_SCOPE";',start)
+        poll=java[start:finish]
+        self.assertEqual(poll.count("getRootInActiveWindow()"),1)
+        self.assertIn("if(root!=null)break;",poll)
+        self.assertIn("if(attempt<4)SystemClock.sleep(150);",poll)
+        self.assertIn('if(root==null){failureCode="ROOT_NOT_READY";throw new IllegalStateException();}',poll)
+        self.assertIn('if(!PRODUCT.contentEquals(root.getPackageName())) { root.recycle();throw new IllegalStateException(); }',java[finish:])
+        self.assertEqual(java.count("getUiAutomation("),1)
     def test_source_is_test_only_and_no_idle_wait_or_controls(self):
         java=(ROOT/"experiments/product-ui-smoke/observer/PlaybackSnapshot.java").read_text()
         self.assertIn("getRootInActiveWindow()",java)

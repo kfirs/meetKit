@@ -6,6 +6,7 @@ import android.app.UiAutomation;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.graphics.Rect;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.util.Xml;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -41,7 +42,16 @@ public final class PlaybackSnapshot extends Instrumentation {
             automation.setServiceInfo(info);
             // Deliberately no waitForIdle(): a playing timeline changes every 500ms.
             failureCode="HELPER_FAILURE";
-            AccessibilityNodeInfo root=automation.getRootInActiveWindow();
+            AccessibilityNodeInfo root=null;
+            // The accessibility connection is new on each instrumentation call.
+            // A null active root may be transient even with the verified product
+            // window foreground. Poll only null in this same connection; any
+            // non-null foreign root immediately fails, never retry across it.
+            for(int attempt=0;attempt<5;attempt++){
+                root=automation.getRootInActiveWindow();
+                if(root!=null)break;
+                if(attempt<4)SystemClock.sleep(150);
+            }
             if(root==null){failureCode="ROOT_NOT_READY";throw new IllegalStateException();}
             failureCode="ROOT_SCOPE";
             if(!PRODUCT.contentEquals(root.getPackageName())) { root.recycle();throw new IllegalStateException(); }
