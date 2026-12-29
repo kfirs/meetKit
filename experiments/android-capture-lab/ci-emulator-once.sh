@@ -52,6 +52,7 @@ echo "KVM hardware acceleration usable."
 python "$lab/tests/test_source_boundaries.py"
 python "$lab/tests/test_emulator_journey_parser.py"
 python "$lab/tests/test_codec_probe.py"
+python "$lab/tests/test_ci_route_control.py"
 mkdir -p "$base/packet-timeline-host"
 java -jar "$base/tools/ecj.jar" -source 1.8 -target 1.8 -proc:none -nowarn -d "$base/packet-timeline-host" "$lab/src/com/inpersonmeetkit/app/CaptureLabPacketTimeline.java" "$lab/tests/CaptureLabPacketTimelineTest.java"
 java -cp "$base/packet-timeline-host" com.inpersonmeetkit.app.CaptureLabPacketTimelineTest
@@ -139,6 +140,10 @@ else
   printf 'Independent synthetic file-only AAC preflight HOLD; capture not attempted.\n' >>"${GITHUB_STEP_SUMMARY:?}"
   exit 1
 fi
+# Prevent an uncontrolled screen-timeout from conflating foreground
+# action qualification with deliberate KEYCODE_SLEEP qualification.
+adb -s emulator-5554 shell settings put system screen_off_timeout 600000 >/dev/null
+[[ "$(adb -s emulator-5554 shell settings get system screen_off_timeout | tr -d '\r')" == 600000 ]] || exit 1
 echo "Starting consented virtual silence journey after independent codec preflight."
 # Each journey owns a fresh install and independent evidence. A lock
 # failure must not erase the prior affirmative foreground seal.
@@ -146,12 +151,12 @@ run_journey(){
   local mode=$1
   echo "LAB_JOURNEY:$mode:BEGIN"
   set +e
-  timeout 360 python "$lab/tests/emulator_journey.py" --serial emulator-5554 --journey "$mode" --apk "$apk" --expected-apk-sha256 "$digest" --aapt "$aapt" --out "$base/evidence-$mode" --virtual-silence-host-mic-disabled 2>&1 \
+  timeout 240 python "$lab/tests/emulator_journey.py" --serial emulator-5554 --journey "$mode" --apk "$apk" --expected-apk-sha256 "$digest" --aapt "$aapt" --out "$base/evidence-$mode" --virtual-silence-host-mic-disabled 2>&1 \
    | tee "$base/journey-$mode.log" \
    | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import safe_progress,STAGES; n=0
 for line in sys.stdin:
     for marker in safe_progress([line]):
-        if n<len(STAGES)*2+24: print(marker,flush=True); n+=1'
+        if n<200: print(marker,flush=True); n+=1'
   local journey_statuses=("${PIPESTATUS[@]}")
   set -e
   if [[ "${journey_statuses[*]}" == "0 0 0" ]]; then
@@ -168,14 +173,67 @@ for line in sys.stdin:
   else echo "HOLD: synthetic emulator journey did not establish all gates."; fi
   return 1
 }
-# First harness refuses any pre-existing install. Only its newly-created
-# synthetic package may be removed after full foreground success.
-run_journey foreground || exit 1
-[[ "$(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || exit 1
-[[ "$(adb devices | awk 'NR>1 && NF {print $1}')" == emulator-5554 ]] || exit 1
+# The emulator is newly created by this job. Do not adopt or delete a
+# pre-existing package: prove absence before the first journey.
 pkg=com.inpersonmeetkit.capturetest.recordercheck
-[[ "$(adb -s emulator-5554 uninstall "$pkg" | tr -d '\r')" == Success ]] || exit 1
-[[ -z "$(adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r')" ]] || exit 1
-echo "LAB_JOURNEY:fresh_synthetic_install:PASS"
-run_journey lock || exit 1
-echo "PASS: independent foreground and screen-off synthetic qualification; no physical-device claim."
+sole_emulator(){
+  [[ "$(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || return 1
+  [[ "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" == 35 ]] || return 1
+  [[ "$(adb devices | awk 'NR>1 && NF {print $1 " " $2}')" == "emulator-5554 device" ]] || return 1
+}
+sole_emulator || exit 1
+initial_packages=$(adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || exit 1
+[[ -z "$initial_packages" ]] || exit 1
+fresh_lab(){
+  # A failing route is recorded first. Clean only its own synthetic install,
+  # and require affirmative inactive AppOps twice after force-stop; unknown,
+  # absent history on an installed package, or still running means HOLD.
+  sole_emulator || return 1
+  local packages status
+  packages=$(adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || return 1
+  if [[ -z "$packages" ]]; then
+    echo "LAB_CLEANUP:ABSENT"
+    return 0
+  fi
+  [[ "$packages" == "package:$pkg" ]] || return 1
+  adb -s emulator-5554 shell am force-stop "$pkg" >/dev/null 2>"$base/cleanup-stop.err" || return 1
+  for _ in 1 2; do
+    status=$(timeout 5 adb -s emulator-5554 shell cmd appops get "$pkg" RECORD_AUDIO 2>"$base/cleanup-ops.err" | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import appops_running; print("INACTIVE" if appops_running(sys.stdin.buffer.read()) is False else "UNCONFIRMED")') || return 1
+    [[ "$status" == INACTIVE ]] || return 1
+    sleep 1
+  done
+  echo "LAB_CLEANUP:INACTIVE"
+  [[ "$(adb -s emulator-5554 uninstall "$pkg" 2>"$base/cleanup-uninstall.err" | tr -d '\r')" == Success ]] || return 1
+  packages=$(adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || return 1
+  [[ -z "$packages" ]] || return 1
+  timeout 5 adb -s emulator-5554 shell cmd statusbar collapse >/dev/null 2>&1 || return 1
+  timeout 5 adb -s emulator-5554 shell input keyevent 224 >/dev/null 2>&1 || return 1
+  timeout 5 adb -s emulator-5554 shell wm dismiss-keyguard >/dev/null 2>&1 || return 1
+  echo "LAB_JOURNEY:fresh_synthetic_install:PASS"
+}
+record_skip(){
+  local mode=$1
+  echo "LAB_JOURNEY:$mode:SKIPPED"
+  printf 'Synthetic emulator %s journey SKIPPED: safety prerequisite or independent control proof unavailable.\n' "$mode" >>"${GITHUB_STEP_SUMMARY:?}"
+}
+foreground_ok=0;notification_ok=0;lock_ok=0
+if run_journey foreground; then foreground_ok=1; fi
+# Notification route is independent even when foreground is HOLD. Never
+# treat its success as proof of in-app control delivery.
+if ! fresh_lab; then
+  echo "LAB_CLEANUP:HOLD"
+  record_skip notification;record_skip lock;exit 1
+fi
+if run_journey notification; then notification_ok=1; fi
+if ((foreground_ok==0 && notification_ok==0)); then record_skip lock;exit 1; fi
+# For a separate lock run, at least one recording/control journey must
+# have sealed successfully, and the immediately preceding synthetic
+# package must again be proved cleanly stopped and removed.
+if ! fresh_lab; then echo "LAB_CLEANUP:HOLD";record_skip lock;exit 1;fi
+if run_journey lock; then lock_ok=1;fi
+if ((foreground_ok==1 && notification_ok==1 && lock_ok==1)); then
+  echo "PASS: independent foreground, notification and screen-off synthetic qualification; no physical-device claim."
+else
+  echo "HOLD: one or more independent synthetic journeys unqualified."
+  exit 1
+fi

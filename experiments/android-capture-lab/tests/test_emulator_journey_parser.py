@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, screen_evidence, pause_snapshot, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
+from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, screen_evidence, foreground_window, control_hit, notification_control, pause_snapshot, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
 class ParserTests(unittest.TestCase):
     def test_exact(self):
         self.assertFalse(exact_status(ET.fromstring('<root><node package="com.inpersonmeetkit.capturetest.recordercheck" class="android.widget.TextView" text="NOT RECORDING"/></root>'),"RECORDING"))
@@ -69,6 +69,21 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(diagnostic_codes(tree(receipt.replace("result: INTERRUPTED","result: PAUSED")),receipt_only=True),(None,None))
         self.assertEqual(diagnostic_codes(tree("Observed journal state: INTERRUPTED"),receipt_only=True),(None,None))
         self.assertEqual(safe_progress(["private /raw/path","LAB_HOLD:INPUT_CONFIRM:OWN_INPUT_NULL","LAB_HOLD:INPUT_CONFIRM:PRIVATE_ID","LAB_JOURNAL:INTERRUPTED","LAB_JOURNAL:INTERRUPTED raw"]),["LAB_HOLD:INPUT_CONFIRM:OWN_INPUT_NULL","LAB_JOURNAL:INTERRUPTED"])
+    def test_window_hit_and_notification(self):
+        self.assertEqual(foreground_window(f"mCurrentFocus=Window{{abc u0 {PACKAGE}/.Activity}}".encode()),"APP")
+        self.assertEqual(foreground_window(b"mCurrentFocus=Window{abc u0 com.android.systemui/.Shade}"),"SYSTEM_UI")
+        self.assertEqual(foreground_window(b"mCurrentFocus=Window{abc u0 com.android.permissioncontroller/.Dialog}"),"PERMISSION_DIALOG")
+        self.assertEqual(foreground_window(b"mCurrentFocus=null"),"UNKNOWN")
+        root=ET.Element("root")
+        n=ET.SubElement(root,"node",{"bounds":"[0,100][720,250]"})
+        self.assertEqual(control_hit(root,n,viewport=(0,120,720,250)),("VISIBLE",(360,185)))
+        self.assertEqual(control_hit(root,n,viewport=(0,200,720,250)),("CLIPPED",None))
+        row=ET.SubElement(root,"node",{"package":"com.android.systemui","resource-id":"com.android.systemui:id/expandableNotificationRow"})
+        ET.SubElement(row,"node",{"package":"com.android.systemui","text":"MeetKit Capture Lab · RECORDING"})
+        action=ET.SubElement(row,"node",{"package":"com.android.systemui","text":"Pause / release mic","clickable":"true","enabled":"true"})
+        self.assertIs(notification_control(root,"Pause / release mic"),action)
+        self.assertIsNone(notification_control(root,"Finish / release mic"))
+        self.assertEqual(safe_progress(["LAB_WINDOW:APP","LAB_HIT:VISIBLE","LAB_WINDOW:private.name","LAB_HIT:VISIBLE raw"]),["LAB_WINDOW:APP","LAB_HIT:VISIBLE"])
     def test_pause_snapshot(self):
         tree=ET.Element("root")
         for text in ["FINALIZING","Microphone released. Verifying local audio.\nPhase: AAC_PCM","private /raw/path"]:

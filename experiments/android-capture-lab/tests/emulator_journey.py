@@ -58,7 +58,8 @@ CONTROLS={
 }
 def exact_control(tree, label):
     cls, text=CONTROLS[label]
-    return next((n for n in tree.iter("node") if n.attrib.get("package")==PACKAGE and n.attrib.get("class")==cls and n.attrib.get("text")==text and n.attrib.get("enabled")=="true" and n.attrib.get("clickable")=="true"),None)
+    matches=[n for n in tree.iter("node") if n.attrib.get("package")==PACKAGE and n.attrib.get("class")==cls and n.attrib.get("text")==text and n.attrib.get("enabled")=="true" and n.attrib.get("clickable")=="true"]
+    return matches[0] if len(matches)==1 else None
 
 def status_visible(tree):
     return any(exact_status(tree,state) for state in STATES)
@@ -75,6 +76,43 @@ def scroll_bounds(tree):
 HOLD_STEPS=frozenset("IDLE FOREGROUND_SERVICE START_GESTURE STORE_PROVISION RUNTIME_PATH RECORDER_CREATE RECORDER_CONFIGURE RECORDER_PREPARE RECORDER_START INPUT_CONFIRM INPUT_SIGNAL RECORDING STOP_REQUEST RECORDER_STOP RECORDER_RELEASE INPUT_DRAIN SEGMENT_CLOSE AAC_FILE AAC_TRACK AAC_CODEC AAC_PACKET AAC_PCM AAC_DURATION AAC_CLEANUP AAC_VERIFIED JOURNAL_READ JOURNAL_SEAL INTERRUPTION COMPLETE".split())
 HOLD_CAUSES=frozenset("GESTURE_OR_NOTICE GESTURE_EXPIRED PERMISSION_MISSING NOTICE_NOT_POSTED NOTICE_LOST FGS_REJECTED START_CANCELED START_UNCONFIRMED RECORDER_NOT_FRESH PRIOR_INPUT_UNKNOWN RECORDER_EVENT_THREAD OWN_INPUT_UNCONFIRMED OWN_INPUT_NULL INPUT_SILENCED INPUT_ABSENT INPUT_CONFIG_INVALID INPUT_CALLBACK_ERROR NATIVE_ERROR NATIVE_LIMIT CALLBACK_UNREGISTER DRAIN_TIMEOUT RELEASE_UNKNOWN RECORDER_STOP_NOT_FINALIZED HARDWARE_NOT_STOPPED NO_LIVE_SEGMENT MEDIA_FILE_INVALID MEDIA_CHANGED MEDIA_FORMAT_UNVERIFIED AAC_FILE_INVALID AAC_NOT_MP4 AAC_TRACK_COUNT AAC_NOT_AAC AAC_NOT_MONO AAC_SAMPLE_RATE AAC_TRACK_DURATION AAC_VALIDATION_TIMEOUT AAC_INPUT_BUFFER AAC_PACKET_INVALID AAC_PACKET_FLAGS AAC_TRUNCATED_PACKET AAC_PCM_FORMAT AAC_DECODER_RATE_CHANGED AAC_PCM_CONFIG AAC_PCM_BUFFER AAC_PCM_PTS AAC_DECODE_TOO_LONG AAC_EOS AAC_STALLED AAC_EMPTY_DECODE AAC_DURATION_DISAGREEMENT AAC_EMPTY_DURATION CANONICAL_DURATION STORE_REVISION STORE_ATOMIC STORE_OWNER STORE_HISTORY STORE_STATE STORE_CLOCK STORE_UNAVAILABLE NONCANONICAL_MEDIA_ROOT ANDROID_SECURITY ANDROID_STATE ANDROID_ARGUMENT ANDROID_CODEC IO_OTHER UNKNOWN".split())
 DURABLE_STATES=frozenset("CREATED CAPTURE_READY OPEN_MEDIA PAUSED INTERRUPTED RECOVERY_READY SEALED UNKNOWN".split())
+WINDOW_STATES=frozenset(("APP","SYSTEM_UI","PERMISSION_DIALOG","LAUNCHER","OTHER","UNKNOWN"))
+HIT_STATES=frozenset(("VISIBLE","CLIPPED","AMBIGUOUS","MISSING","WRONG_WINDOW"))
+def foreground_window(raw):
+    text=raw.decode("utf-8","replace")
+    # Current focus only, never search background activity list.
+    lines=re.findall(r"(?m)^\s*mCurrentFocus=Window\{[^\n]*? u[0-9]+ ([A-Za-z0-9_.]+)/[^\n]*\}",text)
+    if len(lines)!=1:return "UNKNOWN"
+    pkg=lines[0]
+    if pkg==PACKAGE:return "APP"
+    if pkg=="com.android.systemui":return "SYSTEM_UI"
+    if pkg in ("com.android.permissioncontroller","com.google.android.permissioncontroller"):return "PERMISSION_DIALOG"
+    if pkg in ("com.android.launcher3","com.google.android.apps.nexuslauncher"):return "LAUNCHER"
+    return "OTHER"
+
+def control_hit(tree,node,*,viewport=(0,0,720,1280)):
+    if node is None:return "MISSING",None
+    bounds=re.fullmatch(r"\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]",node.attrib.get("bounds",""))
+    if not bounds:return "CLIPPED",None
+    x1,y1,x2,y2=map(int,bounds.groups())
+    vx1,vy1,vx2,vy2=viewport
+    # 320dpi runner: 48dp minimum visible intersection in both axes.
+    a,b,c,d=max(x1,vx1),max(y1,vy1),min(x2,vx2),min(y2,vy2)
+    if c-a<96 or d-b<96:return "CLIPPED",None
+    return "VISIBLE",((a+c)//2,(b+d)//2)
+
+def notification_control(tree,label):
+    # Both the exact own notification title and action must share a
+    # SystemUI notification row, not merely occur somewhere on shade.
+    found=[]
+    for row in tree.iter("node"):
+        if row.attrib.get("package")!="com.android.systemui" or not row.attrib.get("resource-id","").endswith(":id/expandableNotificationRow"):continue
+        nodes=list(row.iter("node"))
+        titles=[n for n in nodes if n.attrib.get("package")=="com.android.systemui" and n.attrib.get("text")=="MeetKit Capture Lab · RECORDING"]
+        actions=[n for n in nodes if n.attrib.get("package")=="com.android.systemui" and n.attrib.get("text")==label and n.attrib.get("clickable")=="true" and n.attrib.get("enabled")=="true"]
+        if len(titles)==1 and len(actions)==1:found.extend(actions)
+    return found[0] if len(found)==1 else None
+
 def safe_progress(lines):
     # Fixed allowlist; never echo subprocess errors, UI text, paths or XML.
     seen=[]
@@ -94,6 +132,10 @@ def safe_progress(lines):
         pause=re.fullmatch(r"LAB_PAUSE:([A-Z_]+):([A-Z_]+):([A-Z_]+):([A-Z_]+)",line.strip())
         if pause and pause[1] in PAUSE_WHEN and pause[2] in PAUSE_STATES and pause[3] in PAUSE_PHASES and pause[4] in PAUSE_APPOPS:
             seen.append("LAB_PAUSE:"+":".join(pause.groups()))
+        w=re.fullmatch(r"LAB_WINDOW:([A-Z_]+)",line.strip())
+        if w and w[1] in WINDOW_STATES:seen.append("LAB_WINDOW:"+w[1])
+        hit=re.fullmatch(r"LAB_HIT:([A-Z_]+)",line.strip())
+        if hit and hit[1] in HIT_STATES:seen.append("LAB_HIT:"+hit[1])
     return seen
 
 def diagnostic_codes(tree,*,receipt_only=False):
@@ -172,7 +214,7 @@ def screen_off(power,display=b""):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--serial",required=True)
-    p.add_argument("--journey",choices=("foreground","lock"),default="lock")
+    p.add_argument("--journey",choices=("foreground","lock","notification"),default="lock")
     p.add_argument("--apk",type=pathlib.Path,required=True)
     p.add_argument("--out",type=pathlib.Path,required=True)
     p.add_argument("--expected-apk-sha256",default=EXPECTED_APK_HASH)
@@ -215,7 +257,14 @@ def main():
         hi=y1+(y2-y1)//5;lo=y2-(y2-y1)//5
         adb("shell","input","swipe",str(x),str(hi if toward_top else lo),str(x),str(lo if toward_top else hi),"300",timeout=5)
         return True
+    def window():
+        try:return foreground_window(adb("shell","dumpsys","window",timeout=4))
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError):return "UNKNOWN"
     def tap(text):
+        # The runner's fixed viewport and density are explicitly checked
+        # before relying on 48dp-equivalent visible intersection.
+        if adb("shell","wm","size",timeout=4).strip()!=b"Physical size: 720x1280" or adb("shell","wm","density",timeout=4).strip()!=b"Physical density: 320":
+            raise RuntimeError("Unexpected emulator viewport")
         # Search current screen, then towards top, then towards bottom.
         for direction in (True,False):
             for _ in range(6):
@@ -223,16 +272,39 @@ def main():
                 if observed is None:continue
                 tree,_=observed;n=exact_control(tree,text)
                 if n is not None:
-                    points=re.findall(r"[0-9]+",n.attrib.get("bounds",""))
-                    if len(points)!=4:break
-                    x1,y1,x2,y2=map(int,points)
-                    if x2<=x1 or y2<=y1:break
-                    # Consent checkbox may already be checked on an interrupted
-                    # retry; never toggle a confirmed box off unintentionally.
-                    if n.attrib.get("class")=="android.widget.CheckBox" and n.attrib.get("checked")=="true":return
-                    adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2),timeout=5);return
+                    focus=window();print("LAB_WINDOW:"+focus,flush=True)
+                    if focus!="APP":print("LAB_HIT:WRONG_WINDOW",flush=True);raise RuntimeError("Own app not focused")
+                    # Re-read immediately after focus observation; stale or moved
+                    # coordinates are never used. Intersect with own ScrollView.
+                    fresh=safe_state(timeout=4)
+                    if fresh is None:continue
+                    current,_=fresh;n=exact_control(current,text)
+                    bounds=scroll_bounds(current)
+                    hit,point=control_hit(current,n,viewport=bounds or (0,0,0,0))
+                    print("LAB_HIT:"+hit,flush=True)
+                    if point is not None:
+                        if n.attrib.get("class")=="android.widget.CheckBox" and n.attrib.get("checked")=="true":return
+                        adb("shell","input","tap",str(point[0]),str(point[1]),timeout=5);return
+                    tree=current
                 if not swipe(tree,direction):break
         stage(current_stage,"TIMEOUT");raise RuntimeError("UI control unavailable")
+    def tap_notification(label):
+        # Real visible notification action, never hidden intent dispatch.
+        adb("shell","cmd","statusbar","expand-notifications",timeout=5)
+        for _ in range(5):
+            observed=safe_state(timeout=4)
+            if observed is None:continue
+            tree,_=observed;focus=window();print("LAB_WINDOW:"+focus,flush=True)
+            if focus!="SYSTEM_UI":continue
+            node=notification_control(tree,label)
+            hit,point=control_hit(tree,node);print("LAB_HIT:"+hit,flush=True)
+            if point is not None:
+                adb("shell","input","tap",str(point[0]),str(point[1]),timeout=5)
+                adb("shell","cmd","statusbar","collapse",timeout=5)
+                return
+            time.sleep(.5)
+        raise RuntimeError("Exact visible notification action unavailable")
+
     def emit_hold_diagnostic(tree):
         first,_=diagnostic_codes(tree);persisted=None;journal=None
         if first:print("LAB_HOLD:"+first[0]+":"+first[1],flush=True)
@@ -277,7 +349,7 @@ def main():
         snapshot=pause_snapshot(tree,raw_ops)
         # Bounded change-only pending snapshots; always retain final timeout.
         if when!="WAIT" or (snapshot!=last_pause and pause_emitted<8):
-            print("LAB_PAUSE:"+when+":"+":".join(snapshot),flush=True);pause_emitted+=1
+            print("LAB_PAUSE:"+when+":"+":".join(snapshot),flush=True);print("LAB_WINDOW:"+window(),flush=True);pause_emitted+=1
         last_pause=snapshot
     def wait(text,name,seconds=90,*,exact=False,predicate=None,down=False):
         deadline=time.monotonic()+seconds;scrolls=0
@@ -364,7 +436,7 @@ def main():
             stage("LOCK_APP_OP_ACTIVE");operation(True,"after-lock");stage("LOCK_APP_OP_ACTIVE","PASS")
         else:
             time.sleep(10)
-        stage("PAUSE_TAP");emit_pause("BEFORE_TAP",fetch=True);tap("Pause / release microphone");stop1=time.monotonic();stage("PAUSE_TAP","PASS");emit_pause("AFTER_TAP",fetch=True)
+        stage("PAUSE_TAP");emit_pause("BEFORE_TAP",fetch=True);(tap_notification("Pause / release mic") if a.journey=="notification" else tap("Pause / release microphone"));stop1=time.monotonic();stage("PAUSE_TAP","PASS");emit_pause("AFTER_TAP",fetch=True)
         stage("PAUSED");paused=wait("PAUSED","paused",seconds=120,exact=True);stage("PAUSED","PASS")
         stage("PAUSE_APP_OP_INACTIVE");operation(False,"paused");stage("PAUSE_APP_OP_INACTIVE","PASS")
         stage("FIRST_SEGMENT");detail=next((re.search(r"1 verified segment\(s\); ([0-9.]+) s decoded AAC; ([0-9]+) bytes",s) for s in paused if "1 verified segment(s);" in s),None)
@@ -376,7 +448,7 @@ def main():
         stage("RESUMED");wait("RECORDING","resumed",exact=True);stage("RESUMED","PASS")
         stage("RESUME_APP_OP_ACTIVE");operation(True,"resumed");stage("RESUME_APP_OP_ACTIVE","PASS")
         time.sleep(5)
-        stage("FINISH_TAP");tap("Finish / release microphone");stop2=time.monotonic();stage("FINISH_TAP","PASS")
+        stage("FINISH_TAP");(tap_notification("Finish / release mic") if a.journey=="notification" else tap("Finish / release microphone"));stop2=time.monotonic();stage("FINISH_TAP","PASS")
         stage("SEALED");wait("SEALED","sealed",seconds=120,exact=True);stage("SEALED","PASS")
         stage("FINISH_APP_OP_INACTIVE");operation(False,"sealed");stage("FINISH_APP_OP_INACTIVE","PASS")
         stage("RECEIPT_TAP");tap("Read last stopped diagnostic");stage("RECEIPT_TAP","PASS")
