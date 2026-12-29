@@ -4,7 +4,8 @@ import re
 import sys
 from pathlib import Path
 
-STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","NOTE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
+STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
+SCOPE="PRODUCT_CAPTURE_SCOPE:CORE_ONLY_NOTE_NOT_EXERCISED"
 MAX_BYTES=1048576
 MAX_MARKERS=80
 STAGE_PATTERN="|".join(STAGES)
@@ -15,16 +16,16 @@ def collect(text):
         stage=re.fullmatch(r"PRODUCT_CAPTURE:("+STAGE_PATTERN+"):((?:BEGIN|PASS|HOLD))",line)
         detail=re.fullmatch(r"PRODUCT_CAPTURE_HOLD:("+STAGE_PATTERN+r"):[A-Z_]{1,64}",line)
         duration=re.fullmatch(r"PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:([1-9][0-9]{0,5})",line)
-        if stage or detail or (duration and int(duration[1])<=180000) or line in ("PRODUCT_CAPTURE_CLEANUP:INACTIVE","PRODUCT_CAPTURE_CLEANUP:UNKNOWN"):
+        if stage or detail or (duration and int(duration[1])<=180000) or line in (SCOPE,"PRODUCT_CAPTURE_CLEANUP:INACTIVE","PRODUCT_CAPTURE_CLEANUP:UNKNOWN"):
             if len(safe)<MAX_MARKERS:safe.append(line)
             else:invalid=True
-        elif line.startswith(("PRODUCT_CAPTURE:","PRODUCT_CAPTURE_HOLD:","PRODUCT_MEDIA:","PRODUCT_CAPTURE_CLEANUP:")):
+        elif line.startswith(("PRODUCT_CAPTURE:","PRODUCT_CAPTURE_HOLD:","PRODUCT_MEDIA:","PRODUCT_CAPTURE_CLEANUP:","PRODUCT_CAPTURE_SCOPE:")):
             invalid=True
     return safe,invalid
 
 def verified(safe,invalid):
     if invalid:return False
-    expected=[]
+    expected=[SCOPE]
     for stage in STAGES:
         expected.append("PRODUCT_CAPTURE:"+stage+":BEGIN")
         if stage=="MEDIA":expected.extend(["DURATION","DURATION"])

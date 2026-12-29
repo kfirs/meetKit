@@ -42,7 +42,7 @@ class RunnerTest(unittest.TestCase):
             subprocess.run(["bash","-n",str(ROOT/f)],check=True)
         for text in ("GITHUB_EVENT_NAME","GITHUB_SHA","MEETKIT_APPROVED_PARENT","ip netns add","ip netns exec","verify_isolated_network","env -i","runuser","PRODUCT_UI:HOLD_TEARDOWN","build-product-package.sh","build_status=","child_status=","PIPESTATUS"):
             self.assertIn(text,outer)
-        for text in ("hw.audioInput=no","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","-no-audio","guest_rootless_setup","ui_emulator_exec -avd MeetMeKitUI","verify_ui_host_boundary","verify_ui_external_boundary","GUEST_TOPOLOGY_UNAVAILABLE","pm revoke","--fresh-disposable-emulator","--profile phone","PRODUCT_UI_CHILD:PASS"):
+        for text in ("hw.audioInput=no","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","-no-audio","guest_rootless_setup","ui_emulator_exec -avd MeetMeKitUI","verify_ui_host_boundary","verify_ui_external_boundary","GUEST_TOPOLOGY_UNAVAILABLE","pm revoke","--fresh-disposable-emulator","--profile phone","PRODUCT_UI_CHILD:SETTINGS_ONLY_PASS","--settings-only","PRODUCT_UI_SCOPE:HISTORY_NOT_TESTED","PRODUCT_UI_SCOPE:SETTINGS_ONLY_PASS"):
             self.assertIn(text,inner)
         self.assertNotRegex(inner,r"\bpm grant\b|\binstall -[rg]\b|\bulimit\s+-f|adb_local (?:root|unroot)|ip link set dev|ip -[46] (?:address|route) flush")
         build=(ROOT/"build-product-package.sh").read_text()

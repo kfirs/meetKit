@@ -69,3 +69,7 @@ Run 52573255263/job162670614023 at 96eb5e5866a7425ebb521da75c8907573ba3786c/tree
 
 
 Independent review correction: exact accepted Paused · microphone off and Microphone not observed (initial/finished) labels now use the same own status parser and terminal failure/diagnostic guard as Microphone recording, without generic status fallback. Any known, malformed, unknown or duplicate diagnostic or failure detail is HOLD on every accepted status. State, journal, AppOps and release requirements unchanged.
+
+
+## Core recorder-only qualification
+Exact run 52576557594/job162682155633 at 0f2b23d1c796d096aee39c9820fd94ff75589985 passed ACTIVE with positive own recording/AppOps/notification/journal; NOTE held on UI_FOCUS and cleanup INACTIVE. To isolate the core lifecycle, a new fresh fixture explicitly does not exercise note/highlight: required public CORE_ONLY_NOTE_NOT_EXERCISED marker, no NOTE stage or action, no scope claim for notes. Core journal strictly requires zero notes/highlights, exact original Pause/Resume break ordering and two verified AAC segments, history only 2 audio items, strict lock/wake/pause/release/resume/finish/EOF/hash/reopen proof unchanged. The previous held note journey is not resumed. No product changes.

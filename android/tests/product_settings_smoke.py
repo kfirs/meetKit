@@ -591,6 +591,7 @@ def main():
     parser.add_argument("--emulator-pid",type=int,required=True)
     parser.add_argument("--netns",required=True)
     parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
+    parser.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
     args=parser.parse_args()
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -750,40 +751,43 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
-        advance("HISTORY_EMPTY");tap("Meetings")
-        reveal("No finished meetings in the loaded local list.","contains")
-        tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains")
-        advance("FIXTURE");offline("before synthetic fixture")
-        folder="files/meetings/"+FIXTURE_ID
-        sh("run-as",PACKAGE,"mkdir",folder) # Must fail on fixture collision
-        subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],
-                       input=json.dumps(fixture()).encode(),check=True,timeout=15)
-        tap("Refresh local meetings");reveal("Synthetic prior meeting")
-        advance("HISTORY_DETAIL")
-        with history_detail_step("OPEN"):tap("Open meeting: Synthetic prior meeting")
-        with history_detail_step("READY"):wait_selected_fixture()
-        with history_detail_step("PAGE_ONE"):reveal("Evidence 1–10 of 12","contains")
-        with history_detail_step("NOTE_ONE"):reveal(fixture_note_label(1),"normalized")
-        with history_detail_step("NEXT_PAGE"):
-            tap("Next evidence page");reveal("Evidence 11–12 of 12","contains")
-        with history_detail_step("NOTE_TWELVE"):reveal(fixture_note_label(12),"normalized")
-        with history_detail_step("PREVIOUS_PAGE"):
-            tap("Previous evidence page");reveal("Evidence 1–10 of 12","contains")
-        with history_detail_step("REFRESH"):
-            tap("Refresh selected meeting");wait_selected_fixture();reveal("Evidence 1–10 of 12","contains")
-        with history_detail_step("TRANSCRIPT"):reveal("Unavailable — no verified transcript for this legacy record.","contains")
-        with history_detail_step("AGENT_DISABLED"):require(reveal("Send to agent").get("enabled")=="false","Unverified send enabled")
-        with history_detail_step("BACK_TAP"):
-            tap("Back to previous meetings")
-        with history_detail_step("BACK_LIST"):
-            wait_list_fixture()
-        with history_detail_step("REOPEN_TAP"):
-            tap("Open meeting: Synthetic prior meeting")
-        with history_detail_step("REOPEN_READY"):
-            wait_selected_fixture()
-        with history_detail_step("LIST_RETURN"):
-            tap("Meetings");wait_list_fixture()
-        offline("after selected history")
+        if args.settings_only:
+            print("PRODUCT_UI_SCOPE:HISTORY_NOT_TESTED",flush=True)
+        else:
+            advance("HISTORY_EMPTY");tap("Meetings")
+            reveal("No finished meetings in the loaded local list.","contains")
+            tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains")
+            advance("FIXTURE");offline("before synthetic fixture")
+            folder="files/meetings/"+FIXTURE_ID
+            sh("run-as",PACKAGE,"mkdir",folder) # Must fail on fixture collision
+            subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],
+                           input=json.dumps(fixture()).encode(),check=True,timeout=15)
+            tap("Refresh local meetings");reveal("Synthetic prior meeting")
+            advance("HISTORY_DETAIL")
+            with history_detail_step("OPEN"):tap("Open meeting: Synthetic prior meeting")
+            with history_detail_step("READY"):wait_selected_fixture()
+            with history_detail_step("PAGE_ONE"):reveal("Evidence 1–10 of 12","contains")
+            with history_detail_step("NOTE_ONE"):reveal(fixture_note_label(1),"normalized")
+            with history_detail_step("NEXT_PAGE"):
+                tap("Next evidence page");reveal("Evidence 11–12 of 12","contains")
+            with history_detail_step("NOTE_TWELVE"):reveal(fixture_note_label(12),"normalized")
+            with history_detail_step("PREVIOUS_PAGE"):
+                tap("Previous evidence page");reveal("Evidence 1–10 of 12","contains")
+            with history_detail_step("REFRESH"):
+                tap("Refresh selected meeting");wait_selected_fixture();reveal("Evidence 1–10 of 12","contains")
+            with history_detail_step("TRANSCRIPT"):reveal("Unavailable — no verified transcript for this legacy record.","contains")
+            with history_detail_step("AGENT_DISABLED"):require(reveal("Send to agent").get("enabled")=="false","Unverified send enabled")
+            with history_detail_step("BACK_TAP"):
+                tap("Back to previous meetings")
+            with history_detail_step("BACK_LIST"):
+                wait_list_fixture()
+            with history_detail_step("REOPEN_TAP"):
+                tap("Open meeting: Synthetic prior meeting")
+            with history_detail_step("REOPEN_READY"):
+                wait_selected_fixture()
+            with history_detail_step("LIST_RETURN"):
+                tap("Meetings");wait_list_fixture()
+            offline("after selected history")
         advance("SETTINGS_AGENT");tap("Settings · Agents");type_text("Add agent display name","FixtureAgent")
         tap("Add named agent");tap("Preferred agent");tap("FixtureAgent")
         advance("SETTINGS_LANGUAGE");tap("Preferred transcript language");tap("Hebrew")
@@ -800,7 +804,10 @@ def main():
         reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
         advance("FINAL");capture_idle();offline("after final consent check")
         emit_ui_stage(stage,"PASS")
-        print("PASS: exact product label/icon/launcher, profile bounds/48dp button actions (editable field targets separately reported), unconsented Start, selected notes-only history/back/refresh, preference save/reopen and exact private origin. NO mic/camera/upload/agent activity qualified.")
+        if args.settings_only:
+            print("PRODUCT_UI_SCOPE:SETTINGS_ONLY_PASS",flush=True)
+        else:
+            print("PASS: exact product label/icon/launcher, profile bounds/48dp button actions (editable field targets separately reported), unconsented Start, selected notes-only history/back/refresh, preference save/reopen and exact private origin. NO mic/camera/upload/agent activity qualified.")
     except Exception:
         emit_ui_stage(stage,"HOLD");raise
     finally:

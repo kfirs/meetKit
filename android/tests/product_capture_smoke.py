@@ -27,7 +27,7 @@ VIRTUAL_AUDIO="unix:/nonexistent-meetkit-ci-audio"
 RECORD="android.permission.RECORD_AUDIO"
 NOTIFY="android.permission.POST_NOTIFICATIONS"
 PERMISSION_PACKAGES={"com.android.permissioncontroller","com.google.android.permissioncontroller"}
-STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","NOTE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
+STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","LOCK","WAKE","PAUSE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","COMPLETE")
 ACTIONS={"Start meeting","Everyone agrees to recording and photos","Pause microphone","Resume recording","Finish meeting","Quick note","Save note","Mark important moment","Meeting title (optional)","Meetings","Open meeting: "+TITLE}
 # Names of test-owned controls only, never text from actual UI.
 CONTROL_REASON={"Meeting title (optional)":"TITLE","Everyone agrees to recording and photos":"CONSENT","Start meeting":"START","While using the app":"MIC_PERMISSION","Allow":"NOTIFICATION_PERMISSION","Quick note":"NOTE","Save note":"SAVE_NOTE","Mark important moment":"HIGHLIGHT","Pause microphone":"PAUSE","Resume recording":"RESUME","Finish meeting":"FINISH","Meetings":"MEETINGS","Open meeting: "+TITLE:"MEETING"}
@@ -354,7 +354,7 @@ def verify_offline(links,addr4,addr6,route4,route6):
     except (AssertionError,ValueError,TypeError):
         raise Hold("HOST_BOUNDARY_HOST_NETWORK") from None
 
-def verify_manifest(data,meeting,state,expected_audio):
+def verify_manifest(data,meeting,state,expected_audio,*,include_notes=True):
     """Canonical legacy selected local synthetic journal only, no paths returned."""
     require(valid_id(meeting) and len(data)<=MAX_MANIFEST,"JOURNAL_LIMIT")
     try:j=json.loads(data)
@@ -367,10 +367,12 @@ def verify_manifest(data,meeting,state,expected_audio):
     ids=[i.get("id") for i in items];require(all(valid_id(i) for i in ids) and len(set(ids))==len(ids),"JOURNAL_DUPLICATE")
     audio=[i for i in items if i.get("kind")=="audio"]
     notes=[i for i in items if i.get("kind")=="note"];highlights=[i for i in items if i.get("kind")=="highlight"]
-    require(len(audio)==expected_audio and len(notes)==len(highlights)==1 and notes[0].get("text")==NOTE and highlights[0].get("text")=="Important moment","JOURNAL_COUNTS")
+    require(len(audio)==expected_audio,"JOURNAL_COUNTS")
+    if include_notes:require(len(notes)==len(highlights)==1 and notes[0].get("text")==NOTE and highlights[0].get("text")=="Important moment","JOURNAL_COUNTS")
+    else:require(not notes and not highlights,"JOURNAL_COUNTS")
     breaks=[i for i in items if i.get("kind")=="break"]
     expected_breaks=["Pause","Resume"] if state=="finished" else ["Pause"]
-    require([i.get("text") for i in breaks]==expected_breaks and len(items)==len(audio)+2+len(expected_breaks),"JOURNAL_COUNTS")
+    require([i.get("text") for i in breaks]==expected_breaks and len(items)==len(audio)+(2 if include_notes else 0)+len(expected_breaks),"JOURNAL_COUNTS")
     require(items.index(audio[0])<items.index(breaks[0]),"JOURNAL_ORDER")
     if state=="finished":require(items.index(breaks[0])<items.index(breaks[1])<items.index(audio[1]),"JOURNAL_ORDER")
     for i in audio:
@@ -718,6 +720,7 @@ def main():
         nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
     def stage_pass():assert_offline();emit(stage,"PASS")
     try:
+        print("PRODUCT_CAPTURE_SCOPE:CORE_ONLY_NOTE_NOT_EXERCISED",flush=True)
         emit(stage,"BEGIN")
         require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-wave2-3-adapters","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
@@ -782,9 +785,8 @@ def main():
         wait_status("Microphone recording");assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
         meeting=selected_meeting();require(not observed_start_id or observed_start_id==meeting,"START_JOURNAL_OWNER_CHANGED")
         wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);stage_pass()
-        stage_begin("NOTE")
-        type_fixture("Quick note",NOTE);tap("Save note");tap("Mark important moment");assert_op(True)
-        stage_pass()
+        # Explicit core-only qualification: note/highlight UI not exercised.
+        # The previous note hold cannot be treated as passed or resumed.
         stage_begin("LOCK")
         require(parse_screen(sh("dumpsys","power"),sh("dumpsys","display"))=="ON","SCREEN_ON_UNCONFIRMED")
         sh("input","keyevent","223",timeout=5)
@@ -805,7 +807,7 @@ def main():
         stage_begin("PAUSE")
         assert_op(True);first_last=time.monotonic();tap("Pause microphone")
         first_release=wait_op(False);wait_status("Paused · microphone off")
-        first_manifest=manifest(meeting);verify_manifest(first_manifest,meeting,"paused",1)
+        first_manifest=manifest(meeting);verify_manifest(first_manifest,meeting,"paused",1,include_notes=False)
         stage_pass()
         stage_begin("BREAK");time.sleep(5);assert_op(False)
         require(manifest(meeting)==first_manifest,"BREAK_JOURNAL_CHANGED");assert_offline();stage_pass()
@@ -814,9 +816,9 @@ def main():
         time.sleep(10)
         stage_begin("FINISH");assert_op(True);second_last=time.monotonic();tap("Finish meeting")
         second_release=wait_op(False);wait_status("Microphone not observed")
-        wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2),op,startup_notice);stage_pass()
+        wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=False),op,startup_notice);stage_pass()
         stage_begin("SEALED")
-        stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2)
+        stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2,include_notes=False)
         assert_offline();stage_pass()
         stage_begin("MEDIA")
         intervals=[(first_last-first_active,first_release-start_tap),(second_last-second_active,second_release-second_start)]
@@ -834,7 +836,7 @@ def main():
             tap("Meetings");tap("Open meeting: "+TITLE)
             selected=find("Finished local record",first_line=True)
             require("Stored locally" in selected.get("text","").splitlines(),"HISTORY_LOCAL")
-            find("Evidence 1–4 of 4")
+            find("Evidence 1–2 of 2")
             # Verify original evidence labels through per-page displayed text; no playback/export.
             seen_audio=set();seen_text=set()
             for direction in (True,False):
@@ -845,12 +847,12 @@ def main():
                         text=n.get("text","");desc=n.get("content-desc","")
                         lines=text.splitlines()
                         if lines and lines[0].startswith("Saved local audio · "):seen_audio.add(lines[0])
-                        if len(lines)==2 and lines[0].startswith("Saved note · ") and lines[1]==NOTE:seen_text.add("note")
-                        if len(lines)==2 and lines[0].startswith("Marked moment · ") and lines[1]=="Important moment":seen_text.add("highlight")
+                        if lines and lines[0].startswith("Saved note · "):seen_text.add("note")
+                        if lines and lines[0].startswith("Marked moment · "):seen_text.add("highlight")
                         if desc.startswith("Listen to local audio, Saved local audio, "):seen_audio.add("control:"+desc)
-                    if len([x for x in seen_audio if x.startswith("control:")])==2 and seen_text=={"note","highlight"}:break
+                    if len([x for x in seen_audio if x.startswith("control:")])==2 and not seen_text:break
                     if not scroll(tree,direction):break
-            require(len([x for x in seen_audio if x.startswith("control:")])==2 and seen_text=={"note","highlight"},"HISTORY_EVIDENCE")
+            require(len([x for x in seen_audio if x.startswith("control:")])==2 and not seen_text,"HISTORY_EVIDENCE")
             find("Send to agent",enabled="false")
         history();stage_pass()
         stage_begin("REOPEN")

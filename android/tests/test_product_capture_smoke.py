@@ -274,6 +274,18 @@ class ProductCaptureHostTests(unittest.TestCase):
   for state,count in [("paused",1),("finished",2)]:
    j=journal(state);self.assertEqual(len(verify_manifest(manifest(j),ident(98),state,count)),count)
   self.assertFalse(valid_id("../../../other"))
+ def test_core_only_manifest_excludes_notes_and_highlights(self):
+  for state,count in (("paused",1),("finished",2)):
+   j=journal(state)
+   with self.assertRaises(Hold):verify_manifest(manifest(j),ident(98),state,count,include_notes=False)
+   j["items"]=[i for i in j["items"] if i["kind"] not in {"note","highlight"}]
+   self.assertEqual(len(verify_manifest(manifest(j),ident(98),state,count,include_notes=False)),count)
+   with self.assertRaises(Hold):verify_manifest(manifest(j),ident(98),state,count)
+  from pathlib import Path
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  self.assertIn("PRODUCT_CAPTURE_SCOPE:CORE_ONLY_NOTE_NOT_EXERCISED",source)
+  self.assertNotIn('stage_begin("NOTE")',source)
+  self.assertNotIn('type_fixture("Quick note",NOTE)',source)
  def test_journal_guards(self):
   for change in [lambda j:j.update({"meeting_id":ident(99)}),lambda j:j.update({"automatic_upload":True}),lambda j:j.update({"open_segment":{}}),lambda j:j.update({"token_key":"invalid"}),lambda j:j.update({"recovery_required":True}),lambda j:j["items"][2].update({"filename":"../other.m4a"}),lambda j:j["items"][2].update({"size_bytes":2**30}),lambda j:j["items"][3].update({"text":"Resume"}),lambda j:j["items"].append(j["items"][0]),lambda j:j["items"].reverse()]:
    j=journal();change(j)

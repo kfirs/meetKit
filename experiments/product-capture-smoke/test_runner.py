@@ -10,7 +10,7 @@ spec=importlib.util.spec_from_file_location("receipt_filter",ROOT/"receipt_filte
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 
 def passing():
-    lines=[]
+    lines=[r.SCOPE]
     for stage in r.STAGES:
         lines.append(f"PRODUCT_CAPTURE:{stage}:BEGIN")
         if stage=="MEDIA":lines.extend(["PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:10240","PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:12288"])
@@ -23,7 +23,7 @@ class CaptureRunnerTest(unittest.TestCase):
         good=passing()
         safe,bad=r.collect("\n".join(["private unrecognized content",*good,"ignored UI dump"]))
         self.assertEqual(safe,good);self.assertFalse(bad);self.assertTrue(r.verified(safe,bad))
-        for lines in (good[:-1],good+["PRODUCT_CAPTURE_CLEANUP:UNKNOWN"],[x for x in good if "SEGMENT_MS:10240" not in x],
+        for lines in (good[1:],good+[r.SCOPE],good+["PRODUCT_CAPTURE:NOTE:PASS"],good[:-1],good+["PRODUCT_CAPTURE_CLEANUP:UNKNOWN"],[x for x in good if "SEGMENT_MS:10240" not in x],
                       [x.replace("SEGMENT_MS:10240","SEGMENT_MS:180001") for x in good],good+["PRODUCT_CAPTURE:BAD:PASS"],
                       [x.replace("ACTIVE:PASS","ACTIVE:HOLD") for x in good],good+["PRODUCT_CAPTURE_HOLD:LOCK:UNKNOWN"]):
             with self.subTest(lines=lines[-3:]):
@@ -146,7 +146,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","96eb5e5866a7425ebb521da75c8907573ba3786c")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","0f2b23d1c796d096aee39c9820fd94ff75589985")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)
