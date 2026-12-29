@@ -1,0 +1,30 @@
+# Exact independently reviewed dedicated branch one-shot only.
+# Bind final reviewed source and affirmative independent diagnostic receipt.
+name: One-shot MeetMeKit synthetic camera-provider and virtual-null-audio capture
+on:
+  push:
+    branches: [codex/meetmekit-camera-provider-qualification]
+    paths: ['.github/workflows/meetmekit-camera-provider-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-camera-provider-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-product-virtual-capture:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-camera-provider-qualification' && github.event.before == '7bc1afe158ccdf7392cbcf6c7312c0044101f085'
+    env:
+      MEETKIT_CAPTURE_APPROVED_PARENT: 7bc1afe158ccdf7392cbcf6c7312c0044101f085
+      MEETKIT_CAPTURE_LAB_RUN_ID: 52578727686
+      MEETKIT_CAPTURE_LAB_SHA: 9284f29d1524a78cf42a129dd71727654f7553e2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Actual product isolated synthetic capture
+        shell: bash
+        run: bash experiments/product-camera-provider-smoke/ci-product-capture-once.sh

@@ -56,10 +56,38 @@ final class MeetingStore {
         if(!open.getString("id").equals(item.getString("id")))throw new IOException("Segment journal mismatch");
         appendUnique(j,item);j.remove("open_segment");save(c,j);
     }
-    /** Camera grant and seal exclusion are durable and keyed to one exact output. */
-    static synchronized void openPhoto(Context c,String meeting,String photo)throws Exception{
-        JSONObject j=load(c,meeting);if(!"recording".equals(j.optString("state"))||j.has("open_photo")||!validId(photo))throw new IOException("Photo unavailable");
-        j.put("open_photo",new JSONObject().put("id",photo).put("opened_at",now()).put("filename",photo+".jpg"));save(c,j);
+    /** Never reuse a request code, including across Activity recreation. */
+    private static final int CAMERA_REQUEST_FIRST=0x4000,CAMERA_REQUEST_LAST=0x7fff;
+    static boolean cameraRequest(int request){return request>=CAMERA_REQUEST_FIRST&&request<=CAMERA_REQUEST_LAST;}
+    private static int allocateCameraRequest(Context c)throws IOException{
+        android.content.SharedPreferences prefs=c.getSharedPreferences("state",0);
+        int request;
+        try{request=Integer.parseInt(prefs.getString("next_camera_request",Integer.toString(CAMERA_REQUEST_FIRST)));}catch(Exception invalid){throw new IOException("Camera request counter invalid");}
+        if(!cameraRequest(request)||!prefs.edit().putString("next_camera_request",Integer.toString(request+1)).commit())throw new IOException("Camera request unavailable");
+        return request;
+    }
+    /** Persist the exact request BEFORE any external grant; never expose the final JPEG inode. */
+    static int openPhoto(Context c,String meeting,String photo)throws Exception{
+        File cameraRoot=LegacyCameraAdmission.trustedMeetingRoot(c.getFilesDir());
+        CanonicalPhotoStaging.admit(cameraRoot,File::getUsableSpace);
+        synchronized(MeetingStore.class){
+        JSONObject j=load(c,meeting);
+        if(!meeting.equals(active(c))||!j.optBoolean("consent")||!"recording".equals(j.optString("state"))||j.has("open_photo")||!validId(photo))throw new IOException("Photo unavailable");
+        File stage=CanonicalPhotoStaging.stage(cameraRoot,meeting,photo),target=LegacyCameraAdmission.target(cameraRoot,meeting,photo);
+        if(stage.exists()||target.exists())throw new IOException("Photo already exists");
+        int request=allocateCameraRequest(c);
+        JSONArray retained=j.optJSONArray("retained_camera_sources");if(retained==null)retained=new JSONArray();
+        retained.put(new JSONObject().put("id",photo).put("retention","unverified camera source; no cleanup proof"));
+        j.put("retained_camera_sources",retained);
+        j.put("open_photo",new JSONObject().put("id",photo).put("opened_at",now()).put("filename",photo+".jpg").put("request",request).put("stage_version",1));
+        // Source descriptors can outlive any callback; keep this meeting local until
+        // an explicit, separately qualified retention/deletion policy exists.
+        if(!j.has("camera_original_upload_opt_in"))j.put("camera_original_upload_opt_in",j.optBoolean("automatic_upload"));
+        j.put("automatic_upload",false).put("recovery_required",true).put("delivery","local (camera source retained)");
+        save(c,j);
+        if(!stage.createNewFile())throw new IOException("Camera stage not created");
+        return request;
+        }
     }
     static synchronized boolean photoOpen(Context c,String meeting,String photo)throws Exception{
         JSONObject open=load(c,meeting).optJSONObject("open_photo");return open!=null&&photo.equals(open.optString("id"));
@@ -70,23 +98,67 @@ final class MeetingStore {
     private static JSONObject requirePhoto(JSONObject j,String photo)throws Exception{
         JSONObject open=j.optJSONObject("open_photo");if(open==null||!photo.equals(open.optString("id")))throw new IOException("Stale photo result");return open;
     }
-    static synchronized void closePhoto(Context c,String meeting,String photo,JSONObject item)throws Exception{
-        JSONObject j=load(c,meeting);requirePhoto(j,photo);
-        if("finished".equals(j.optString("state"))||!photo.equals(item.getString("id"))||!"photo".equals(item.getString("kind"))||!(photo+".jpg").equals(item.getString("filename")))throw new IOException("Photo result mismatch");
-        appendUnique(j,item);j.remove("open_photo");save(c,j);
+    private static void requirePhotoRequest(JSONObject open,int request)throws Exception{
+        if(!cameraRequest(request)||open.optInt("stage_version")!=1||open.optInt("request")!=request)throw new IOException("Stale or legacy camera output");
     }
-    static synchronized void cancelPhoto(Context c,String meeting,String photo,boolean uncertain)throws Exception{
-        JSONObject j=load(c,meeting);requirePhoto(j,photo);if("finished".equals(j.optString("state")))throw new IOException("Meeting sealed");
-        File file=asset(c,meeting,photo+".jpg");
-        // Nonempty uncommitted data or manual recovery is retained but cannot be
-        // silently omitted by an automatically uploaded manifest.
-        if(uncertain||file.length()>0){j.put("automatic_upload",false).put("recovery_required",true);j.put("delivery","local (photo recovery)");}
-        else if(file.isFile())file.delete();
+    static synchronized File cameraStage(Context c,String meeting,String photo)throws Exception{
+        if(!meeting.equals(active(c)))throw new IOException("Inactive camera");
+        JSONObject j=load(c,meeting),open=requirePhoto(j,photo);
+        requirePhotoRequest(open,open.optInt("request"));
+        File f=CanonicalPhotoStaging.stage(LegacyCameraAdmission.trustedMeetingRoot(c.getFilesDir()),meeting,photo);
+        if(!f.isFile())throw new IOException("Missing camera source");
+        return f;
+    }
+    static synchronized boolean photoLaunchReady(Context c,String meeting,String photo,int request)throws Exception{
+        JSONObject j=load(c,meeting),open=requirePhoto(j,photo);requirePhotoRequest(open,request);
+        return meeting.equals(active(c))&&j.optBoolean("consent")&&"recording".equals(j.optString("state"))
+            &&cameraStage(c,meeting,photo).length()==0;
+    }
+    /** Copy only to a fresh private file, verify actual JPEG, then atomically publish metadata.
+     * The external source inode is NEVER deleted, even after an exact successful copy. */
+    interface PhotoValidator { void validate(File source)throws Exception; }
+    static void closePhoto(Context c,String meeting,String photo,int request,PhotoValidator validator)throws Exception{
+        File source,target,temp;
+        synchronized(MeetingStore.class){
+            JSONObject j=load(c,meeting),open=requirePhoto(j,photo);requirePhotoRequest(open,request);
+            if(!meeting.equals(active(c))||"finished".equals(j.optString("state")))throw new IOException("Camera result unavailable");
+            source=cameraStage(c,meeting,photo);target=LegacyCameraAdmission.target(LegacyCameraAdmission.trustedMeetingRoot(c.getFilesDir()),meeting,photo);
+            temp=new File(target.getParentFile(),photo+".snapshot.tmp");
+            if(!CanonicalPhotoStaging.safe(temp)||!CanonicalPhotoStaging.safe(target)||target.exists()||!temp.createNewFile())throw new IOException("Camera snapshot not new");
+        }
+        // No global store lock during large reads, hashing or bitmap decode.
+        CanonicalPhotoStaging.copyExact(source,temp);
+        validator.validate(temp);
+        JSONObject item=media(photo,"photo",temp,now()).put("filename",target.getName());
+        synchronized(MeetingStore.class){
+            JSONObject j=load(c,meeting),open=requirePhoto(j,photo);requirePhotoRequest(open,request);
+            if(!meeting.equals(active(c))||"finished".equals(j.optString("state"))||target.exists())throw new IOException("Camera result stale");
+            // Both names are app-private; neither was ever granted to an external camera.
+            java.nio.file.Files.move(temp.toPath(),target.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            appendUnique(j,item);j.remove("open_photo");save(c,j);
+        }
+    }
+    static synchronized void cancelPhoto(Context c,String meeting,String photo,int request)throws Exception{
+        JSONObject j=load(c,meeting),open=requirePhoto(j,photo);requirePhotoRequest(open,request);
+        retainUncertainPhoto(c,j);
+    }
+    private static void retainUncertainPhoto(Context c,JSONObject j)throws Exception {
+        if("finished".equals(j.optString("state")))throw new IOException("Meeting sealed");
+        // Even empty old .jpg or new staging output may have an open external writer.
+        // No cancellation, recovery, or callback is descriptor-closure proof.
+        if(!j.has("camera_original_upload_opt_in"))j.put("camera_original_upload_opt_in",j.optBoolean("automatic_upload"));
+        JSONObject open=j.getJSONObject("open_photo");
+        if(open.optInt("stage_version")!=1){
+            JSONArray retained=j.optJSONArray("retained_camera_sources");if(retained==null)retained=new JSONArray();
+            retained.put(new JSONObject().put("id",open.getString("id")).put("legacy_output",true).put("retention","unverified legacy camera source; no cleanup proof"));
+            j.put("retained_camera_sources",retained);
+        }
+        j.put("automatic_upload",false).put("recovery_required",true).put("delivery","local (photo recovery)");
         j.remove("open_photo");save(c,j);
     }
     static synchronized void resolvePhotoAfterPause(Context c,String meeting,String photo)throws Exception{
-        JSONObject j=load(c,meeting);if(!"paused".equals(j.optString("state")))throw new IOException("Pause microphone before resolving photo");
-        cancelPhoto(c,meeting,photo,true);
+        JSONObject j=load(c,meeting);requirePhoto(j,photo);if(!"paused".equals(j.optString("state")))throw new IOException("Pause microphone before resolving photo");
+        retainUncertainPhoto(c,j);
     }
     /** Atomically reserve sealing; camera can no longer open after this decision. */
     static synchronized boolean beginFinishing(Context c,String id)throws Exception{
@@ -168,8 +240,14 @@ final class MeetingStore {
         out.sort((a,b)->b.optString("started_at").compareTo(a.optString("started_at")));return out;
     }
     static List<JSONObject> list(Context c){return recent(c,Integer.MAX_VALUE);}
-    static List<File> localMedia(Context c,String id){
-        List<File> files=new ArrayList<>();File[] found=dir(c,id).listFiles();if(found!=null)for(File f:found)if(f.isFile()&&validAsset(f.getName())&&f.length()>0)files.add(f);
+    static List<File> localMedia(Context c,String id)throws Exception{
+        // Old pending/recovered camera JPEGs are still potentially externally writable.
+        // Never silently present or export them as a stable local asset.
+        JSONObject j=load(c,id);Set<String> uncertain=new HashSet<>();
+        JSONObject open=j.optJSONObject("open_photo");if(open!=null&&open.optInt("stage_version")!=1&&validId(open.optString("id")))uncertain.add(open.getString("id")+".jpg");
+        JSONArray retained=j.optJSONArray("retained_camera_sources");
+        if(retained!=null)for(int i=0;i<retained.length();i++){JSONObject entry=retained.getJSONObject(i);if(entry.optBoolean("legacy_output")&&validId(entry.optString("id")))uncertain.add(entry.getString("id")+".jpg");}
+        List<File> files=new ArrayList<>();File[] found=dir(c,id).listFiles();if(found!=null)for(File f:found)if(f.isFile()&&validAsset(f.getName())&&!uncertain.contains(f.getName())&&f.length()>0)files.add(f);
         files.sort(Comparator.comparingLong(File::lastModified).thenComparing(File::getName));return files;
     }
     static Set<String> committedNames(JSONObject m)throws Exception{
@@ -180,7 +258,8 @@ final class MeetingStore {
         JSONObject m=load(c,id);if(!"finished".equals(m.optString("state")))throw new IOException("Finish locally before export");
         Set<String> known=committedNames(m);JSONArray raw=new JSONArray();List<File> files=localMedia(c,id);
         for(File f:files)if(!known.contains(f.getName()))raw.put(new JSONObject().put("filename",f.getName()).put("status","unverified partial/media not committed").put("size_bytes",f.length()));
-        JSONObject export=manifest(m).put("unverified_local_media",raw).put("recovery_required",m.optBoolean("recovery_required"));
+        JSONArray retained=m.optJSONArray("retained_camera_sources");int retainedCount=retained==null?0:retained.length();JSONObject pending=m.optJSONObject("open_photo");if(pending!=null&&pending.optInt("stage_version")!=1)retainedCount++;
+        JSONObject export=manifest(m);if(retainedCount>0)export.put("retained_unverified_camera_source_count",retainedCount);export.put("unverified_local_media",raw).put("recovery_required",m.optBoolean("recovery_required"));
         try(ZipOutputStream z=new ZipOutputStream(out)){
             z.putNextEntry(new ZipEntry("meeting.json"));z.write(export.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));z.closeEntry();
             byte[] buf=new byte[16384];for(File f:files){z.putNextEntry(new ZipEntry(f.getName()));try(InputStream in=new FileInputStream(f)){int n;while((n=in.read(buf))!=-1)z.write(buf,0,n);}z.closeEntry();}

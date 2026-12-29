@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
     private LivingCaptureOrb captureOrb;private FrameLayout orbFrame;private LinearLayout hero,heroCopy,captureFooter;private TextView elapsedValue,elapsedCaption,evidenceChips;private final MeetingElapsedDisplay elapsedDisplay=new MeetingElapsedDisplay();private ScrollView scroll;private Button captureNav,meetingsNav,agentsNav;private int tab=0;private String historySignature="";
     private static final int BG=0xff0f0e15, SURFACE=0xff252230, INK=0xfff8f1ea, MUTED=0xffd7cedf, AMBER=0xffffa24e;
     private EditText title,endpoint,token,note;private CheckBox consent,share;private Button start,pause,photo,mark,saveNote,finish,saveConfig,retry,history,review,resolvePhoto;
-    private String pendingMeeting,pendingPhoto,exportMeeting;
+    private String pendingMeeting,pendingPhoto,exportMeeting;private int pendingPhotoRequest;private long cameraForegroundEpoch;
     private LegacyStartGesture startGesture;private LegacyStartGesture.Tap pendingStartTap;private boolean captureForeground;
     private String finishRequestId="",finishFeedback="";private long finishRequestAt;private boolean finishAwaiting,finishTerminal,finishFeedbackHiddenForStart;
     private boolean visible,refreshing;private String activeId="",activeState="",activePhotoId="";private long lastCommand=0;
@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
     private LocalPlaybackSession localPlayback; // main thread only
 
     @Override public void onCreate(Bundle b){super.onCreate(b);
-        if(b!=null){pendingMeeting=b.getString("pendingMeeting");pendingPhoto=b.getString("pendingPhoto");exportMeeting=b.getString("exportMeeting");finishRequestId=b.getString("finishRequestId","");finishRequestAt=b.getLong("finishRequestAt");finishFeedback=b.getString("finishFeedback","");finishAwaiting=b.getBoolean("finishAwaiting");finishTerminal=b.getBoolean("finishTerminal");finishFeedbackHiddenForStart=b.getBoolean("finishFeedbackHiddenForStart");}
+        if(b!=null){pendingMeeting=b.getString("pendingMeeting");pendingPhoto=b.getString("pendingPhoto");pendingPhotoRequest=b.getInt("pendingPhotoRequest",0);exportMeeting=b.getString("exportMeeting");finishRequestId=b.getString("finishRequestId","");finishRequestAt=b.getLong("finishRequestAt");finishFeedback=b.getString("finishFeedback","");finishAwaiting=b.getBoolean("finishAwaiting");finishTerminal=b.getBoolean("finishTerminal");finishFeedbackHiddenForStart=b.getBoolean("finishFeedbackHiddenForStart");}
         scroll=new ScrollView(this);scroll.setFillViewport(true);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(4),dp(16),dp(16));root.setBackgroundColor(BG);root.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);scroll.addView(root);
         LinearLayout shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);shell.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);
@@ -138,10 +138,10 @@ public class MainActivity extends Activity {
     }
     @Override protected void onStart(){super.onStart();visible=true;verifiedOrigin="";verifiedKey="";invalidateUploadConsent();handler.post(tick);RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
     @Override protected void onResume(){super.onResume();captureForeground=true;}
-    @Override protected void onPause(){captureForeground=false;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();super.onPause();}
+    @Override protected void onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();super.onPause();}
     @Override protected void onStop(){super.onStop();visible=false;captureOrb.stop();historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}
     @Override protected void onDestroy(){stopSelectedMedia();super.onDestroy();}
-    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putString("exportMeeting",exportMeeting);b.putString("finishRequestId",finishRequestId);b.putLong("finishRequestAt",finishRequestAt);b.putString("finishFeedback",finishFeedback);b.putBoolean("finishAwaiting",finishAwaiting);b.putBoolean("finishTerminal",finishTerminal);b.putBoolean("finishFeedbackHiddenForStart",finishFeedbackHiddenForStart);}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putInt("pendingPhotoRequest",pendingPhotoRequest);b.putString("exportMeeting",exportMeeting);b.putString("finishRequestId",finishRequestId);b.putLong("finishRequestAt",finishRequestAt);b.putString("finishFeedback",finishFeedback);b.putBoolean("finishAwaiting",finishAwaiting);b.putBoolean("finishTerminal",finishTerminal);b.putBoolean("finishFeedbackHiddenForStart",finishFeedbackHiddenForStart);}
     private final Runnable tick=new Runnable(){public void run(){if(visible){refresh();handler.postDelayed(this,800);}}};
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable card(int fill,int border){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(16));d.setStroke(dp(1),border);return d;}
@@ -156,7 +156,7 @@ public class MainActivity extends Activity {
     private void showTab(int requested,boolean refreshNow){
         if(requested!=0&&LivingProductState.mustShowCapture(!activeId.isEmpty(),CaptureService.running,CaptureService.launchPending))requested=0;
         if((requested!=1||refreshNow)&&!selectedMeeting.isEmpty())closeSelectedMeeting();
-        historyFocus.advance();tab=requested;capturePanel.setVisibility(tab==0?View.VISIBLE:View.GONE);meetingsPanel.setVisibility(tab==1?View.VISIBLE:View.GONE);agentsPanel.setVisibility(tab==2?View.VISIBLE:View.GONE);
+        historyFocus.advance();if(tab!=requested)cameraForegroundEpoch++;tab=requested;capturePanel.setVisibility(tab==0?View.VISIBLE:View.GONE);meetingsPanel.setVisibility(tab==1?View.VISIBLE:View.GONE);agentsPanel.setVisibility(tab==2?View.VISIBLE:View.GONE);
         captureNav.setSelected(tab==0);meetingsNav.setSelected(tab==1);agentsNav.setSelected(tab==2);
         captureNav.setContentDescription("Capture"+(tab==0?", selected":""));meetingsNav.setContentDescription("Meetings"+(tab==1?", selected":""));agentsNav.setContentDescription("Settings, Agents"+(tab==2?", selected":""));
         if(tab==1&&refreshNow)requestHistory();
@@ -404,7 +404,7 @@ public class MainActivity extends Activity {
             handler.post(()->{
                 refreshing=false;if(isDestroyed()||!visible)return;
                 activeId=rid;activeState=rs;activePhotoId=rp;
-                if(pendingPhoto!=null&&(!pendingPhoto.equals(rp)||!rid.equals(pendingMeeting))){pendingPhoto=null;pendingMeeting=null;}
+                if(pendingPhoto!=null&&(!pendingPhoto.equals(rp)||!rid.equals(pendingMeeting))){pendingPhoto=null;pendingMeeting=null;pendingPhotoRequest=0;}
                 // A new, exact, admitted recorder supersedes old Finish feedback. Dispatch alone does not.
                 if(!finishRequestId.isEmpty()&&!finishRequestId.equals(rid)&&"recording".equals(rs)&&good&&CaptureService.running&&!CaptureService.inputUnconfirmed&&rid.equals(CaptureService.microphoneMeeting)){
                     finishRequestId="";finishRequestAt=0;finishAwaiting=false;finishTerminal=false;finishFeedbackHiddenForStart=false;showFinishFeedback("");
@@ -503,7 +503,7 @@ public class MainActivity extends Activity {
     private void command(String action){command(action,activeId);}
     private void command(String action,String id){command(action,id,null);}
     private void command(String action,String id,LegacyStartGesture.Tap originalTap){
-        if(!MeetingStore.validId(id)||!visible)return;lastCommand=SystemClock.elapsedRealtime();controls(true,CaptureService.running,activeState,false);
+        if(!MeetingStore.validId(id)||!visible)return;cameraForegroundEpoch++;lastCommand=SystemClock.elapsedRealtime();controls(true,CaptureService.running,activeState,false);
         Intent i=new Intent(this,CaptureService.class).setAction(action).putExtra("meeting",id);
         if("pause".equals(action)||"finish".equals(action))i.putExtra("generation",CaptureService.commandGeneration);
         if("start".equals(action)||"resume".equals(action)){
@@ -536,15 +536,53 @@ public class MainActivity extends Activity {
     }
     private void retryDeliveries(){perform(()->{for(JSONObject m:MeetingStore.list(this))if(m.optString("delivery").startsWith("blocked")&&m.optBoolean("automatic_upload")&&"finished".equals(m.optString("state"))&&!m.optBoolean("recovery_required")){String id=m.getString("meeting_id");UploadJob.retryBlocked(this,id);}UploadJob.reconcile(this);},()->toast("Retry scheduled when connected."),"Could not schedule retries.");}
     private void camera(){
-        final String meeting=activeId,id=MeetingStore.id();perform(()->{
-            MeetingStore.openPhoto(this,meeting,id);
-            try{File f=MeetingStore.asset(this,meeting,id+".jpg");if(!f.createNewFile())throw new IOException();}
-            catch(Exception e){MeetingStore.cancelPhoto(this,meeting,id,false);throw e;}
+        final String meeting=activeId,generation=CaptureService.commandGeneration;final long epoch=cameraForegroundEpoch;
+        new AlertDialog.Builder(this).setTitle("Take photo and keep meeting local?")
+            .setMessage("The camera source is retained privately until safe cleanup is available. Taking a photo disables automatic upload for this meeting. Your saved photo is a separate copy.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Take photo (local only)",(d,w)->{
+                awaitPhotoOwnerFocus(meeting,generation,epoch,SystemClock.elapsedRealtime()+750);
+            }).show();
+    }
+    private void awaitPhotoOwnerFocus(String meeting,String generation,long epoch,long deadline){
+        if(!visible||!captureForeground||isDestroyed()||tab!=0||epoch!=cameraForegroundEpoch||
+                !meeting.equals(activeId)||!"recording".equals(activeState)||!generation.equals(CaptureService.commandGeneration)||
+                !meeting.equals(CaptureService.microphoneMeeting)||!meeting.equals(CaptureService.notificationMeeting)||
+                !CaptureService.running||CaptureService.busy||CaptureService.inputUnconfirmed||CaptureService.launchPending||
+                finishAwaiting||!CaptureService.failure.isEmpty()||CaptureService.failureReason!=CaptureDiagnostic.Code.NONE)return;
+        if(hasWindowFocus()){
+            if(photo.isEnabled()&&SystemClock.elapsedRealtime()<=deadline)launchCamera(meeting);
+            return;
+        }
+        // Native confirmation's own dismissal may return focus one event later.
+        // Only observe; no tap, no grant, no admission until positive owner focus.
+        if(SystemClock.elapsedRealtime()<deadline)handler.postDelayed(()->awaitPhotoOwnerFocus(meeting,generation,epoch,deadline),40);
+    }
+    private boolean photoLaunchCurrent(String meeting,String generation,long epoch,String photoId,boolean durable){
+        boolean conflict=pendingPhoto!=null||!activePhotoId.isEmpty()&&!photoId.equals(activePhotoId);
+        return LegacyCameraAdmission.eligible(meeting,generation,epoch,activeId,activeState,
+                CaptureService.microphoneMeeting,CaptureService.notificationMeeting,CaptureService.commandGeneration,cameraForegroundEpoch,
+                visible&&captureForeground&&!isDestroyed()&&hasWindowFocus(),tab==0,CaptureService.running,
+                CaptureService.busy||CaptureService.launchPending||CaptureService.inputUnconfirmed||finishAwaiting||!CaptureService.failure.isEmpty()||CaptureService.failureReason!=CaptureDiagnostic.Code.NONE,
+                durable,conflict);
+    }
+    private void launchCamera(String meeting){
+        final String id=MeetingStore.id(),generation=CaptureService.commandGeneration;
+        final long epoch=cameraForegroundEpoch;final int[] request={0};final boolean[] durable={false};
+        if(!visible||!captureForeground||isDestroyed()||tab!=0||!meeting.equals(activeId)||!"recording".equals(activeState)||!MeetingStore.validId(generation))return;
+        perform(()->{
+            request[0]=MeetingStore.openPhoto(this,meeting,id);
+            durable[0]=MeetingStore.photoLaunchReady(this,meeting,id,request[0]);
+            if(!durable[0])throw new IOException("Camera request stale");
         },()->{
-            try{pendingMeeting=meeting;pendingPhoto=id;activePhotoId=id;Uri uri=photoUri(meeting,id);
-                Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,uri);i.setClipData(ClipData.newRawUri("Meeting photo",uri));i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(i,10);
-            }catch(Exception e){pendingMeeting=null;pendingPhoto=null;revokeUriPermission(photoUri(meeting,id),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);IO.execute(()->{try{MeetingStore.cancelPhoto(this,meeting,id,false);}catch(Exception ignored){}});toast("Camera unavailable; audio continues.");}
-        },"Camera unavailable; audio continues.");
+            // This runs on the app main looper immediately before granting/launching.
+            // A Pause/Finish or new recorder generation invalidates the admission,
+            // as does any onPause/onResume epoch; keep the journal locally recoverable.
+            if(!photoLaunchCurrent(meeting,generation,epoch,id,durable[0]))return;
+            try{pendingMeeting=meeting;pendingPhoto=id;pendingPhotoRequest=request[0];activePhotoId=id;Uri uri=photoUri(meeting,id);
+                Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,uri);i.setClipData(ClipData.newRawUri("Meeting photo",uri));i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(i,request[0]);
+            }catch(Exception e){pendingMeeting=null;pendingPhoto=null;pendingPhotoRequest=0;revokeUriPermission(photoUri(meeting,id),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);IO.execute(()->{try{MeetingStore.cancelPhoto(this,meeting,id,request[0]);}catch(Exception ignored){}});toast("Camera unavailable. Source retained locally; no automatic upload.");}
+        },"Camera unavailable. Pause to resolve any pending photo.",
+           ()->photoLaunchCurrent(meeting,generation,epoch,id,durable[0]),()->{});
     }
     private static Uri photoUri(String meeting,String photo){return Uri.parse("content://com.inpersonmeetkit.app.photos/"+meeting+"/"+photo);}
     private void resolvePendingPhoto(){
@@ -554,26 +592,19 @@ public class MainActivity extends Activity {
             .setMessage("Close the camera first. If its result was lost, keep any raw bytes locally. This meeting will not be automatically uploaded. A late camera result cannot attach after recovery.")
             .setNegativeButton("Cancel",null).setPositiveButton("Keep local only",(d,w)->{
                 revokeUriPermission(photoUri(meeting,id),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                if(id.equals(pendingPhoto)){pendingPhoto=null;pendingMeeting=null;}
+                if(id.equals(pendingPhoto)){pendingPhoto=null;pendingMeeting=null;pendingPhotoRequest=0;}
                 perform(()->MeetingStore.resolvePhotoAfterPause(this,meeting,id),()->toast("Unverified photo retained locally. Automatic upload disabled."),"Photo changed; refresh the meeting.");
             }).show();
     }
-    @Override protected void onActivityResult(int r,int result,Intent data){super.onActivityResult(r,result,data);if(r==10&&pendingPhoto!=null){
-        final String mid=pendingMeeting,pid=pendingPhoto;pendingMeeting=null;pendingPhoto=null;
+    @Override protected void onActivityResult(int r,int result,Intent data){super.onActivityResult(r,result,data);if(MeetingStore.cameraRequest(r)&&r==pendingPhotoRequest&&pendingPhoto!=null){
+        final String mid=pendingMeeting,pid=pendingPhoto;pendingMeeting=null;pendingPhoto=null;pendingPhotoRequest=0;
         Uri uri=photoUri(mid,pid);revokeUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        // A camera result is never dropped because an unrelated Activity operation is busy.
-        // The durable journal, not this Activity instance, controls attachment and sealing.
         IO.execute(()->{
             boolean ok=true;try{
-                if(!MeetingStore.photoOpen(this,mid,pid))throw new IOException("Stale result");
-                File f=MeetingStore.asset(this,mid,pid+".jpg");
-                if(result==RESULT_OK&&f.length()>0){
-                    BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getAbsolutePath(),bounds);
-                    if(!"image/jpeg".equals(bounds.outMimeType)||bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("Invalid photo");
-                    MeetingStore.closePhoto(this,mid,pid,MeetingStore.media(pid,"photo",f,MeetingStore.now()));
-                }else MeetingStore.cancelPhoto(this,mid,pid,result==RESULT_OK);
-            }catch(Exception e){ok=false;try{if(MeetingStore.photoOpen(this,mid,pid))MeetingStore.cancelPhoto(this,mid,pid,true);}catch(Exception ignored){}}
-            final boolean good=ok;handler.post(()->{if(!isDestroyed()&&visible){if(!good)toast("Photo could not be attached; any raw bytes stay local.");refresh();}});
+                if(result==RESULT_OK)MeetingStore.closePhoto(this,mid,pid,r,AndroidCanonicalCompanion::validateJpeg);
+                else MeetingStore.cancelPhoto(this,mid,pid,r);
+            }catch(Exception e){ok=false;try{MeetingStore.cancelPhoto(this,mid,pid,r);}catch(Exception ignored){}}
+            final boolean good=ok;handler.post(()->{if(!isDestroyed()&&visible){toast(good?"Camera source retained privately; meeting stays local.":"Photo could not be attached; source retained locally.");refresh();}});
         });
     }else if(r==11){final String id=exportMeeting;exportMeeting=null;if(result!=RESULT_OK||data==null||data.getData()==null||!MeetingStore.validId(id))return;final Uri uri=data.getData();perform(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException();MeetingStore.exportLocal(this,id,out);}},()->toast("Local ZIP exported. It contains private meeting media."),"Export incomplete. Original files remain private.");}}
     private void reviewMeeting(String id,boolean interrupted){
@@ -609,7 +640,7 @@ public class MainActivity extends Activity {
         },"Unable to view selected photo; original file retained.",valid,()->{if(selected[0]!=null){selected[0].recycle();selected[0]=null;}});
 
     }
-    private void export(String id){new AlertDialog.Builder(this).setTitle("Export private meeting media?").setMessage("This ZIP includes saved audio, photos, notes and any unverified partial files. Choose a private destination; the app cannot revoke exported copies.").setNegativeButton("Cancel",null).setPositiveButton("Choose destination",(d,w)->chooseExport(id)).show();}
+    private void export(String id){new AlertDialog.Builder(this).setTitle("Export private meeting media?").setMessage("This ZIP includes saved audio, photos, notes and available unverified partial files. Unverified camera sources with uncertain ownership are retained on this device and are not included. Choose a private destination; the app cannot revoke exported copies.").setNegativeButton("Cancel",null).setPositiveButton("Choose destination",(d,w)->chooseExport(id)).show();}
     private void chooseExport(String id){exportMeeting=id;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"meetkit-"+id+".zip");try{startActivityForResult(i,11);}catch(Exception e){exportMeeting=null;toast("No document picker available.");}}
     private void play(File f,String mid,long selectionTicket,boolean saved){
         if(!visible||isDestroyed()||CaptureService.running||CaptureService.launchPending||

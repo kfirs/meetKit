@@ -52,7 +52,7 @@ public final class MeetingStoreContractTest {
             // Separate Android Activity instances share this store contract.
             String photoMeeting=MeetingStore.create(c,"Photo race","","",true).getString("meeting_id");
             String photoAudio=MeetingStore.id(),photoWhen=MeetingStore.now();MeetingStore.openSegment(c,photoMeeting,photoAudio,photoWhen);File photoAudioFile=MeetingStore.asset(c,photoMeeting,photoAudio+".m4a");Files.write(photoAudioFile.toPath(),new byte[]{2,4,6});
-            MeetingStore.state(c,photoMeeting,"recording");String photo=MeetingStore.id();MeetingStore.openPhoto(c,photoMeeting,photo);
+            MeetingStore.state(c,photoMeeting,"recording");String photo=MeetingStore.id();int request=MeetingStore.openPhoto(c,photoMeeting,photo);
             check(MeetingStore.photoOpen(c,photoMeeting,photo),"camera ownership is durable");
             check(!MeetingStore.beginFinishing(c,photoMeeting),"second Activity cannot reserve finish before camera result");
             fails(()->MeetingStore.finish(c,photoMeeting),"second Activity cannot seal while photo pending");
@@ -63,28 +63,52 @@ public final class MeetingStoreContractTest {
             MeetingStore.addText(c,photoMeeting,"break","Pause");MeetingStore.state(c,photoMeeting,"paused");
             check("paused".equals(MeetingStore.load(c,photoMeeting).getString("state"))&&MeetingStore.photoOpen(c,photoMeeting,photo),"pause preserves camera reservation");
             check(!MeetingStore.beginFinishing(c,photoMeeting),"paused meeting still cannot seal pending camera");
-            File jpg=MeetingStore.asset(c,photoMeeting,photo+".jpg");Files.write(jpg.toPath(),new byte[]{10,11,12});
-            JSONObject captured=MeetingStore.media(photo,"photo",jpg,MeetingStore.now());
-            fails(()->MeetingStore.closePhoto(c,photoMeeting,MeetingStore.id(),captured),"unrelated camera callback rejected");
-            MeetingStore.closePhoto(c,photoMeeting,photo,captured);
+            File jpg=MeetingStore.asset(c,photoMeeting,photo+".jpg"),source=MeetingStore.cameraStage(c,photoMeeting,photo);
+            check(!source.equals(jpg)&&!jpg.exists(),"camera sees staging inode only");
+            Files.write(source.toPath(),new byte[]{10,11,12});
+            try(RandomAccessFile lateWriter=new RandomAccessFile(source,"rw")){
+                fails(()->MeetingStore.closePhoto(c,photoMeeting,MeetingStore.id(),request,f->{}),"unrelated camera callback rejected");
+                fails(()->MeetingStore.closePhoto(c,photoMeeting,photo,request+1,f->{}),"wrong request rejected");
+                MeetingStore.closePhoto(c,photoMeeting,photo,request,f->check(Arrays.equals(Files.readAllBytes(f.toPath()),new byte[]{10,11,12}),"synthetic validator sees private snapshot"));
+                lateWriter.seek(0);lateWriter.write(99);lateWriter.getFD().sync();
+                check(source.exists()&&Arrays.equals(Files.readAllBytes(source.toPath()),new byte[]{99,11,12}),"late write retained");
+                check(Arrays.equals(Files.readAllBytes(jpg.toPath()),new byte[]{10,11,12}),"committed photo independent of late write");
+            }
             check(!MeetingStore.photoOpen(c,photoMeeting,photo),"photo and journal committed together");
             check(MeetingStore.beginFinishing(c,photoMeeting),"second Activity can finish only after photo result");
             fails(()->MeetingStore.openPhoto(c,photoMeeting,MeetingStore.id()),"photo cannot start after seal reserved");
-            MeetingStore.finish(c,photoMeeting);check(MeetingStore.manifest(MeetingStore.load(c,photoMeeting)).getJSONArray("items").length()==3,"automatic upload's sealed manifest contains audio, break and photo");
-            fails(()->MeetingStore.closePhoto(c,photoMeeting,photo,captured),"late duplicate callback cannot alter sealed manifest");
-            String lost=MeetingStore.create(c,"Lost camera","","",true).getString("meeting_id");MeetingStore.state(c,lost,"recording");
-            String lostPhoto=MeetingStore.id();MeetingStore.openPhoto(c,lost,lostPhoto);File raw=MeetingStore.asset(c,lost,lostPhoto+".jpg");Files.write(raw.toPath(),new byte[]{13,14});
+            MeetingStore.finish(c,photoMeeting);JSONObject photoRecord=MeetingStore.load(c,photoMeeting);
+            check(MeetingStore.manifest(photoRecord).getJSONArray("items").length()==3,"sealed manifest contains audio, break and photo");
+            check(!photoRecord.optBoolean("automatic_upload")&&photoRecord.optBoolean("camera_original_upload_opt_in"),"retention local-only, original opt-in preserved");
+            fails(()->MeetingStore.closePhoto(c,photoMeeting,photo,request,f->{}),"late duplicate cannot attach");
+            String lost=MeetingStore.create(c,"Legacy lost camera","","",true).getString("meeting_id");MeetingStore.state(c,lost,"recording");
+            String lostPhoto=MeetingStore.id();JSONObject old=MeetingStore.load(c,lost);
+            old.put("open_photo",new JSONObject().put("id",lostPhoto).put("filename",lostPhoto+".jpg").put("opened_at",MeetingStore.now()));MeetingStore.save(c,old);
+            File raw=MeetingStore.asset(c,lost,lostPhoto+".jpg");Files.write(raw.toPath(),new byte[]{13,14});
+            fails(()->MeetingStore.cameraStage(c,lost,lostPhoto),"legacy receipt cannot grant again");
             check(!MeetingStore.beginFinishing(c,lost),"lost callback blocks finish");
-            fails(()->MeetingStore.resolvePhotoAfterPause(c,lost,lostPhoto),"cannot recover while recording");MeetingStore.state(c,lost,"paused");MeetingStore.resolvePhotoAfterPause(c,lost,lostPhoto);check(!MeetingStore.load(c,lost).optBoolean("automatic_upload"),"paused explicit uncertain resolution disables automatic upload");
-            check(raw.exists()&&MeetingStore.beginFinishing(c,lost),"raw preserved and local finish available");
+            fails(()->MeetingStore.resolvePhotoAfterPause(c,lost,lostPhoto),"cannot recover while recording");MeetingStore.state(c,lost,"paused");MeetingStore.resolvePhotoAfterPause(c,lost,lostPhoto);
+            check(!MeetingStore.load(c,lost).optBoolean("automatic_upload"),"paused explicit uncertain resolution disables upload");
+            check(raw.exists()&&MeetingStore.localMedia(c,lost).isEmpty()&&MeetingStore.beginFinishing(c,lost),"legacy source retained not exposed as stable media");
             MeetingStore.finish(c,lost);check(MeetingStore.load(c,lost).optString("delivery").startsWith("local"),"lost camera cannot enter pending delivery");
             String canceled=MeetingStore.create(c,"Canceled photo","","",true).getString("meeting_id");MeetingStore.state(c,canceled,"recording");
-            String empty=MeetingStore.id();MeetingStore.openPhoto(c,canceled,empty);MeetingStore.asset(c,canceled,empty+".jpg").createNewFile();MeetingStore.cancelPhoto(c,canceled,empty,false);
-            check(MeetingStore.load(c,canceled).optBoolean("automatic_upload"),"confirmed empty cancel preserves opt-in");
-            check(MeetingStore.beginFinishing(c,canceled),"empty cancel clears journal");
-            MeetingStore.finish(c,canceled);
-            MeetingStore.delivery(c,canceled,"blocked (HTTP 403)");check(MeetingStore.retryBlocked(c,canceled),"explicit retry atomically resets blocked");
-            check(!MeetingStore.retryBlocked(c,canceled),"stale repeat does not reset pending or receipt");
+            String empty=MeetingStore.id();int canceledRequest=MeetingStore.openPhoto(c,canceled,empty);check(canceledRequest>request,"request never reused");
+            File pending=MeetingStore.cameraStage(c,canceled,empty);
+            try(RandomAccessFile lateWriter=new RandomAccessFile(pending,"rw")){
+                MeetingStore.cancelPhoto(c,canceled,empty,canceledRequest);
+                lateWriter.write(new byte[]{13,14,15});lateWriter.getFD().sync();
+                check(pending.exists()&&pending.length()==3,"empty cancel preserves late writer despite callback");
+                check(!MeetingStore.load(c,canceled).optBoolean("automatic_upload"),"cancel local-only without closure proof");
+            }
+            String nextPhoto=MeetingStore.id();int nextRequest=MeetingStore.openPhoto(c,canceled,nextPhoto);Files.write(MeetingStore.cameraStage(c,canceled,nextPhoto).toPath(),new byte[]{2,3});
+            fails(()->MeetingStore.cancelPhoto(c,canceled,nextPhoto,canceledRequest),"stale prior request cannot cancel new camera");
+            MeetingStore.state(c,canceled,"paused");
+            fails(()->MeetingStore.closePhoto(c,canceled,nextPhoto,nextRequest,f->MeetingStore.resolvePhotoAfterPause(c,canceled,nextPhoto)),"recovery during private validation fences exact stale result");
+            check(!MeetingStore.asset(c,canceled,nextPhoto+".jpg").exists(),"stale snapshot never installed");
+            check(MeetingStore.beginFinishing(c,canceled),"recovery clears journal");MeetingStore.finish(c,canceled);
+            String retry=MeetingStore.create(c,"Clean retry","","",true).getString("meeting_id");MeetingStore.state(c,retry,"recording");check(MeetingStore.beginFinishing(c,retry),"clean meeting reserve");MeetingStore.finish(c,retry);
+            MeetingStore.delivery(c,retry,"blocked (HTTP 403)");check(MeetingStore.retryBlocked(c,retry),"explicit retry atomically resets blocked");
+            check(!MeetingStore.retryBlocked(c,retry),"stale repeat does not reset pending or receipt");
             System.out.println("MeetingStoreContract: "+checks+" checks passed (host doubles, no Android/media execution).");
         }finally{try(java.util.stream.Stream<Path> paths=Files.walk(dir)){paths.sorted(Comparator.reverseOrder()).forEach(p->{try{Files.delete(p);}catch(IOException e){throw new UncheckedIOException(e);}});}}
     }

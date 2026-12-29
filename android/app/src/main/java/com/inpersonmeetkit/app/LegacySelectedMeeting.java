@@ -19,11 +19,11 @@ final class LegacySelectedMeeting {
         boolean sameMedia(Row other){return playable()&&other.playable()&&kind.equals(other.kind)&&filename.equals(other.filename)&&saved==other.saved&&length==other.length&&modified==other.modified;}
     }
     final String id,title,started,finished,delivery;
-    final boolean recovery,autoUpload,truncated;
+    final boolean recovery,autoUpload,truncated;final int retainedCameraSources;
     final List<Row> rows;
     LegacySelectedMeeting(String id,JSONObject m,List<File> files)throws Exception{
         if(!FoundationPolicy.validId(id)||!id.equals(m.getString("meeting_id"))||!"finished".equals(m.getString("state")))throw new IOException("Meeting unavailable");
-        this.id=id;title=limited(m.optString("title","Meeting"),240);
+        this.id=id;JSONArray sources=m.optJSONArray("retained_camera_sources");JSONObject pendingCamera=m.optJSONObject("open_photo");retainedCameraSources=(sources==null?0:sources.length())+(pendingCamera!=null&&pendingCamera.optInt("stage_version")!=1?1:0);title=limited(m.optString("title","Meeting"),240);
         started=date(m.optString("started_at"));finished=date(m.optString("ended_at"));delivery=m.optString("delivery","");
         recovery=m.optBoolean("recovery_required")||delivery.startsWith("local (");autoUpload=m.optBoolean("automatic_upload")&&!recovery;
         LinkedHashMap<String,File> available=new LinkedHashMap<>();
@@ -47,6 +47,6 @@ final class LegacySelectedMeeting {
     static String limited(String value,int max){return value.length()<=max?value:value.substring(0,max)+"…";}
     static String date(String value){try{return Instant.parse(value).toString();}catch(Exception bad){return "Time not verified";}}
     static int page(int requested,int count){return Math.max(0,Math.min(requested,Math.max(0,count-1)/PAGE));}
-    String transferExplanation(){return recovery?"Recovery required · local only":autoUpload?"Private server upload was enabled for this meeting. This is not agent delivery.":"Automatic upload was not enabled for this meeting.";}
+    String transferExplanation(){return retainedCameraSources>0?"Camera source retained privately · local only. Safe cleanup not yet available.":recovery?"Recovery required · local only":autoUpload?"Private server upload was enabled for this meeting. This is not agent delivery.":"Automatic upload was not enabled for this meeting.";}
     String agentExplanation(){return ProductPreferences.agentEligibility(delivery)+" Current settings do not retarget previous meetings.";}
 }
