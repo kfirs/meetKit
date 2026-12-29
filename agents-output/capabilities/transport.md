@@ -6,7 +6,7 @@ description: "Transfer explicitly selected meeting artifacts through a private i
 
 # Overview
 
-The Android persistent network job uploads a manifest, individual binary objects, and a completion request. The local reference backend stores private files and metadata and grants approved scope separately from upload.
+An Android persistent network job per finished consented meeting uploads the manifest, separate binary objects, and completion; local receipts suppress acknowledged repeat uploads. The local reference backend stores private files and metadata and grants approved scope separately from upload.
 
 # Interfaces and data
 
@@ -21,6 +21,7 @@ The Android persistent network job uploads a manifest, individual binary objects
 - Idempotent identical manifest/object/completion; a stored receipt avoids rehashing/probing the immutable object on retries and completion. Changed fingerprints fail closed and legacy unreceipted objects require fresh verification outside the metadata lock.
 - Local per-meeting POSIX locks coordinate API and worker; a late upload cannot restore deleted content. Active staged uploads own inode locks; abandoned files are reclaimed on subsequent upload/completion or deletion. Already-authorized in-flight reads can finish; new reads after revocation are denied.
 - Actual audio container/first packet and bounded photo decoding are verified with ffprobe/Pillow. Full audio decoding, adversarial media sandboxing and distributed storage are not qualified.
+- On Android, durable local acceptance receipts avoid repeated confirmed PUTs (uncertain requests can retry). Separate per-meeting scheduling, persisted attempt generation and commit fence order replacement/receipt updates; stale workers cannot mutate after replacement. Pending jobs reconcile on app opening or explicit retry. Permanent rejections block; partially interrupted capture never uploads automatically.
 - Writer cannot read protected meeting content; reader cannot write; no cross-meeting reads.
 - Successful client upload means server queued or accepted, not report/agent delivery.
 - The synthetic local HTTP + MCP handoff passed; hosted TLS, remote connector, resumable transfer, explicit retention/audit, quotas and secure multi-user storage are separate and not qualified.
@@ -28,8 +29,12 @@ The Android persistent network job uploads a manifest, individual binary objects
 # Open these files
 
 - `android/app/src/main/java/com/inpersonmeetkit/app/UploadJob.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/UploadAttemptFence.java`
+- `android/tests/UploadAttemptFenceTest.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/ServerOrigin.java`
 - `android/tests/ServerOriginTest.java`
+- `android/tests/FoundationPolicyTest.java`
+- `android/tests/MeetingStoreContractTest.java`
 - `backend/api.py`
 - `backend/storage.py`
 - `backend/media.py`
