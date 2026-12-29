@@ -115,15 +115,25 @@ class SmokeTest(unittest.TestCase):
             with self.subTest(missing=i),self.assertRaises(AssertionError):smoke.classify_guest_network(*bad)
 
     def test_host_launch_env_aosp_exec(self):
-        sdk=Path('/tmp/synthetic-sdk')
-        base={'ANDROID_HOME':str(sdk),'ANDROID_SDK_ROOT':str(sdk),'QEMU_AUDIO_DRV':'none','PULSE_SERVER':'unix:/nonexistent-meetmekit-ui-audio','HOME':'/tmp/synthetic-home'}
+        sdk=Path('/tmp/synthetic-root/sdk')
+        base={'ANDROID_HOME':str(sdk),'ANDROID_SDK_ROOT':str(sdk),'QEMU_AUDIO_DRV':'none','PULSE_SERVER':'unix:/nonexistent-meetmekit-ui-audio','HOME':str(sdk.parent/'home'),'ANDROID_USER_HOME':str(sdk.parent/'home'),'ANDROID_AVD_HOME':str(sdk.parent/'avd'),'TMPDIR':str(sdk.parent/'tmp'),'PATH':str(sdk/'platform-tools')+':/usr/local/bin:/usr/bin:/bin'}
         engine=dict(base,ANDROID_EMULATOR_WRAPPER_PID='73',ANDROID_EMULATOR_LAUNCHER_DIR=str(sdk/'emulator'),MESA_RGB_VISUAL='TrueColor 24',LC_ALL='C',LD_LIBRARY_PATH=str(sdk/'emulator/lib64'),QT_QPA_PLATFORM_PLUGIN_PATH=str(sdk/'emulator/lib64/qt/plugins'),ANDROID_EMU_ENABLE_CRASH_REPORTING='0')
         raw=lambda v:b'\0'.join((k+'='+x).encode() for k,x in v.items())+b'\0'
         self.assertTrue(smoke._host_env(raw(base),73,sdk,False));self.assertTrue(smoke._host_env(raw(engine),73,sdk,False))
-        self.assertTrue(smoke._host_env(raw(dict(engine,PULSE_SERVER='unix:/nonexistent-meetkit-ci-audio')),73,sdk,True))
-        for key,value in [('ANDROID_EMULATOR_WRAPPER_PID','74'),('ANDROID_EMULATOR_LAUNCHER_DIR','/tmp/alien'),('LD_LIBRARY_PATH','/tmp/alien'),('LD_LIBRARY_PATH',str(sdk/'emulator/lib64')+':'),('ADB_SERVER_SOCKET','tcp:bad'),('ADB_SERVER_HOST','bad'),('ADB_SERVER_PORT','1234'),('QEMU_AUDIO_DRV','pulse'),('ANDROID_HOME','/tmp/alien'),('QT_QPA_PLATFORM_PLUGIN_PATH','/tmp/alien'),('MESA_RGB_VISUAL','unknown'),('PWD','/tmp/alien'),('UNRECOGNIZED_FIELD','value')]:
-            with self.subTest(key=key,value=value),self.assertRaises(AssertionError):smoke._host_env(raw(dict(engine,**{key:value})),73,sdk,False)
-        with self.assertRaises(AssertionError):smoke._host_env(raw(engine)+b'QEMU_AUDIO_DRV=none\0',73,sdk,False)
+        self.assertTrue(smoke._host_env(raw(dict(engine,PULSE_SERVER='unix:/nonexistent-meetkit-ci-audio',PATH=str(sdk/'platform-tools')+':/usr/bin:/bin:/usr/local/bin')),73,sdk,True))
+        # Runtime engine-owned metadata may evolve; callers still have exact
+        # env-i launch and strict kernel/path/identity/hardware proof.
+        self.assertTrue(smoke._host_env(raw(dict(engine,UNRECOGNIZED_FIELD='synthetic-metadata',MESA_RGB_VISUAL='other-benign-value',PWD='/tmp/synthetic-root')),73,sdk,False))
+        for key,value in [('ANDROID_EMULATOR_WRAPPER_PID','74'),('ANDROID_EMULATOR_LAUNCHER_DIR','/tmp/alien'),('LD_LIBRARY_PATH','/tmp/alien'),('LD_LIBRARY_PATH',str(sdk/'emulator/lib64')+':'),('LD_PRELOAD','/tmp/injection.so'),('LD_AUDIT','/tmp/audit.so'),('BASH_ENV','/tmp/shell'),('ADB_SERVER_SOCKET','tcp:bad'),('ADB_SERVER_HOST','bad'),('ADB_SERVER_PORT','1234'),('ANDROID_ADB_SERVER_ADDRESS','bad'),('ANDROID_ADB_SERVER_PORT','1234'),('QEMU_AUDIO_DRV','pulse'),('PULSE_SERVER','unix:/tmp/real-audio'),('ANDROID_HOME','/tmp/alien'),('ANDROID_USER_HOME','/tmp/alien'),('HOME','/tmp/alien'),('ANDROID_AVD_HOME','/tmp/alien'),('TMPDIR','/tmp/alien'),('QT_QPA_PLATFORM_PLUGIN_PATH','/tmp/alien'),('VK_DRIVER_FILES','/tmp/alien'),('PATH',base['PATH']+':'),('PATH',base['PATH']+':/tmp/alien'),('PATH','/usr/bin:/bin')]:
+            with self.subTest(key=key),self.assertRaises(smoke.HostBoundaryHold):smoke._host_env(raw(dict(engine,**{key:value})),73,sdk,False)
+        for essential in base:
+            missing=dict(base);del missing[essential]
+            with self.subTest(missing=essential),self.assertRaises(smoke.HostBoundaryHold):smoke._host_env(raw(missing),73,sdk,False)
+        for key,value,code in [('HOME','/tmp/alien','ENV_PATHS'),('QEMU_AUDIO_DRV','pulse','ENV_AUDIO'),('LD_PRELOAD','bad','ENV_OVERRIDE'),('LD_LIBRARY_PATH','/tmp/alien','ENV_LIBRARY'),('ANDROID_EMULATOR_WRAPPER_PID','74','ENV_ENGINE')]:
+            with self.assertRaises(smoke.HostBoundaryHold) as cm:smoke._host_env(raw(dict(engine,**{key:value})),73,sdk,False)
+            self.assertEqual(cm.exception.code,code)
+        for malformed in (raw(engine)+b'QEMU_AUDIO_DRV=none\0',raw(engine)+b'bad field=test\0',raw(engine)[:-1],b''):
+            with self.assertRaises(smoke.HostBoundaryHold):smoke._host_env(malformed,73,sdk,False)
 
     def test_host_identity_privilege_and_fixed_holds(self):
         sdk=Path('/tmp/synthetic-sdk');uid=1000

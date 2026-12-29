@@ -147,4 +147,4 @@ if [[ "${smoke_status[*]}" == "0 0" ]]; then
   setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
   setup_step SHELL_UID guest_shell_identity
   echo "PRODUCT_UI_CHILD:PASS"
-else grep -E '^HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ADB_OVERRIDE|HOST_NETWORK)$' "$base/smoke.log" | tail -2 || true; echo "PRODUCT_UI_CHILD:HOLD_SMOKE";exit 1;fi
+else grep -E '^HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ENV_FORMAT|ENV_PATHS|ENV_AUDIO|ENV_OVERRIDE|ENV_LIBRARY|ENV_ENGINE|ADB_OVERRIDE|HOST_NETWORK)$' "$base/smoke.log" | tail -2 || true; echo "PRODUCT_UI_CHILD:HOLD_SMOKE";exit 1;fi

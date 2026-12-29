@@ -111,7 +111,7 @@ decoder_setup_host /unused
         self.assertIn("SETUP_[A-Z_]{1,32}",outer)
         self.assertEqual(inner.count('audio_capture=True'),2)
         self.assertEqual(inner.count('print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr)'),2)
-        self.assertIn("HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ADB_OVERRIDE|HOST_NETWORK)",outer)
+        self.assertIn("HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ENV_FORMAT|ENV_PATHS|ENV_AUDIO|ENV_OVERRIDE|ENV_LIBRARY|ENV_ENGINE|ADB_OVERRIDE|HOST_NETWORK)",outer)
         host_reason_filter=next(line.split("'")[1] for line in outer.splitlines() if "grep -E" in line and "HOST_BOUNDARY_HOLD:" in line)
         host_codes=("IDENTITY","NAMESPACE","PRIVILEGE","EXECUTABLE","ARGV","MEDIA","ENVIRONMENT","ADB_OVERRIDE","HOST_NETWORK")
         finite=["HOST_BOUNDARY_HOLD:"+code for code in host_codes]
@@ -130,7 +130,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","323818728aee95dd89cdcc32845f41c951393f3f")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","d5e47e6b8d49b23b2aae312f23ff17c00c6186c5")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)

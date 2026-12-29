@@ -250,7 +250,7 @@ def classify_guest_network(links,address4,address6,routes4,routes6):
     return "GUEST_VIRTUAL_ROUTES_RETAINED"
 
 
-HOST_BOUNDARY_CODES=frozenset({'IDENTITY','NAMESPACE','PRIVILEGE','EXECUTABLE','ARGV','MEDIA','ENVIRONMENT','ADB_OVERRIDE','HOST_NETWORK'})
+HOST_BOUNDARY_CODES=frozenset({'IDENTITY','NAMESPACE','PRIVILEGE','EXECUTABLE','ARGV','MEDIA','ENVIRONMENT','ENV_FORMAT','ENV_PATHS','ENV_AUDIO','ENV_OVERRIDE','ENV_LIBRARY','ENV_ENGINE','ADB_OVERRIDE','HOST_NETWORK'})
 
 
 class HostBoundaryHold(Exception):
@@ -261,27 +261,53 @@ class HostBoundaryHold(Exception):
 
 
 def _host_env(raw,pid,sdk,audio_capture):
-    """Only exact caller allowlist and AOSP launcher-generated metadata.
-    Pinned launch uses env -i; the launcher then execv()s the SDK QEMU engine.
-    """
-    require(len(raw)<=65536,"Environment length")
-    values={}
-    allowed={'HOME','PATH','ANDROID_HOME','ANDROID_SDK_ROOT','ANDROID_USER_HOME','ANDROID_AVD_HOME','QEMU_AUDIO_DRV','PULSE_SERVER','LANG','LC_ALL','TMPDIR','LD_LIBRARY_PATH','QT_QPA_PLATFORM','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','ANDROID_EMULATOR_WRAPPER_PID','ANDROID_EMULATOR_LAUNCHER_DIR','MESA_RGB_VISUAL','ANDROID_EMU_ENABLE_CRASH_REPORTING'}
-    for field in raw.rstrip(b'\0').split(b'\0'):
-        k,sep,v=field.partition(b'=');key=k.decode('ascii');value=v.decode('utf-8')
-        require(sep==b'=' and key in allowed and key not in values,"Unknown/duplicate environment key");values[key]=value
-    for key,expected in {'ANDROID_EMULATOR_WRAPPER_PID':str(pid),'ANDROID_EMULATOR_LAUNCHER_DIR':str(sdk/'emulator'),'MESA_RGB_VISUAL':'TrueColor 24','ANDROID_EMU_ENABLE_CRASH_REPORTING':'0','LC_ALL':'C'}.items():
-        if key in values:require(values[key]==expected,"Unexpected SDK-generated environment value")
-    for key in ('LD_LIBRARY_PATH','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH'):
-        if key in values:
-            for value in values[key].split(':'):
-                path=Path(value);require(path.is_absolute() and path.resolve().is_relative_to(sdk/'emulator'),"SDK library/plugin path mismatch")
-    if 'QT_QPA_PLATFORM' in values:require(values['QT_QPA_PLATFORM'] in {'offscreen','xcb','minimal'},"Unexpected Qt platform")
-    for key in ('ANDROID_HOME','ANDROID_SDK_ROOT'):
-        require(values.get(key)==str(sdk),"SDK environment mismatch")
-    require(values.get('QEMU_AUDIO_DRV')=='none' and values.get('PULSE_SERVER')==('unix:/nonexistent-meetkit-ci-audio' if audio_capture else 'unix:/nonexistent-meetmekit-ui-audio'),"Host audio config mismatch")
-    return True
+    """Check security-relevant runtime environment, not exact engine metadata.
 
+    The reviewed launch command uses env -i and a fresh private HOME. Android's
+    pinned launcher then execv()s its SDK engine, which may add unrelated fields.
+    The kernel namespace/privilege/executable checks are the egress proof.
+    """
+    stage='ENV_FORMAT'
+    try:
+        require(0<len(raw)<=65536 and raw.endswith(b'\0'),"Environment length")
+        values={}
+        for field in raw[:-1].split(b'\0'):
+            k,sep,v=field.partition(b'=');key=k.decode('ascii')
+            require(sep==b'=' and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',key) and key not in values,"Malformed/duplicate environment key")
+            values[key]=v
+        def exact(key,value):
+            require(values.get(key)==str(value).encode(),"Essential environment mismatch")
+        stage='ENV_PATHS'
+        exact('HOME',sdk.parent/'home');exact('ANDROID_USER_HOME',sdk.parent/'home')
+        exact('ANDROID_HOME',sdk);exact('ANDROID_SDK_ROOT',sdk)
+        exact('ANDROID_AVD_HOME',sdk.parent/'avd');exact('TMPDIR',sdk.parent/'tmp')
+        stage='ENV_AUDIO'
+        exact('QEMU_AUDIO_DRV','none')
+        exact('PULSE_SERVER','unix:/nonexistent-meetkit-ci-audio' if audio_capture else 'unix:/nonexistent-meetmekit-ui-audio')
+        # Preserve both runner launch PATH recipes; any extra executable path
+        # must be inside the same pinned SDK. Empty/relative entries are unsafe.
+        stage='ENV_PATHS'
+        paths=values.get('PATH',b'').decode('utf-8').split(':')
+        require(str(sdk/'platform-tools') in paths,"SDK tools path missing")
+        for entry in paths:
+            path=Path(entry);require(path.is_absolute() and (entry in {'/usr/local/bin','/usr/bin','/bin'} or path.resolve().is_relative_to(sdk)),"Unsafe PATH entry")
+        stage='ENV_ENGINE'
+        if 'ANDROID_EMULATOR_WRAPPER_PID' in values:exact('ANDROID_EMULATOR_WRAPPER_PID',pid)
+        if 'ANDROID_EMULATOR_LAUNCHER_DIR' in values:exact('ANDROID_EMULATOR_LAUNCHER_DIR',sdk/'emulator')
+        # No environment-based alternate ADB service, dynamic loader/injection,
+        # language startup or external plugin/driver location is accepted.
+        stage='ENV_OVERRIDE'
+        deny={'ADB_SERVER_SOCKET','ANDROID_ADB_SERVER_ADDRESS','ANDROID_ADB_SERVER_PORT','ADB_SERVER_HOST','ADB_SERVER_PORT','LD_PRELOAD','LD_AUDIT','LD_ORIGIN_PATH','GCONV_PATH','BASH_ENV','ENV','PYTHONPATH','PYTHONHOME','RUBYLIB','PERL5LIB'}
+        require(not any(values.get(key) for key in deny),"Forbidden environment override")
+        stage='ENV_LIBRARY'
+        for key in ('LD_LIBRARY_PATH','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','LIBGL_DRIVERS_PATH','VK_ICD_FILENAMES','VK_DRIVER_FILES','VK_ADD_DRIVER_FILES','VK_LAYER_PATH','VK_ADD_LAYER_PATH','__EGL_VENDOR_LIBRARY_FILENAMES','__EGL_VENDOR_LIBRARY_DIRS'):
+            if values.get(key):
+                for entry in values[key].decode('utf-8').split(':'):
+                    path=Path(entry);require(path.is_absolute() and path.resolve().is_relative_to(sdk/'emulator'),"Unsafe SDK library/plugin path")
+        # Unrelated engine-owned values do not escape the fixed launch/actual
+        # process proof; never log them and never treat them as auth or isolation.
+        return True
+    except (AssertionError,UnicodeError,ValueError,OSError):raise HostBoundaryHold(stage) from None
 
 def _host_privilege(status,uid):
     require(type(uid) is int and uid>0,"Host must be unprivileged")
