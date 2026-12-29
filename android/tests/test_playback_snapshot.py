@@ -2,7 +2,7 @@
 import base64,subprocess,types,unittest
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from playback_snapshot import parse_snapshot,snapshot,snapshot_fresh,SnapshotHold,PRODUCT,COMPONENT
+from playback_snapshot import parse_snapshot,snapshot,snapshot_fresh,wait_playback_ready,SnapshotHold,PRODUCT,COMPONENT
 ROOT=Path(__file__).resolve().parents[2]
 
 def example():
@@ -83,6 +83,19 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             snapshot_fresh("emulator-5554",lambda:True,reader=fail,on_step=steps.append,sleep=lambda _:self.fail())
         self.assertEqual(steps,["OWN_BEFORE","INSTRUMENT"])
+    def test_readonly_modal_readiness(self):
+        missing=example();missing.remove(missing[-1])
+        disabled=example();disabled[-1].set("enabled","false");disabled[-1].set("clickable","false")
+        reads=iter((missing,disabled,example()));sleeps=[]
+        result=wait_playback_ready(lambda:next(reads),"playback_play","Play",dpi=320,sleep=sleeps.append)
+        self.assertEqual(result[-1].get("enabled"),"true");self.assertEqual(sleeps,[.3,.3])
+        for tree,reason in ((missing,"PLAYBACK_TARGET_MISSING"),(disabled,"PLAYBACK_TARGET_DISABLED")):
+            with self.assertRaisesRegex(SnapshotHold,"^"+reason+"$"):
+                wait_playback_ready(lambda:tree,"playback_play","Play",dpi=320,sleep=lambda _:None)
+        for field,value,reason in (("bounds","[0,0][20,20]","PLAYBACK_TARGET_GEOMETRY"),("package","foreign","PLAYBACK_TARGET_IDENTITY"),("clickable","false","PLAYBACK_TARGET_IDENTITY")):
+            tree=example();tree[-1].set(field,value)
+            with self.assertRaisesRegex(SnapshotHold,"^"+reason+"$"):
+                wait_playback_ready(lambda:tree,"playback_play","Play",dpi=320,sleep=lambda _:self.fail())
     def test_source_is_test_only_and_no_idle_wait_or_controls(self):
         java=(ROOT/"experiments/product-ui-smoke/observer/PlaybackSnapshot.java").read_text()
         self.assertIn("getRootInActiveWindow()",java)

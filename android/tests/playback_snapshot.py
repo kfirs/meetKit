@@ -90,3 +90,30 @@ def snapshot_fresh(serial,own_window,*,reader=snapshot,sleep=time.sleep,on_retry
         on_step("OWN_AFTER");need(own_window() is True,"SNAPSHOT_WINDOW")
         return result
     raise AssertionError("unreachable")
+
+def wait_playback_ready(read,resource,label,*,dpi,clock=time.monotonic,sleep=time.sleep):
+    """Read-only bounded modal readiness; no alternate node or touch.
+    The reader must provide a fresh exact owned and validated snapshot.
+    """
+    need(resource in {"playback_play","playback_pause"} and IDS[resource]==label and 160<=dpi<=640,"SNAPSHOT_SCOPE")
+    deadline=clock()+12
+    reason="PLAYBACK_TARGET_MISSING"
+    for attempt in range(4):
+        if clock()>=deadline:break
+        tree=read()
+        nodes=[n for n in tree if n.get("resource-id")==PRODUCT+":id/"+resource]
+        need(len(nodes)<=1,"SNAPSHOT_SCOPE")
+        if nodes:
+            n=nodes[0]
+            need(n.get("package")==PRODUCT and n.get("text")==label and n.get("clickable") in {"true","false"},"PLAYBACK_TARGET_IDENTITY")
+            b=re.fullmatch(r"\[([0-9]{1,5}),([0-9]{1,5})\]\[([0-9]{1,5}),([0-9]{1,5})\]",n.get("bounds",""))
+            need(b is not None,"PLAYBACK_TARGET_GEOMETRY")
+            x,y,z,w=map(int,b.groups())
+            need(0<=x<z<=10000 and 0<=y<w<=10000 and (z-x)*160>=48*dpi and (w-y)*160>=48*dpi,"PLAYBACK_TARGET_GEOMETRY")
+            if n.get("enabled")=="true":
+                need(n.get("clickable")=="true","PLAYBACK_TARGET_IDENTITY");return tree
+            need(n.get("enabled")=="false","PLAYBACK_TARGET_IDENTITY")
+            reason="PLAYBACK_TARGET_DISABLED"
+        else:reason="PLAYBACK_TARGET_MISSING"
+        if attempt<3:sleep(.3)
+    raise SnapshotHold(reason)

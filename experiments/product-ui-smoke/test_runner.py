@@ -27,6 +27,24 @@ def reports():
     return perms,app
 
 class RunnerTest(unittest.TestCase):
+    def test_playback_diagnostics_survive_both_filters(self):
+        patterns=[]
+        for file in ("run-in-namespace.sh","ci-product-ui-once.sh"):
+            raw=(ROOT/file).read_text()
+            pattern=next(line.split("'")[1] for line in raw.splitlines() if line.startswith("grep -E '^PRODUCT_UI_(POPUP_HOLD:"))
+            patterns.append(pattern)
+        for start,end in (("|OBSERVED_CHECKPOINT_HOLD:","|OBSERVED_COMMAND_HOLD:"),("|PLAYBACK_READY_HOLD:","|MEDIA_PROOF:")):
+            self.assertEqual(patterns[0][patterns[0].index(start):patterns[0].index(end)],patterns[1][patterns[1].index(start):patterns[1].index(end)])
+        lines=["PRODUCT_UI_OBSERVED_CHECKPOINT_HOLD:MEDIA_PLAY:REVEAL:INSTRUMENT:TYPE",
+               "PRODUCT_UI_PLAYBACK_READY_HOLD:MEDIA_PLAY:PLAYBACK_TARGET_DISABLED",
+               "PRODUCT_UI_PLAYBACK_SNAPSHOT_RETRY:MEDIA_PAUSE:AFTER:SNAPSHOT_HELPER_ROOT_NOT_READY",
+               "PRODUCT_UI_PLAYBACK_SNAPSHOT_HOLD:MEDIA_PLAY:BEFORE:SNAPSHOT_STDERR",
+               "PRODUCT_UI_PLAYBACK_SNAPSHOT_HOLD:PROGRESS:AFTER:SNAPSHOT_HELPER_NODES_MISSING",
+               "PRODUCT_UI_PLAYBACK_SNAPSHOT:MEDIA_PLAY:PASS"]
+        data="\n".join(lines+["PRODUCT_UI_PLAYBACK_READY_HOLD:MEDIA_PLAY:PRIVATE","PRODUCT_UI_OBSERVED_CHECKPOINT_HOLD:MEDIA_PLAY:REVEAL:INSTRUMENT:PRIVATE"])+"\n"
+        for pattern in patterns:
+            r=subprocess.run(["grep","-E",pattern],input=data,text=True,capture_output=True,check=True)
+            self.assertEqual(r.stdout.splitlines(),lines);data=r.stdout
     def test_reports(self):
         p,m=reports();v.verify_reports(p,m)
         v.verify_source(REPO/"android/app/src/main/AndroidManifest.xml")

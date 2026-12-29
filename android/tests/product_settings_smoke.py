@@ -1111,7 +1111,7 @@ def main():
     def observe_local_history(media_only=False):
         from dataclasses import asdict
         from product_usability_observer import observed_touch,app_semantic_node,box,Hold,OBSERVED_STAGES
-        from playback_snapshot import snapshot_fresh,SnapshotHold
+        from playback_snapshot import snapshot_fresh,wait_playback_ready,SnapshotHold
         stages=[]
         phase="BEFORE";active_stage=None;checkpoint_name="NONE";snapshot_checkpoint="NONE"
         def command_failure(kind,exc):
@@ -1163,7 +1163,10 @@ def main():
             # dump or scroll while live progress is updating.
             try:
                 if non_idle:
-                    require(app_semantic_node(playback_tree(),rid,label,action=True,description=desc) is not None,"Exact playback target not visible")
+                    try:wait_playback_ready(playback_tree,rid,label,dpi=dpi)
+                    except SnapshotHold as exc:
+                        if exc.code.startswith("PLAYBACK_TARGET_"):print("PRODUCT_UI_PLAYBACK_READY_HOLD:"+stage+":"+exc.code,flush=True)
+                        raise
                 else:reveal(label,action=True)
             except Exception as exc:
                 diagnostic(exc)
