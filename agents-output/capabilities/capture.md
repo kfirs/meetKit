@@ -11,14 +11,15 @@ A native Android foreground service captures segmented AAC audio. The meeting UI
 # Interfaces and data
 
 - MainActivity buttons and service commands update timestamped meeting state.
-- Private local files and atomic JSON manifest are persisted before transmission.
-- Full camera output uses a scoped content URI; no gallery scanning.
+- Private files and atomic JSON metadata include an open-segment journal before recorder output. Successful stop and hash atomically append the media and clear that journal. Interrupted/recovered media stays separate and local.
+- Full camera output requires a durable exact open-photo reservation and scoped content URI; no gallery scanning. Atomic finish reservation rejects any outstanding camera result, even across Activity instances. Actual live microphone Pause is independent of pending camera/UI work and available on the foreground notification; a stale Finish pauses without sealing. Explicit lost-photo recovery requires paused capture. Matching result or confirmed empty cancel clears the journal; lost/uncertain photo requires local-only resolution and cannot silently disappear from an automatic upload.
 - Server setup is saved separately; its token is encrypted with Android Keystore and not part of the meeting manifest.
 
 # Invariants
 
 - No capture outside deliberate consented sessions. Pause releases the recorder, resume starts a new segment, and finish stops capture.
-- Interrupted raw files are retained; interrupted sessions remain local rather than silently uploaded.
+- Interrupted raw files are retained even when not committed; explicit review/keep local, selected audio playback, and user-selected sanitized ZIP export are available. Unknown tails are not asserted playable and never become silently uploadable.
+- Recorder/hash work runs on the service worker, history/persistence/photo hashing on Activity workers; bounded recent history and explicit local export do not block the UI thread with full audio hashing. No measured performance gain or physical device behavior is claimed.
 - A session's destination and upload permission are not changed by later server setup.
 - Java source compiled and a debug APK was signed; physical-device permission, screen-lock/background behavior, pause silence, photo capture and lifecycle remain unverified. No real meeting data was tested.
 
@@ -27,6 +28,9 @@ A native Android foreground service captures segmented AAC audio. The meeting UI
 - `android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/CaptureService.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/MeetingStore.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/FoundationPolicy.java`
+- `android/tests/MeetingStoreContractTest.java`
+- `android/tests/FoundationPolicyTest.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/PhotoProvider.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/Secrets.java`
 - `android/app/src/main/AndroidManifest.xml`
