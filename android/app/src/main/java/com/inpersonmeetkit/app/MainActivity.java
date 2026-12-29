@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     private static final int BG=0xff0f0e15, SURFACE=0xff252230, INK=0xfff8f1ea, MUTED=0xffd7cedf, AMBER=0xffffa24e;
     private EditText title,endpoint,token,note;private CheckBox consent,share;private Button start,pause,photo,mark,saveNote,finish,saveConfig,retry,history,review,resolvePhoto;
     private String pendingMeeting,pendingPhoto,exportMeeting;
+    private LegacyStartGesture startGesture;private LegacyStartGesture.Tap pendingStartTap;private boolean captureForeground;
     private boolean visible,refreshing;private String activeId="",activeState="",activePhotoId="";private long lastCommand=0;
     private LinearLayout meetingList,selectedPanel,selectedRows;private TextView selectedHeading,selectedStatus,selectedRange;
     private Button selectedPrev,selectedNext,selectedRefresh,selectedExport;
@@ -57,6 +58,7 @@ public class MainActivity extends Activity {
         status=label("Checking local capture…");status.setTextSize(18);status.setPadding(dp(12),dp(16),dp(12),dp(16));status.setBackground(card(SURFACE,0xff64566d));status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         captureNav=button("Capture",()->showTab(0,true));meetingsNav=button("Meetings",()->showTab(1,true));agentsNav=button("Settings · Agents",()->showTab(2,true));
         capturePanel=panel();layout=capturePanel;heading("Living meeting");label("Start only with everyone's consent. The microphone state above is based on the recorder, not an animation.");
+        label(Build.VERSION.SDK_INT<29?"Verified recording requires Android 10 or later. Existing local records remain accessible.":"Continuous segments are limited to 60 minutes or 64 MB. Pause and resume for longer meetings. An interrupted segment stays local for review.");
         preferenceSummary=label("");title=field("Meeting title (optional)",false);title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(240)});consent=new CheckBox(this);consent.setText("Everyone agrees to recording and photos");styleCheck(consent);layout.addView(consent);
         uploadDestination=label("No verified private server. This meeting stays local.");
         uploadDestination.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -114,7 +116,9 @@ public class MainActivity extends Activity {
         controls(false,false,"",false);
     }
     @Override protected void onStart(){super.onStart();visible=true;verifiedOrigin="";verifiedKey="";invalidateUploadConsent();handler.post(tick);RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
-    @Override protected void onStop(){super.onStop();visible=false;handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopPlayback();}
+    @Override protected void onResume(){super.onResume();captureForeground=true;}
+    @Override protected void onPause(){captureForeground=false;if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();super.onPause();}
+    @Override protected void onStop(){super.onStop();visible=false;if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopPlayback();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putString("exportMeeting",exportMeeting);}
     private final Runnable tick=new Runnable(){public void run(){if(visible){refresh();handler.postDelayed(this,800);}}};
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -272,7 +276,7 @@ public class MainActivity extends Activity {
         boolean mustCapture=LivingProductState.mustShowCapture(active,live,CaptureService.launchPending);
         boolean lockNavigation=mustCapture||operation.get();
         if(mustCapture&&tab!=0)showTab(0,false);meetingsNav.setEnabled(!lockNavigation);agentsNav.setEnabled(!lockNavigation);
-        start.setEnabled(!active&&!live&&ready);title.setEnabled(!active&&ready);consent.setEnabled(!active&&ready);share.setEnabled(!active&&ready&&uploadVerified);endpoint.setEnabled(!active&&ready);token.setEnabled(!active&&ready);saveConfig.setEnabled(!active&&ready);
+        start.setEnabled(!active&&!live&&ready&&Build.VERSION.SDK_INT>=29);title.setEnabled(!active&&ready);consent.setEnabled(!active&&ready);share.setEnabled(!active&&ready&&uploadVerified);endpoint.setEnabled(!active&&ready);token.setEnabled(!active&&ready);saveConfig.setEnabled(!active&&ready);
         boolean microphoneActive=live&&MeetingStore.validId(CaptureService.microphoneMeeting);
         // Pause is a safety control, not a normal edit action: photo/UI operations
         // never gate stopping an actual microphone. Resume remains gated.
@@ -328,7 +332,7 @@ public class MainActivity extends Activity {
                 refreshing=false;if(isDestroyed()||!visible)return;
                 activeId=rid;activeState=rs;activePhotoId=rp;
                 if(pendingPhoto!=null&&(!pendingPhoto.equals(rp)||!rid.equals(pendingMeeting))){pendingPhoto=null;pendingMeeting=null;}
-                status.setText(LivingProductState.captureStatus(rs,MeetingStore.validId(CaptureService.microphoneMeeting),good)+"\n"+rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure));
+                status.setText((CaptureService.inputUnconfirmed?"Microphone status unconfirmed · Pause available":LivingProductState.captureStatus(rs,MeetingStore.validId(CaptureService.microphoneMeeting),good))+"\n"+rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure));
                 boolean ready=good&&!operation.get()&&!CaptureService.busy&&!CaptureService.launchPending&&SystemClock.elapsedRealtime()-lastCommand>300;
                 controls(!rid.isEmpty(),CaptureService.running,rs,ready);
                 refreshUploadConsent(savedOrigin,savedKey,checked,ready);
@@ -359,6 +363,8 @@ public class MainActivity extends Activity {
         });});
     }
     private void startMeeting(){
+        if(!captureForeground)return;
+        if(Build.VERSION.SDK_INT<29){toast("Verified recording requires Android 10 or later.");return;}
         if(!consent.isChecked()){toast("Ask everyone for consent before starting.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1);return;}
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},2);return;}
@@ -370,6 +376,7 @@ public class MainActivity extends Activity {
         final boolean auto=share.isChecked();final String enteredOrigin=endpoint.getText().toString();final boolean tokenEntered=!token.getText().toString().isEmpty();
         final String approvedOrigin=consentedOrigin,approvedKey=consentedKey;
         if(auto&&(!uploadVerified||!approvedOrigin.equals(verifiedOrigin)||!approvedKey.equals(verifiedKey))){invalidateUploadConsent();toast("Private server changed. Review and opt in again.");return;}
+        final LegacyStartGesture.Tap originalTap=new LegacyStartGesture.Tap(SystemClock.elapsedRealtime());pendingStartTap=originalTap;
         final String[] id={""};CaptureService.launchPending=true;
         if(!operation.compareAndSet(false,true)){CaptureService.launchPending=false;return;}
         controls(false,false,"",false);
@@ -381,11 +388,12 @@ public class MainActivity extends Activity {
             }catch(Exception ignored){}
             handler.post(()->{
                 operation.set(false);
-                if(id[0].isEmpty()||!visible||isDestroyed()){
+                if(id[0].isEmpty()||!visible||!captureForeground||isDestroyed()||pendingStartTap!=originalTap||!originalTap.fresh(SystemClock.elapsedRealtime())){
+                    originalTap.revoke();
                     CaptureService.launchPending=false;if(!id[0].isEmpty())IO.execute(()->{try{MeetingStore.interrupt(this,id[0]);}catch(Exception ignored){}});
                     if(visible){if(auto)invalidateUploadConsent();toast("Could not start; check server setup, permissions and storage.");}refresh();return;
                 }
-                activeId=id[0];activeState="starting";token.setText("");consent.setChecked(false);share.setChecked(false);command("start");
+                activeId=id[0];activeState="starting";token.setText("");consent.setChecked(false);share.setChecked(false);command("start",id[0],originalTap);
             });
         });
     }
@@ -399,11 +407,19 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] grant){super.onRequestPermissionsResult(r,p,grant);if(grant.length>0&&grant[0]==PackageManager.PERMISSION_GRANTED)toast("Permission granted. Tap Start meeting.");else toast("Microphone and visible recording notification required.");}
     private void command(String action){command(action,activeId);}
-    private void command(String action,String id){
+    private void command(String action,String id){command(action,id,null);}
+    private void command(String action,String id,LegacyStartGesture.Tap originalTap){
         if(!MeetingStore.validId(id)||!visible)return;lastCommand=SystemClock.elapsedRealtime();controls(true,CaptureService.running,activeState,false);
         Intent i=new Intent(this,CaptureService.class).setAction(action).putExtra("meeting",id);
+        if("pause".equals(action)||"finish".equals(action))i.putExtra("generation",CaptureService.commandGeneration);
+        if("start".equals(action)||"resume".equals(action)){
+            if(!captureForeground){CaptureService.launchPending=false;refresh();return;}
+            if(startGesture!=null)startGesture.revoke();LegacyStartGesture.Tap tap="start".equals(action)?originalTap:new LegacyStartGesture.Tap(SystemClock.elapsedRealtime());startGesture=CaptureService.stageGesture(id,action,tap);
+            if(startGesture==null){CaptureService.launchPending=false;toast("Recording request expired or release unavailable. Review local state before retrying.");refresh();return;}
+            i.putExtra("generation",startGesture.generation);
+        }
         try{if(action.equals("start"))startForegroundService(i);else startService(i);}
-        catch(Exception e){CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
+        catch(Exception e){if(startGesture!=null)startGesture.revoke();CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
         refresh();
     }
     private void toggle(){

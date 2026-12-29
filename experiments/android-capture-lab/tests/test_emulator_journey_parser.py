@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, screen_evidence, foreground_window, control_hit, notification_control, pause_snapshot, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
+from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, screen_evidence, foreground_window, control_hit, notification_control, notification_target, notification_gesture, pause_snapshot, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
 class ParserTests(unittest.TestCase):
     def test_exact(self):
         self.assertFalse(exact_status(ET.fromstring('<root><node package="com.inpersonmeetkit.capturetest.recordercheck" class="android.widget.TextView" text="NOT RECORDING"/></root>'),"RECORDING"))
@@ -93,6 +93,50 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(notification_control(root,"Pause / release mic"));root.remove(duplicate)
 
         self.assertEqual(safe_progress(["LAB_WINDOW:APP","LAB_HIT:VISIBLE","LAB_WINDOW:private.name","LAB_HIT:VISIBLE raw"]),["LAB_WINDOW:APP","LAB_HIT:VISIBLE"])
+    def test_notification_exact_row_expand_and_action(self):
+        def tree(*,expanded=False,duplicate=False,moved=False,wrong=False):
+            root=ET.Element("root")
+            row=ET.SubElement(root,"node",{"package":"com.android.systemui","resource-id":"com.android.systemui:id/expandableNotificationRow","bounds":"[20,180][700,650]"})
+            ET.SubElement(row,"node",{"package":"com.android.systemui","text":"MeetKit Capture Lab · RECORDING" if not wrong else "Other notification"})
+            if expanded:
+                ET.SubElement(row,"node",{"package":"com.android.systemui","text":"Pause / release mic","clickable":"true","enabled":"true","bounds":"[100,400][400,520]" if not moved else "[110,400][410,520]"})
+            else:
+                ET.SubElement(row,"node",{"package":"com.android.systemui","resource-id":"android:id/expand_button","content-desc":"Expand","clickable":"true","enabled":"true","bounds":"[620,200][680,260]"})
+            if duplicate:root.append(ET.fromstring(ET.tostring(row)))
+            return root
+        label="Pause / release mic"
+        collapsed=tree();expanded=tree(expanded=True)
+        self.assertEqual(notification_target(collapsed,label),("PRESENT_COLLAPSED","expand",(650,230)))
+        self.assertEqual(notification_target(expanded,label),("ACTION_VISIBLE","action",(250,460)))
+        self.assertEqual(notification_target(tree(wrong=True),label),("ROW_MISSING",None,None))
+        self.assertEqual(notification_target(tree(duplicate=True),label),("ROW_AMBIGUOUS",None,None))
+        mixed=tree(expanded=True);mixed.append(next(tree().iter("node")))
+        self.assertEqual(notification_target(mixed,label),("ROW_AMBIGUOUS",None,None))
+        duplicate_action=tree(expanded=True)
+        row=next(duplicate_action.iter("node"))
+        action=next(n for n in row.iter("node") if n.attrib.get("text")==label)
+        row.append(ET.fromstring(ET.tostring(action)))
+        self.assertEqual(notification_target(duplicate_action,label),("ACTION_AMBIGUOUS",None,None))
+        outside_action=tree()
+        ET.SubElement(outside_action,"node",{"package":"com.android.systemui","text":label,"clickable":"true","enabled":"true","bounds":"[100,400][400,520]"})
+        self.assertEqual(notification_target(outside_action,label),("PRESENT_COLLAPSED","expand",(650,230)))
+
+        noexpand=tree();next(n for n in noexpand.iter("node") if n.attrib.get("content-desc")=="Expand").set("content-desc","Collapse")
+        self.assertEqual(notification_target(noexpand,label),("ACTION_MISSING",None,None))
+        outside=tree();next(n for n in outside.iter("node") if n.attrib.get("content-desc")=="Expand").set("bounds","[680,200][740,260]")
+        self.assertEqual(notification_target(outside,label),("EXPAND_CLIPPED",None,None))
+        def run(pages):
+            touches=[];markers=[];it=iter(pages)
+            done=notification_gesture(label,lambda:next(it,None),touches.append,markers.append,lambda _:None)
+            return done,touches,markers
+        ok,taps,markers=run([(collapsed,"SYSTEM_UI"),(collapsed,"SYSTEM_UI"),(expanded,"SYSTEM_UI"),(expanded,"SYSTEM_UI")])
+        self.assertTrue(ok);self.assertEqual(taps,[(650,230),(250,460)])
+        self.assertIn("LAB_NOTIFICATION:PRESENT_COLLAPSED",markers)
+        self.assertEqual(run([(collapsed,"SYSTEM_UI"),(collapsed,"SYSTEM_UI")]*4)[:2],(False,[(650,230)]))
+        self.assertEqual(run([(collapsed,"SYSTEM_UI"),(collapsed,"APP")])[:2],(False,[]))
+        self.assertEqual(run([(expanded,"SYSTEM_UI"),(tree(expanded=True,moved=True),"SYSTEM_UI")])[:2],(False,[]))
+        self.assertEqual(run([(tree(duplicate=True),"SYSTEM_UI")]*6)[:2],(False,[]))
+        self.assertEqual(safe_progress(["LAB_NOTIFICATION:PRESENT_COLLAPSED","LAB_NOTIFICATION:private","LAB_NOTIFICATION:ACTION_VISIBLE raw"]),["LAB_NOTIFICATION:PRESENT_COLLAPSED"])
     def test_pause_snapshot(self):
         tree=ET.Element("root")
         for text in ["FINALIZING","Microphone released. Verifying local audio.\nPhase: AAC_PCM","private /raw/path"]:

@@ -10,6 +10,8 @@ final class LivingProductStateTest{
     eq(LivingProductState.captureStatus("paused",true,false),"Microphone recording");
     eq(LivingProductState.captureStatus("recording",false,true),"Capture not confirmed · microphone not observed");
     eq(LivingProductState.captureStatus("paused",false,true),"Paused · microphone off");
+    eq(LivingProductState.captureStatus("pausing",false,true),"Microphone stopped · saving segment");
+    eq(LivingProductState.captureStatus("finishing",false,true),"Microphone stopped · saving meeting");
     eq(LivingProductState.captureStatus("paused",false,false),"Capture status unavailable");
     eq(LivingProductState.captureStatus("interrupted",false,true),"Interrupted · review local evidence");
     eq(LivingProductState.delivery("local"),"Stored locally");

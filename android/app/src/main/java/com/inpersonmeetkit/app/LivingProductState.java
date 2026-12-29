@@ -12,6 +12,8 @@ final class LivingProductState {
     static String captureStatus(String state,boolean actualMic,boolean available){
         if(actualMic)return "Microphone recording";
         if(!available)return "Capture status unavailable";
+        if("pausing".equals(state))return "Microphone stopped · saving segment";
+        if("finishing".equals(state))return "Microphone stopped · saving meeting";
         if("paused".equals(state))return "Paused · microphone off";
         if("interrupted".equals(state))return "Interrupted · review local evidence";
         if("recording".equals(state)||"starting".equals(state))return "Capture not confirmed · microphone not observed";

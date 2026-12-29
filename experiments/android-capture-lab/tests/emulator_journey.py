@@ -109,17 +109,87 @@ def control_hit(tree,node,*,viewport=(0,0,720,1280)):
     if c-a<96 or d-b<96:return "CLIPPED",None
     return "VISIBLE",((a+c)//2,(b+d)//2)
 
-def notification_control(tree,label):
-    # Both the exact own notification title and action must share a
-    # SystemUI notification row, not merely occur somewhere on shade.
-    found=[]
+NOTIFICATION_STATES=frozenset(("ROW_MISSING","ROW_AMBIGUOUS","PRESENT_COLLAPSED","EXPAND_AMBIGUOUS",
+                               "EXPAND_CLIPPED","ACTION_MISSING","ACTION_AMBIGUOUS","ACTION_CLIPPED","ACTION_VISIBLE"))
+SYSTEM_UI="com.android.systemui"
+ROW_ID=SYSTEM_UI+":id/expandableNotificationRow"
+EXPAND_IDS=frozenset(("android:id/expand_button",SYSTEM_UI+":id/expand_button"))
+EXPAND_LABELS=frozenset(("Expand","Expand notification"))
+NOTIFICATION_TITLE="MeetKit Capture Lab · RECORDING"
+def own_notification_row(tree):
+    """Exactly one SystemUI notification row with the own complete recording title."""
+    candidates=[]
     for row in tree.iter("node"):
-        if row.attrib.get("package")!="com.android.systemui" or not row.attrib.get("resource-id","").endswith(":id/expandableNotificationRow"):continue
-        nodes=list(row.iter("node"))
-        titles=[n for n in nodes if n.attrib.get("package")=="com.android.systemui" and n.attrib.get("text")=="MeetKit Capture Lab · RECORDING"]
-        actions=[n for n in nodes if n.attrib.get("package")=="com.android.systemui" and n.attrib.get("text")==label and n.attrib.get("clickable")=="true" and n.attrib.get("enabled")=="true"]
-        if len(titles)==1 and len(actions)==1:found.extend(actions)
-    return found[0] if len(found)==1 else None
+        if row.attrib.get("package")!=SYSTEM_UI or row.attrib.get("resource-id")!=ROW_ID:continue
+        titles=[n for n in row.iter("node") if n.attrib.get("package")==SYSTEM_UI and n.attrib.get("text")==NOTIFICATION_TITLE]
+        if len(titles)>1:return "ROW_AMBIGUOUS",None
+        if len(titles)==1:candidates.append(row)
+    if len(candidates)>1:return "ROW_AMBIGUOUS",None
+    if not candidates:return "ROW_MISSING",None
+    return None,candidates[0]
+
+def notification_control(tree,label):
+    _,row=own_notification_row(tree)
+    if row is None:return None
+    actions=[n for n in row.iter("node") if n.attrib.get("package")==SYSTEM_UI and n.attrib.get("text")==label]
+    if len(actions)!=1:return None
+    action=actions[0]
+    return action if action.attrib.get("clickable")=="true" and action.attrib.get("enabled")=="true" else None
+
+def bounds_of(node):
+    m=re.fullmatch(r"\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]",node.attrib.get("bounds",""))
+    return tuple(map(int,m.groups())) if m else None
+
+def notification_target(tree,label):
+    """Return allowlisted observation and optional exact visible gesture target; no raw UI output."""
+    reason,row=own_notification_row(tree)
+    if row is None:return reason,None,None
+    nodes=list(row.iter("node"))
+    action_matches=[n for n in nodes if n.attrib.get("package")==SYSTEM_UI and n.attrib.get("text")==label]
+    if len(action_matches)>1:return "ACTION_AMBIGUOUS",None,None
+    rect=bounds_of(row)
+    viewport=(max(rect[0],0),max(rect[1],0),min(rect[2],720),min(rect[3],1280)) if rect else (0,0,0,0)
+    if action_matches:
+        action=notification_control(tree,label)
+        if action is None:return "ACTION_MISSING",None,None
+        hit,point=control_hit(tree,action,viewport=viewport)
+        return ("ACTION_VISIBLE","action",point) if hit=="VISIBLE" else ("ACTION_CLIPPED",None,None)
+    # Only an exact own row's explicit Expand affordance may be tapped.
+    # The system affordance may be smaller than our app's 48dp action
+    # targets; require full visibility, at least 24dp (48px), and exact
+    # resource ID + localized English expand label. Never tap the row body.
+    expand=[n for n in nodes if n.attrib.get("package")==SYSTEM_UI
+            and n.attrib.get("resource-id") in EXPAND_IDS and n.attrib.get("content-desc") in EXPAND_LABELS]
+    if len(expand)>1:return "EXPAND_AMBIGUOUS",None,None
+    if not expand:return "ACTION_MISSING",None,None
+    e=expand[0]
+    if e.attrib.get("clickable")!="true" or e.attrib.get("enabled")!="true":return "ACTION_MISSING",None,None
+    r=bounds_of(e)
+    if r is None or r[2]-r[0]<48 or r[3]-r[1]<48 or not (viewport[0]<=r[0]<r[2]<=viewport[2] and viewport[1]<=r[1]<r[3]<=viewport[3]):
+        return "EXPAND_CLIPPED",None,None
+    return "PRESENT_COLLAPSED","expand",((r[0]+r[2])//2,(r[1]+r[3])//2)
+
+def notification_gesture(label,observe,tap,emit,delay):
+    """One visible own-row expansion at most, then unique action. Fresh focus and identical target on each gesture."""
+    expanded=False
+    for _ in range(6):
+        first=observe()
+        if first is None:continue
+        tree,focus=first;emit("LAB_WINDOW:"+focus)
+        if focus!="SYSTEM_UI":continue
+        target=notification_target(tree,label);emit("LAB_NOTIFICATION:"+target[0])
+        if target[1] is None or target[1]=="expand" and expanded:
+            delay(.5);continue
+        fresh=observe()
+        if fresh is None:continue
+        current,current_focus=fresh;emit("LAB_WINDOW:"+current_focus)
+        if current_focus!="SYSTEM_UI":continue
+        latest=notification_target(current,label);emit("LAB_NOTIFICATION:"+latest[0])
+        if latest!=target:continue
+        if target[1]=="expand":
+            expanded=True;tap(target[2]);delay(.5);continue
+        tap(target[2]);return True
+    return False
 
 def safe_progress(lines):
     # Fixed allowlist; never echo subprocess errors, UI text, paths or XML.
@@ -142,6 +212,8 @@ def safe_progress(lines):
             seen.append("LAB_PAUSE:"+":".join(pause.groups()))
         w=re.fullmatch(r"LAB_WINDOW:([A-Z_]+)",line.strip())
         if w and w[1] in WINDOW_STATES:seen.append("LAB_WINDOW:"+w[1])
+        note=re.fullmatch(r"LAB_NOTIFICATION:([A-Z_]+)",line.strip())
+        if note and note[1] in NOTIFICATION_STATES:seen.append("LAB_NOTIFICATION:"+note[1])
         hit=re.fullmatch(r"LAB_HIT:([A-Z_]+)",line.strip())
         if hit and hit[1] in HIT_STATES:seen.append("LAB_HIT:"+hit[1])
     return seen
@@ -297,28 +369,16 @@ def main():
                 if not swipe(tree,direction):break
         stage(current_stage,"TIMEOUT");raise RuntimeError("UI control unavailable")
     def tap_notification(label):
-        # Real visible notification action, never hidden intent dispatch.
+        # Exact visible SystemUI own-row action only. No direct service intent.
         adb("shell","cmd","statusbar","expand-notifications",timeout=5)
-        for _ in range(5):
+        def observe():
             observed=safe_state(timeout=4)
-            if observed is None:continue
-            tree,_=observed;focus=window();print("LAB_WINDOW:"+focus,flush=True)
-            if focus!="SYSTEM_UI":continue
-            node=notification_control(tree,label)
-            hit,point=control_hit(tree,node);print("LAB_HIT:"+hit,flush=True)
-            if point is not None:
-                fresh=safe_state(timeout=4)
-                if fresh is None:continue
-                current,_=fresh;current_focus=window();print("LAB_WINDOW:"+current_focus,flush=True)
-                if current_focus!="SYSTEM_UI":continue
-                newest=notification_control(current,label)
-                after_hit,after_point=control_hit(current,newest);print("LAB_HIT:"+after_hit,flush=True)
-                if after_point is None or after_point!=point:continue
-                adb("shell","input","tap",str(after_point[0]),str(after_point[1]),timeout=5)
-                adb("shell","cmd","statusbar","collapse",timeout=5)
-                return
-            time.sleep(.5)
-        raise RuntimeError("Exact visible notification action unavailable")
+            return None if observed is None else (observed[0],window())
+        def touch(point):
+            adb("shell","input","tap",str(point[0]),str(point[1]),timeout=5)
+        if not notification_gesture(label,observe,touch,lambda marker:print(marker,flush=True),time.sleep):
+            raise RuntimeError("Exact visible notification action unavailable")
+        adb("shell","cmd","statusbar","collapse",timeout=5)
 
     def emit_hold_diagnostic(tree):
         first,_=diagnostic_codes(tree);persisted=None;journal=None

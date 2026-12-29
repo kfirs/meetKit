@@ -1,127 +1,325 @@
 #!/usr/bin/env python3
-"""No-mic smoke for an explicitly fresh, disposable, already-installed emulator.
-Never installs, grants permissions, checks capture consent or authorizes upload.
-Prepare narrow/RTL/large-font profiles in separate disposable emulators.
+"""Actual product no-mic smoke: exact APK, fresh offline disposable emulator.
+Never installs, grants permissions, checks capture consent, authorizes upload,
+launches camera or accesses real data. No recording qualification is implied.
 """
 import argparse
+import hashlib
+import ipaddress
 import json
+from pathlib import Path
 import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.inpersonmeetkit.app"
+LABEL = "MeetMeKit"
 FIXTURE_ORIGIN = "https://fixture.invalid"
+FIXTURE_ID = "9f564a10-46bc-4cde-8ce1-004aa0000001"
+BOUNDS = re.compile(r"^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$")
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def last_number(output, label):
+    values = re.findall(rf"{label}:\s*(\d+)", output)
+    if not values:
+        raise ValueError("Missing " + label)
+    return int(values[-1])
+
+
+def viewport(size, density, scale):
+    sizes = re.findall(r"(\d+)x(\d+)", size)
+    if not sizes:
+        raise ValueError("Missing display size")
+    width, height = map(int, sizes[-1])
+    dpi = last_number(density, r"(?:Physical|Override) density")
+    font = float(scale.strip()) if scale.strip() != "null" else 1.0
+    if not all(v > 0 for v in (width, height, dpi, font)):
+        raise ValueError("Invalid viewport")
+    return width, height, dpi, font
+
+
+def check_profile(profile, width, height, dpi, font, rtl):
+    dp = width * 160 / dpi
+    require(height >= width, "Portrait profile required")
+    if profile == "phone":
+        require(360 <= dp <= 440 and 0.9 <= font <= 1.2 and not rtl, "Expected standard phone profile")
+    else:
+        require(300 <= dp <= 360 and 1.5 <= font <= 2.1, "Expected narrow large-text profile")
+        require(rtl == (profile == "rtl-large"), "RTL profile mismatch")
+    return dp
+
+
+def rect(node):
+    match = BOUNDS.fullmatch(node.get("bounds", ""))
+    return tuple(map(int, match.groups())) if match else None
+
+
+def visible_rect(node, width, height, min_height=1):
+    b = rect(node)
+    if b is None:
+        return None
+    x1,y1,x2,y2=b
+    return b if 0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height and y2-y1 >= min_height and x2-x1 >= min_height else None
+
+
+def find_control(root, text, width, height, match="exact", action=False, min_height=1):
+    parents = {c:p for p in root.iter() for c in p}
+    results = {}
+    for node in root.iter("node"):
+        if node.get("package") != PACKAGE or node.get("visible-to-user")=="false":
+            continue
+        values=(node.get("text",""),node.get("content-desc",""))
+        matches = any(v==text if match=="exact" else v.endswith(text) if match=="suffix" else text in v for v in values)
+        if not matches:
+            continue
+        if action:
+            target=node
+            while target is not None and target.get("clickable")!="true":
+                target=parents.get(target)
+            if target is None or target.get("package")!=PACKAGE or target.get("enabled")!="true" or node.get("enabled")!="true":
+                continue
+            # Tap the matched child, never center an entire clickable dropdown
+            # list ancestor. Require the actual visible target itself to fit.
+            ancestor=visible_rect(target,width,height,min_height)
+            matched=visible_rect(node,width,height,min_height)
+            if ancestor is None or matched is None or not (ancestor[0]<=matched[0]<matched[2]<=ancestor[2] and ancestor[1]<=matched[1]<matched[3]<=ancestor[3]):
+                continue
+        b=visible_rect(node,width,height,min_height if action else 1)
+        if b is not None:
+            results[b]=node
+    if len(results)>1:
+        raise AssertionError("Ambiguous visible control: "+text)
+    return next(iter(results.values()),None)
+
+
+def permissions_from_dump(output):
+    result={}
+    for name, value in re.findall(r"(android\.permission\.(?:RECORD_AUDIO|POST_NOTIFICATIONS)): granted=(true|false)",output):
+        if name in result and result[name]!=value:
+            raise ValueError("Ambiguous permission receipt")
+        result[name]=value
+    return result
+
+
+def network_lines(output, kind):
+    lines=[line.strip() for line in output.splitlines() if line.strip()]
+    require(bool(lines), "Missing " + kind + " evidence")
+    return lines
+
+
+def loopback_network(value, version):
+    try:
+        network=ipaddress.ip_network(value,strict=False)
+        allowed=ipaddress.ip_network("127.0.0.0/8" if version==4 else "::1/128")
+        return network.version==version and network.subnet_of(allowed)
+    except ValueError:
+        return False
+
+
+def verify_isolated_network(links, address4, address6, routes4, routes6):
+    """Fail closed: only loopback is up/addressed/routable; no host-policy inference.
+    Requiring explicit loopback evidence for both families rejects truncated/unsupported output.
+    """
+    found_lo=False;seen=set()
+    for line in network_lines(links,"links"):
+        match=re.match(r"^\d+: ([^: ]+): <([^>]*)>.*\bstate ([A-Z_]+)(?:\s|$)",line)
+        require(match is not None,"Unrecognized interface evidence")
+        name=match[1].split("@",1)[0];flags=set(match[2].split(","));state=match[3]
+        require(name not in seen,"Duplicate interface evidence")
+        seen.add(name)
+        if name=="lo":
+            require("LOOPBACK" in flags and "UP" in flags,"Loopback interface not confirmed")
+            found_lo=True
+        else:
+            require("UP" not in flags and "LOWER_UP" not in flags and state=="DOWN","Non-loopback interface is not down: "+name)
+    require(found_lo,"Missing loopback interface evidence")
+
+    for version,addresses,routes in ((4,address4,routes4),(6,address6,routes6)):
+        found_address=False
+        for line in network_lines(addresses,f"IPv{version} addresses"):
+            match=re.match(r"^\d+: ([^ ]+) (inet6?) ([^ ]+)(?:\s|$)",line)
+            require(match is not None,"Unrecognized IPv address evidence")
+            name=match[1].split("@",1)[0];family=match[2]
+            require(name in seen and family==("inet" if version==4 else "inet6"),"Interface/address family mismatch")
+            require(name=="lo" and loopback_network(match[3],version),"Non-loopback or unrecognized address: "+name)
+            found_address=True
+        require(found_address,f"Missing IPv{version} loopback address")
+        found_route=False
+        for line in network_lines(routes,f"IPv{version} routes"):
+            parts=line.split()
+            nonforwarding=parts[0] in ("unreachable","prohibit","blackhole","throw")
+            # Even blocked routes must have no non-loopback device or next hop.
+            require(not {"via","nexthop","encap","nhid"}.intersection(parts),"External/ambiguous route next hop")
+            devices=[parts[i+1] for i,word in enumerate(parts[:-1]) if word=="dev"]
+            require(parts.count("dev")==len(devices) and all(device=="lo" for device in devices),"Non-loopback or malformed route device")
+            if nonforwarding:
+                require(len(parts)>1 and (parts[1]=="default" or loopback_network(parts[1],version) or _valid_network(parts[1],version)),"Malformed blocked route")
+                continue
+            destination=parts[1] if parts[0] in ("local","broadcast","unicast") and len(parts)>1 else parts[0]
+            require(len(devices)==1 and loopback_network(destination,version),"Usable non-loopback or unrecognized route")
+            found_route=True
+        require(found_route,f"Missing IPv{version} loopback route")
+
+
+def _valid_network(value,version):
+    try:return ipaddress.ip_network(value,strict=False).version==version
+    except ValueError:return False
+
+
+def apk_identity(badging):
+    require(re.search(r"^package: name='"+re.escape(PACKAGE)+r"'(?:\s|$)",badging,re.M),"Unexpected APK package")
+    require(re.search(r"^application-label:'MeetMeKit'$",badging,re.M),"Unexpected APK label")
+    require(re.search(r"^application: .*icon='[^']*meetmekit_launcher\.xml'",badging,re.M),"Unexpected APK launcher icon")
+    require(re.search(r"^launchable-activity: name='"+re.escape(PACKAGE)+r"\.MainActivity'",badging,re.M),"Unexpected APK activity")
+
+
+def fixture():
+    timestamp="2026-12-29T10:00:00Z"
+    return {"meeting_id":FIXTURE_ID,"title":"Synthetic prior meeting","state":"finished",
+            "started_at":timestamp,"ended_at":timestamp,"consent":True,
+            "automatic_upload":False,"delivery":"local","endpoint":"","token_key":"",
+            "items":[{"id":f"9f564a10-46bc-4cde-8ce1-004aa000{i:04d}","kind":"note",
+                      "captured_at":timestamp,"text":f"Synthetic note {i}"} for i in range(1,13)]}
+
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--serial", required=True)
-    parser.add_argument("--fresh-disposable-emulator", action="store_true", required=True)
-    args = parser.parse_args()
-    if not re.fullmatch(r"emulator-\d+", args.serial):
-        raise SystemExit("Only disposable emulator serials are accepted.")
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial",required=True)
+    parser.add_argument("--fresh-disposable-emulator",action="store_true",required=True)
+    parser.add_argument("--apk",type=Path,required=True,help="Exact already-installed candidate APK")
+    parser.add_argument("--aapt2",required=True,help="Verified Android SDK build-tools aapt2 executable")
+    parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
+    args=parser.parse_args()
+    require(re.fullmatch(r"emulator-\d+",args.serial) is not None,"Disposable emulator serial only")
+    with args.apk.open("rb") as apk_file:
+        expected_sha=hashlib.file_digest(apk_file,"sha256").hexdigest()
+    badging=subprocess.check_output([args.aapt2,"dump","badging",str(args.apk)],text=True,timeout=30)
+    apk_identity(badging)
 
     def sh(*cmd):
-        return subprocess.check_output(["adb", "-s", args.serial, "shell", *cmd], text=True, timeout=30)
+        return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,timeout=30).strip()
 
     def permissions():
-        return dict(re.findall(r"(android\.permission\.(?:RECORD_AUDIO|POST_NOTIFICATIONS)): granted=(true|false)", sh("dumpsys", "package", PACKAGE)))
+        return permissions_from_dump(sh("dumpsys","package",PACKAGE))
+
+    def offline(stage):
+        require(sh("settings","get","global","airplane_mode_on")=="1","Airplane mode required")
+        require(sh("settings","get","global","wifi_on")=="0","Wi-Fi must be off")
+        require(sh("settings","get","global","mobile_data")=="0","Mobile data must be off")
+        verify_isolated_network(sh("ip","-o","link","show"),
+                                sh("ip","-o","-4","address","show"),sh("ip","-o","-6","address","show"),
+                                sh("ip","-o","-4","route","show","table","all"),sh("ip","-o","-6","route","show","table","all"))
+        print("OFFLINE verified:",stage)
+
+    require(sh("getprop","ro.kernel.qemu")=="1","Not an emulator")
+    offline("before launch")
+    paths=sh("pm","path",PACKAGE).splitlines()
+    require(len(paths)==1 and re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk",paths[0]),"Expected one installed base APK")
+    installed=paths[0].removeprefix("package:")
+    require(sh("sha256sum",installed).split()[0]==expected_sha,"Installed APK does not match candidate")
+    resolved=sh("cmd","package","resolve-activity","--brief","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER",PACKAGE)
+    require(resolved.splitlines()[-1] in (PACKAGE+"/.MainActivity",PACKAGE+"/"+PACKAGE+".MainActivity"),"Launcher does not resolve to product Activity")
+    # No listing/reading preexisting records; fresh data is a prerequisite.
+    sh("run-as",PACKAGE,"sh","-c","'test ! -e files/meetings && test ! -e shared_prefs'")
+    initial=permissions()
+    require(initial.get("android.permission.RECORD_AUDIO")=="false" and initial.get("android.permission.POST_NOTIFICATIONS")=="false","Fresh mic and notification permissions must be denied")
+    width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
+    rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
+    dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
+    print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
+    dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
     def xml():
-        sh("uiautomator", "dump", "/data/local/tmp/meetkit-settings-smoke.xml")
-        return ET.fromstring(sh("cat", "/data/local/tmp/meetkit-settings-smoke.xml"))
+        sh("uiautomator","dump",dump_path)
+        tree=ET.fromstring(sh("cat",dump_path))
+        require(not any(n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")),"Unexpected permission dialog")
+        return tree
 
-    width,height=map(int,re.findall(r"(\d+)x(\d+)", sh("wm","size"))[-1])
-    print("Viewport:",width,height,sh("wm","density").strip(),"font",sh("settings","get","system","font_scale").strip(),"RTL",sh("settings","get","global","debug.force_rtl").strip())
-
-    def reveal(text, partial=False):
+    def reveal(text,match="exact",action=False):
         for direction in ("down","up"):
-            for _ in range(9):
-                for node in xml().iter("node"):
-                    if any((text in node.get(a,"") if partial else text==node.get(a,"")) for a in ("text","content-desc")):
-                        return node
+            for _ in range(20):
+                node=find_control(xml(),text,width,height,match,action,round(dpi*48/160))
+                if node is not None:
+                    return node
                 first,last=(height//3,height*3//4) if direction=="down" else (height*3//4,height//3)
                 sh("input","swipe",str(width//2),str(first),str(width//2),str(last),"240")
-        raise AssertionError("Control missing: "+text)
+        raise AssertionError("Control missing or undersized: "+text)
 
     def tap(text):
-        node=reveal(text)
-        assert node.get("enabled")=="true",text
-        x1,y1,x2,y2=map(int,re.findall(r"\d+",node.get("bounds")))
-        assert 0<=x1<x2<=width and 0<=y1<y2<=height,text
+        node=reveal(text,action=True)
+        x1,y1,x2,y2=rect(node)
         sh("input","tap",str((x1+x2)//2),str((y1+y2)//2))
-        time.sleep(.4)
+        time.sleep(.5)
 
     def type_text(field,value):
         tap(field)
         sh("input","text",value)
-        sh("input","keyevent","4")
+        if re.search(r"(?:mInputShown|mIsInputViewShown)=true",sh("dumpsys","input_method")):
+            sh("input","keyevent","4")
 
-    initial=permissions()
-    assert initial.get("android.permission.RECORD_AUDIO")=="false","Fresh denied mic permission required"
+    def capture_idle():
+        require(permissions()==initial,"Permission state changed")
+        require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
+        reveal("Microphone not observed","contains")
+        require(reveal("Everyone agrees to recording and photos").get("checked")=="false","Consent unexpectedly checked")
+        require(reveal("Allow automatic upload for this meeting").get("checked")=="false","Upload unexpectedly approved")
+
     try:
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2)
-        reveal("Agent preference: No default (local only)",True)
-        reveal("No matching verified private server",True)
-        assert reveal("Allow automatic upload for this meeting").get("enabled")=="false"
-        assert reveal("Everyone agrees to recording and photos").get("checked")=="false"
-        tap("Start meeting") # deliberate negative path, never check consent
-        assert permissions()==initial
-        reveal("Microphone not observed",True)
+        offline("after launch")
+        reveal(LABEL)
+        reveal("Agent preference: No default (local only)","contains")
+        reveal("No matching verified private server","contains")
+        require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
+        capture_idle();tap("Start meeting");capture_idle();offline("after unconsented Start")
         tap("Meetings")
-        reveal("No finished meetings in the loaded local list.",True)
-        tap("Refresh local meetings")
-        reveal("No finished meetings in the loaded local list.",True)
-        # Create only a bounded synthetic notes-only legacy manifest in this
-        # confirmed empty disposable debug app. No media, credentials, or upload.
-        fixture_id="9f564a10-46bc-4cde-8ce1-004aa0000001"
-        timestamp="2026-12-29T10:00:00Z"
-        fixture={"meeting_id":fixture_id,"title":"Synthetic prior meeting","state":"finished",
-                 "started_at":timestamp,"ended_at":timestamp,"consent":True,
-                 "automatic_upload":False,"delivery":"local","endpoint":"","token_key":"",
-                 "items":[{"id":f"9f564a10-46bc-4cde-8ce1-004aa000{i:04d}","kind":"note",
-                           "captured_at":timestamp,"text":f"Synthetic note {i}"} for i in range(1,13)]}
-        folder="files/meetings/"+fixture_id
-        sh("run-as",PACKAGE,"mkdir",folder) # MUST fail if fixture already exists
+        reveal("No finished meetings in the loaded local list.","contains")
+        tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains")
+        offline("before synthetic fixture")
+        folder="files/meetings/"+FIXTURE_ID
+        sh("run-as",PACKAGE,"mkdir",folder) # Must fail on fixture collision
         subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],
-                       input=json.dumps(fixture).encode(),check=True,timeout=15)
-        tap("Refresh local meetings")
-        reveal("Synthetic prior meeting")
+                       input=json.dumps(fixture()).encode(),check=True,timeout=15)
+        tap("Refresh local meetings");reveal("Synthetic prior meeting")
         tap("Open meeting: Synthetic prior meeting")
-        reveal("Finished local record",True)
-        reveal("Evidence 1–10 of 12",True)
-        reveal("Synthetic note 1",True)
-        tap("Next evidence page")
-        reveal("Evidence 11–12 of 12",True)
-        reveal("Synthetic note 12",True)
-        reveal("Unavailable — no verified transcript for this legacy record.",True)
-        assert reveal("Send to agent").get("enabled")=="false"
-        tap("Refresh selected meeting")
-        reveal("Synthetic prior meeting")
-        tap("Back to previous meetings")
-        reveal("Synthetic prior meeting")
-        tap("Settings · Agents")
-        type_text("Add agent display name","FixtureAgent")
+        reveal("Finished local record","contains");reveal("Evidence 1–10 of 12","contains");reveal("\nSynthetic note 1","suffix")
+        tap("Next evidence page");reveal("Evidence 11–12 of 12","contains");reveal("\nSynthetic note 12","suffix")
+        tap("Previous evidence page");reveal("Evidence 1–10 of 12","contains")
+        tap("Refresh selected meeting");reveal("Evidence 1–10 of 12","contains")
+        reveal("Unavailable — no verified transcript for this legacy record.","contains")
+        require(reveal("Send to agent").get("enabled")=="false","Unverified send enabled")
+        tap("Back to previous meetings");reveal("Synthetic prior meeting")
+        tap("Open meeting: Synthetic prior meeting");reveal("Finished local record","contains")
+        tap("Meetings");reveal("Synthetic prior meeting")
+        offline("after selected history")
+        tap("Settings · Agents");type_text("Add agent display name","FixtureAgent")
         tap("Add named agent");tap("Preferred agent");tap("FixtureAgent")
         tap("Preferred transcript language");tap("Hebrew")
-        reveal("Hebrew offline model requires device and app qualification.",True)
-        tap("Save agent and language preferences");tap("Save")
-        time.sleep(1);tap("Capture")
-        reveal("Agent preference: FixtureAgent (not connected)",True)
-        reveal("Transcript language preference: Hebrew",True)
-        sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2)
-        reveal("Agent preference: FixtureAgent (not connected)",True)
-        reveal("Transcript language preference: Hebrew",True)
-        tap("Settings · Agents")
-        type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
+        reveal("Hebrew offline model requires device and app qualification.","contains")
+        offline("before preference save")
+        tap("Save agent and language preferences");tap("Save");time.sleep(1);tap("Capture")
+        reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+        capture_idle()
+        offline("before reopen");sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");time.sleep(2);offline("after reopen")
+        reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+        tap("Settings · Agents");type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
         type_text("Writer token (never displayed or sent except to this server)","synthetic-fixture-only")
-        tap("Save private server setup");tap("Save");time.sleep(2);tap("Capture")
-        reveal("Automatic upload destination: "+FIXTURE_ORIGIN,True)
-        assert reveal("Allow automatic upload for this meeting").get("checked")=="false"
-        assert permissions()==initial
-        print("PASS: unconsented Start, empty history/refresh, preferences save/reopen, private origin display; no capture or upload authorized")
+        offline("before private origin save");tap("Save private server setup");tap("Save");time.sleep(2);tap("Capture")
+        reveal("Automatic upload destination: "+FIXTURE_ORIGIN,"contains")
+        capture_idle();offline("after final consent check")
+        print("PASS: exact product label/icon/launcher, profile bounds/48dp actions, unconsented Start, selected notes-only history/back/refresh, preference save/reopen and exact private origin. NO mic/camera/upload/agent activity qualified.")
     finally:
-        sh("rm","-f","/data/local/tmp/meetkit-settings-smoke.xml")
+        try:
+            offline("final cleanup")
+        finally:
+            sh("rm","-f",dump_path)
+
 
 if __name__=="__main__":
     main()
