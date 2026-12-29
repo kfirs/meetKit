@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.util.AtomicFile;
 import android.widget.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -56,17 +57,25 @@ public final class SyntheticCameraActivity extends Activity {
         // The delayed task uses ONLY the already granted synthetic output FD.
         // No listener, no background service, no camera, no network.
         new Handler(Looper.getMainLooper()).postDelayed(()->{
-            boolean wrote=false,denied=false;
-            try{retained.write(LATE);retained.flush();retained.getFD().sync();wrote=true;}catch(Exception ignored){}
-            finally{try{retained.close();}catch(IOException ignored){}}
-            // Verify a new read-only open of that exact synthetic URI is denied.
-            // Do not read contents or open any other URI.
-            try(ParcelFileDescriptor illegal=c.getContentResolver().openFileDescriptor(exact,"r")){}
-            catch(FileNotFoundException|SecurityException expected){denied=true;}
-            catch(Exception ignored){}
-            String status=wrote&&denied?(accepted?"SUCCESS_LATE_FD_REOPEN_DENIED":"CANCEL_LATE_FD_REOPEN_DENIED"):"HOLD";
-            try(FileOutputStream receipt=c.openFileOutput("receipt-"+id,Context.MODE_PRIVATE)){receipt.write(status.getBytes(StandardCharsets.US_ASCII));receipt.getFD().sync();}
-            catch(IOException ignored){}
+            String append="FAILED",closed="FAILED",reopen="UNKNOWN";
+            try{retained.write(LATE);retained.flush();retained.getFD().sync();append="OK";}catch(Exception ignored){}
+            try{retained.close();closed="OK";}catch(IOException ignored){}
+            // Same exact synthetic URI; read-only open attempt, no data read.
+            // A null handle or unexpected exception is NOT evidence of denial.
+            try(ParcelFileDescriptor probe=c.getContentResolver().openFileDescriptor(exact,"r")){
+                if(probe!=null)reopen="OPEN";
+            }catch(FileNotFoundException|SecurityException expected){
+                if(!"OPEN".equals(reopen))reopen="DENIED";
+            }catch(Exception ignored){}
+            String status=(accepted?"SAVE":"CANCEL")+"_APPEND_"+append+"_CLOSE_"+closed+"_REOPEN_"+reopen;
+            byte[] bounded=status.getBytes(StandardCharsets.US_ASCII);
+            if(bounded.length>64)return;
+            File target=new File(c.getFilesDir(),"receipt-"+id);
+            if(target.exists())return;
+            AtomicFile receipt=new AtomicFile(target);
+            FileOutputStream published=null;
+            try{published=receipt.startWrite();published.write(bounded);receipt.finishWrite(published);}
+            catch(Exception ignored){if(published!=null)receipt.failWrite(published);}
         },accepted?20000:35000);
         setResult(accepted?RESULT_OK:RESULT_CANCELED);
         finish();

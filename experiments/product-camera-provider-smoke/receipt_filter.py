@@ -6,7 +6,7 @@ from pathlib import Path
 
 STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","PHOTO_SUCCESS","LOCK","WAKE","PHOTO_CANCEL","PAUSE","PHOTO_LATE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","EXPORT","COMPLETE")
 FINISH_UI=("PRODUCT_CAPTURE_FINISH_UI:REQUEST_OR_SAVED_PASS","PRODUCT_CAPTURE_FINISH_UI:SAVED_PASS")
-SCOPE="PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_TEST_VARIANT"
+SCOPE="PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_DIAGNOSTIC_VARIANT"
 MAX_BYTES=1048576
 MAX_MARKERS=80
 STAGE_PATTERN="|".join(STAGES)
@@ -35,6 +35,13 @@ def verified(safe,invalid,scope="camera-provider"):
         expected.append("PRODUCT_CAPTURE:"+stage+":PASS")
     return ["DURATION" if x.startswith("PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:") else x for x in safe]==expected
 
+def late_diagnostics(text):
+    """Allowlist only the four exact synthetic readback outcomes per phase."""
+    allowed=re.compile(r"PRODUCT_CAMERA_LATE_DIAG:(SAVE|CANCEL):(?:RECEIPT:(?:UNAVAILABLE|INVALID|WRONG_PHASE|(?:SAVE|CANCEL)_APPEND_(?:OK|FAILED)_CLOSE_(?:OK|FAILED)_REOPEN_(?:DENIED|OPEN|UNKNOWN))|STAGE:(?:EXACT|INITIAL|OTHER|UNAVAILABLE)|CANONICAL:(?:EXACT|OTHER|UNAVAILABLE)|CANCELED:(?:ABSENT|PRESENT|UNAVAILABLE|NOT_APPLICABLE))")
+    rows=[line for line in text.splitlines() if line.startswith("PRODUCT_CAMERA_LATE_DIAG:")]
+    if len(rows)>8 or any(allowed.fullmatch(line) is None for line in rows):raise ValueError("Invalid finite camera diagnostic")
+    return tuple(rows)
+
 def signer_digest(text):
     certs=re.findall(r"^Signer #(\d+) certificate SHA-256 digest: ([0-9a-f]{64})$",text,re.M)
     if len(text)>MAX_BYTES or len(certs)!=1 or certs[0][0]!="1":raise ValueError("One exact signer required")
@@ -45,13 +52,18 @@ def main():
     p.add_argument("log",nargs="?")
     p.add_argument("--scope",choices=("camera-provider",))
     mode=p.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--filter",action="store_true");mode.add_argument("--require-pass",action="store_true");mode.add_argument("--signer",action="store_true")
+    mode.add_argument("--late-diagnostics",action="store_true");mode.add_argument("--filter",action="store_true");mode.add_argument("--require-pass",action="store_true");mode.add_argument("--signer",action="store_true")
     args=p.parse_args()
     if args.signer:
         print(signer_digest(sys.stdin.read(MAX_BYTES+1)));return 0
     if not args.log:return 1
     with Path(args.log).open("rb") as f:data=f.read(MAX_BYTES+1)
     if len(data)>MAX_BYTES:return 1
+    if args.late_diagnostics:
+        try:
+            for line in late_diagnostics(data.decode("utf-8","replace")):print(line)
+        except ValueError:return 1
+        return 0
     safe,invalid=collect(data.decode("utf-8","replace"))
     for line in safe:print(line)
     return 0 if not args.require_pass or verified(safe,invalid,args.scope) else 1

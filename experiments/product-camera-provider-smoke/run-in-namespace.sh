@@ -188,6 +188,7 @@ timeout -k 5 540 "$python" "$repo/android/tests/product_camera_provider_smoke.py
 capture_status=("${PIPESTATUS[@]}")
 set -e
 # Exact fixed optional diagnostic only; never raw guest data.
+"$python" "$lane/receipt_filter.py" "$base/capture.log" --late-diagnostics || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_CAMERA_DIAGNOSTIC;exit 1; }
 grep -E '^PRODUCT_CAPTURE_NOTE_(COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR))$' "$base/capture.log" | tail -4 || true
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/capture.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/capture.log" | sort -u || true

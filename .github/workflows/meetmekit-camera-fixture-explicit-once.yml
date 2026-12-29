@@ -1,6 +1,6 @@
 # Exact independently reviewed dedicated branch one-shot only.
 # Bind final reviewed source and affirmative independent diagnostic receipt.
-name: One-shot MeetMeKit explicit TEST-ONLY synthetic camera retention
+name: One-shot MeetMeKit explicit TEST-ONLY camera retention diagnostic
 on:
   push:
     branches: [codex/meetmekit-camera-fixture-explicit-qualification]
@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-camera-fixture-explicit-qualification' && github.event.before == '32d12dcea5a801aa3a456c8800c8c6401d8d9c72'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-camera-fixture-explicit-qualification' && github.event.before == 'd136da6f8bf100c2b6aa5ec576049b76e19b9719'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: 32d12dcea5a801aa3a456c8800c8c6401d8d9c72
+      MEETKIT_CAPTURE_APPROVED_PARENT: d136da6f8bf100c2b6aa5ec576049b76e19b9719
       MEETKIT_CAPTURE_LAB_RUN_ID: 52578727686
       MEETKIT_CAPTURE_LAB_SHA: 9284f29d1524a78cf42a129dd71727654f7553e2
     runs-on: ubuntu-24.04

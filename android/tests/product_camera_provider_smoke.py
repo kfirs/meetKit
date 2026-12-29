@@ -1108,25 +1108,46 @@ def main():
             time.sleep(.25)
         else:raise Hold("CAMERA_RESULT_NOT_COMMITTED")
         wait_status("Microphone recording");assert_op(True);notice(True);assert_offline()
-    def wait_late(meeting,pid,receipt,expected):
-        require(receipt in {"SUCCESS_LATE_FD_REOPEN_DENIED","CANCEL_LATE_FD_REOPEN_DENIED"} and any(pid==r[0] for r in camera_requests),"CAMERA_RECEIPT_SCOPE")
-        deadline=time.monotonic()+45
+    def wait_late(meeting,pid,accepted,initial,expected,canonical_pid,canonical_bytes):
+        require(type(accepted) is bool and any(pid==r[0] for r in camera_requests) and any(canonical_pid==r[0] for r in camera_requests),"CAMERA_RECEIPT_SCOPE")
+        deadline=time.monotonic()+45;got=None
         while time.monotonic()<deadline:
             try:
-                got=adb("exec-out","run-as",C.FIXTURE,"head","-c","65","files/receipt-"+pid,timeout=3)
-                if got==receipt.encode("ascii"):
-                    require(read_photo(meeting,pid,".camera.tmp")==expected,"CAMERA_LATE_BYTES")
-                    return
-                if got:raise Hold("CAMERA_LATE_RECEIPT_INVALID")
+                found=adb("exec-out","run-as",C.FIXTURE,"head","-c","65","files/receipt-"+pid,timeout=3)
+                if found:got=found;break
             except Hold as exc:
                 if str(exc)!="COMMAND_HOLD":raise
             time.sleep(.5)
-        raise Hold("CAMERA_LATE_RECEIPT_UNAVAILABLE")
+        # Diagnostic readback is independently scoped to exact fixture-owned
+        # media identities, even if the atomic receipt was absent or nonpassing.
+        require(selected_meeting()==meeting and current_component()==C.PRODUCT_COMPONENT,"CAMERA_DIAG_SCOPE")
+        status=C.late_receipt(got,accepted)
+        def probe(read,expected,initial=None):
+            try:return C.late_bytes(read(),expected,initial)
+            except Hold:return "UNAVAILABLE"
+        stage=probe(lambda:read_photo(meeting,pid,".camera.tmp"),expected,initial)
+        canonical=probe(lambda:read_photo(meeting,canonical_pid,".jpg"),canonical_bytes)
+        cancelled="NOT_APPLICABLE"
+        if not accepted:
+            try:cancelled="ABSENT" if photo_absent(meeting,pid) else "PRESENT"
+            except Hold:cancelled="UNAVAILABLE"
+        phase="SAVE" if accepted else "CANCEL"
+        print("PRODUCT_CAMERA_LATE_DIAG:"+phase+":RECEIPT:"+status,flush=True)
+        print("PRODUCT_CAMERA_LATE_DIAG:"+phase+":STAGE:"+stage,flush=True)
+        print("PRODUCT_CAMERA_LATE_DIAG:"+phase+":CANONICAL:"+canonical,flush=True)
+        print("PRODUCT_CAMERA_LATE_DIAG:"+phase+":CANCELED:"+cancelled,flush=True)
+        require(status!="UNAVAILABLE","CAMERA_LATE_RECEIPT_UNAVAILABLE")
+        require(status not in {"INVALID","WRONG_PHASE"},"CAMERA_LATE_RECEIPT_INVALID")
+        require(status==phase+"_APPEND_OK_CLOSE_OK_REOPEN_DENIED","CAMERA_LATE_RECEIPT_FAILED")
+        require(stage=="EXACT","CAMERA_LATE_BYTES")
+        require(canonical=="EXACT","CAMERA_SNAPSHOT_CHANGED")
+        require(cancelled==("NOT_APPLICABLE" if accepted else "ABSENT"),"CAMERA_CANCEL_PRESENT")
+        require(selected_meeting()==meeting and current_component()==C.PRODUCT_COMPONENT,"CAMERA_DIAG_SCOPE")
     def stage_begin(value):
         nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
     def stage_pass():assert_offline();emit(stage,"PASS")
     try:
-        print("PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_TEST_VARIANT",flush=True)
+        print("PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_DIAGNOSTIC_VARIANT",flush=True)
         emit(stage,"BEGIN")
         require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetmekit-camera-fixture-explicit-qualification","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
@@ -1197,7 +1218,7 @@ def main():
         require(C.snapshot(manifest(meeting),meeting,camera_requests,"recording")["id"]==first_photo,"CAMERA_PHOTO_SCOPE")
         jpeg,late=C.fixture_bytes()
         require(read_photo(meeting,first_photo,".jpg")==jpeg and read_photo(meeting,first_photo,".camera.tmp")==jpeg,"CAMERA_EARLY_BYTES")
-        wait_late(meeting,first_photo,"SUCCESS_LATE_FD_REOPEN_DENIED",jpeg+late)
+        wait_late(meeting,first_photo,True,jpeg,jpeg+late,first_photo,jpeg)
         require(read_photo(meeting,first_photo,".jpg")==jpeg,"CAMERA_SNAPSHOT_CHANGED")
         assert_op(True);notice(True);stage_pass()
         stage_begin("LOCK")
@@ -1230,7 +1251,7 @@ def main():
         stage_pass()
         stage_begin("PHOTO_LATE")
         assert_op(False)
-        wait_late(meeting,cancel_photo,"CANCEL_LATE_FD_REOPEN_DENIED",late)
+        wait_late(meeting,cancel_photo,False,b"",late,first_photo,jpeg)
         assert_op(False)
         require(manifest(meeting)==first_manifest and photo_absent(meeting,cancel_photo) and read_photo(meeting,first_photo,".jpg")==jpeg and read_photo(meeting,first_photo,".camera.tmp")==jpeg+late,"CAMERA_LATE_ALTERED_CANONICAL")
         stage_pass()

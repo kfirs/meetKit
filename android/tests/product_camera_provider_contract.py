@@ -204,3 +204,21 @@ def validate_zip(data,stored,meeting,expected):
         require(set(exported)=={"meeting_id","title","started_at","ended_at","consent","items","recovery_required","unverified_local_media","retained_unverified_camera_source_count"} and exported["retained_unverified_camera_source_count"]==2 and exported["unverified_local_media"]==[] and exported["recovery_required"] is True and all(exported[k]==j[k] for k in ("meeting_id","title","started_at","ended_at","consent","items")),"CAMERA_ZIP_METADATA")
         for name,item in saved.items():
             contents=archive.read(name);require(len(contents)==item["size_bytes"] and hashlib.sha256(contents).hexdigest()==item["sha256"],"CAMERA_ZIP_DIGEST")
+
+def late_receipt(raw,accepted):
+    """Finite status, never echo data or infer denial from an unknown outcome."""
+    require(type(accepted) is bool,"CAMERA_RECEIPT_SCOPE")
+    if raw is None or raw==b"":return "UNAVAILABLE"
+    if type(raw) is not bytes or len(raw)>64:return "INVALID"
+    try:status=raw.decode("ascii")
+    except UnicodeError:return "INVALID"
+    if re.fullmatch(r"(SAVE|CANCEL)_APPEND_(OK|FAILED)_CLOSE_(OK|FAILED)_REOPEN_(DENIED|OPEN|UNKNOWN)",status) is None:return "INVALID"
+    if not status.startswith(("SAVE" if accepted else "CANCEL")+"_"):return "WRONG_PHASE"
+    return status
+
+def late_bytes(actual,expected,initial=None):
+    """Only compare bounded exact synthetic byte arrays; return no contents."""
+    require(type(actual) is bytes and type(expected) is bytes and (initial is None or type(initial) is bytes),"CAMERA_DIAG_SCOPE")
+    if actual==expected:return "EXACT"
+    if initial is not None and actual==initial:return "INITIAL"
+    return "OTHER"

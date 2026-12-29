@@ -149,6 +149,45 @@ class Contract(unittest.TestCase):
         self.assertIn("-camera-back none -camera-front none",child)
         self.assertNotIn("am start",child)
         self.assertIn("camera-provider",(lane/"ci-product-capture-once.sh").read_text())
+    def test_late_finite_status_and_independent_bytes(self):
+        for accepted in (True,False):
+            phase="SAVE" if accepted else "CANCEL"
+            for append in ("OK","FAILED"):
+                for closed in ("OK","FAILED"):
+                    for reopen in ("DENIED","OPEN","UNKNOWN"):
+                        status=phase+"_APPEND_"+append+"_CLOSE_"+closed+"_REOPEN_"+reopen
+                        self.assertEqual(C.late_receipt(status.encode(),accepted),status)
+            self.assertEqual(C.late_receipt(("CANCEL" if accepted else "SAVE").encode()+b"_APPEND_OK_CLOSE_OK_REOPEN_DENIED",accepted),"WRONG_PHASE")
+            for bad in (b"HOLD",b"SAVE_APPEND_OK",b"private data",b"x"*65,b"\xff"):
+                self.assertEqual(C.late_receipt(bad,accepted),"INVALID")
+            for absent in (None,b""):self.assertEqual(C.late_receipt(absent,accepted),"UNAVAILABLE")
+        self.assertEqual(C.late_bytes(JPEG+LATE,JPEG+LATE,JPEG),"EXACT")
+        self.assertEqual(C.late_bytes(JPEG,JPEG+LATE,JPEG),"INITIAL")
+        self.assertEqual(C.late_bytes(LATE,JPEG+LATE,JPEG),"OTHER")
+        self.assertEqual(C.late_bytes(JPEG,JPEG),"EXACT")
+        self.assertEqual(C.late_bytes(JPEG+LATE,JPEG),"OTHER")
+    def test_atomic_fixture_and_exact_diagnostic_allowlist(self):
+        import importlib.util
+        lane=Path(__file__).resolve().parents[2]/"experiments/product-camera-provider-smoke"
+        source=(lane/"fixture/SyntheticCameraActivity.java").read_text()
+        self.assertIn("AtomicFile receipt=new AtomicFile(target)",source)
+        self.assertIn("published=receipt.startWrite();published.write(bounded);receipt.finishWrite(published);",source)
+        self.assertIn("if(published!=null)receipt.failWrite(published);",source)
+        self.assertIn('if(probe!=null)reopen="OPEN"',source)
+        self.assertIn('if(!"OPEN".equals(reopen))reopen="DENIED"',source)
+        self.assertIn("bounded.length>64",source)
+        harness=(lane.parents[1]/"android/tests/product_camera_provider_smoke.py").read_text()
+        helper=harness.split("def wait_late(",1)[1].split("def stage_begin(",1)[0]
+        self.assertLess(helper.index("stage=probe("),helper.index('require(status==phase+"_APPEND_OK_CLOSE_OK_REOPEN_DENIED"'))
+        self.assertLess(helper.index("canonical=probe("),helper.index('require(status==phase+"_APPEND_OK_CLOSE_OK_REOPEN_DENIED"'))
+        self.assertIn('require(stage=="EXACT","CAMERA_LATE_BYTES")',helper)
+        self.assertIn('require(canonical=="EXACT","CAMERA_SNAPSHOT_CHANGED")',helper)
+        spec=importlib.util.spec_from_file_location("camera_diag",lane/"receipt_filter.py");r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
+        allowed=["PRODUCT_CAMERA_LATE_DIAG:SAVE:RECEIPT:SAVE_APPEND_FAILED_CLOSE_OK_REOPEN_DENIED","PRODUCT_CAMERA_LATE_DIAG:SAVE:STAGE:INITIAL","PRODUCT_CAMERA_LATE_DIAG:SAVE:CANONICAL:EXACT","PRODUCT_CAMERA_LATE_DIAG:SAVE:CANCELED:NOT_APPLICABLE"]
+        self.assertEqual(r.late_diagnostics("\n".join(allowed)),tuple(allowed))
+        for bad in ("PRODUCT_CAMERA_LATE_DIAG:SAVE:RECEIPT:arbitrary string","PRODUCT_CAMERA_LATE_DIAG:SAVE:STAGE:private-byte-data","PRODUCT_CAMERA_LATE_DIAG:OTHER:CANONICAL:EXACT"):
+            with self.assertRaises(ValueError):r.late_diagnostics(bad)
+        with self.assertRaises(ValueError):r.late_diagnostics("\n".join(allowed*3))
     def test_exact_receipt(self):
         import importlib.util
         p=Path(__file__).resolve().parents[2]/"experiments/product-camera-provider-smoke/receipt_filter.py"
