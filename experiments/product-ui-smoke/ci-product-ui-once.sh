@@ -131,6 +131,7 @@ timeout -k 10 780 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME
 child_status=("${PIPESTATUS[@]}")
 set -e
 if [[ "$mode" == visual-only ]];then
+  "$fixture_python" "$lane/visual_diagnostics.py" "$base/child.log" || true
   [[ "${child_status[*]}" == "0 0" ]] && [[ $(grep -cx 'PRODUCT_UI_CHILD:VISUAL_ONLY_PASS' "$base/child.log") == 1 ]] || { echo "PRODUCT_UI:HOLD_VISUAL_ONLY";exit 1; }
   "$fixture_python" "$lane/visual_artifact_receipt.py" "$base/visual-smoke.log" "$base/visual-png" || { echo "PRODUCT_UI:HOLD_VISUAL_RECEIPT";exit 1; }
   qualified=1

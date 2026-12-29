@@ -1112,11 +1112,31 @@ def main():
             if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
 
     def observe_visual_only():
-        from product_visual_evidence import VisualEvidence
+        from product_visual_evidence import VisualEvidence,VisualHold
         from product_usability_observer import app_semantic_node,box,source_safe,inside,observed_touch,Hold
         from dataclasses import asdict
-        require((width,height,dpi,font,rtl)==(720,1280,320,1.0,False),"Exact 360dp portrait visual profile")
-        evidence=VisualEvidence(args.visual_output,width,height)
+        def visual_reason(exc):
+            if isinstance(exc,VisualHold):
+                code=str(exc)
+                return code if code in {"VISUAL_EVIDENCE_HOLD","PNG_HEADER_OR_BOUND","PNG_DIMENSIONS","PNG_INCOMPLETE","OUTPUT_PATH","OUTPUT_EXISTS","STAGE_ORDER","WINDOW_BEFORE","CHECKPOINT_BEFORE","WINDOW_AFTER","CHECKPOINT_AFTER","IMAGE_READBACK","RECEIPT_INCOMPLETE"} else "VISUAL_EVIDENCE_HOLD"
+            if isinstance(exc,Hold):return "OBSERVED_TOUCH"
+            if isinstance(exc,subprocess.TimeoutExpired):return "TIMEOUT"
+            if isinstance(exc,subprocess.CalledProcessError):return "COMMAND"
+            if isinstance(exc,OSError):return "IO"
+            if isinstance(exc,ET.ParseError):return "XML_PARSE"
+            return "PREDICATE"
+        from contextlib import contextmanager
+        @contextmanager
+        def visual_phase(name):
+            print("PRODUCT_UI_VISUAL_PHASE:"+name+":BEGIN",flush=True)
+            try:yield
+            except Exception as exc:
+                print("PRODUCT_UI_VISUAL_PHASE_HOLD:"+name+":"+visual_reason(exc),flush=True);raise
+            else:print("PRODUCT_UI_VISUAL_PHASE:"+name+":PASS",flush=True)
+        with visual_phase("INIT_PROFILE"):
+            require((width,height,dpi,font,rtl)==(720,1280,320,1.0,False),"Exact 360dp portrait visual profile")
+        with visual_phase("INIT_OUTPUT"):
+            evidence=VisualEvidence(args.visual_output,width,height)
         def own():return settings_window_evidence(sh("dumpsys","window"))==OWN_SETTINGS_WINDOW
         def tree():
             require(own(),"Visual own window");t=raw_tree();require(own(),"Visual own window changed");require(not any(n.get("package","").endswith("permissioncontroller") for n in t.iter("node")),"Visual permission overlay");return t
@@ -1128,17 +1148,19 @@ def main():
         def node(t,rid,label,desc=False,action=False):return app_semantic_node(t,rid,label,description=desc,action=action)
         def seen(t,rid,label,desc=False):return node(t,rid,label,desc) is not None
         def capture(stage,checkpoint):
-            evidence.take(stage,boundary=boundary,own_window=own,checkpoint=lambda:checkpoint(tree()),screenshot=shot)
+            with visual_phase({"idle-capture":"IDLE","history-list":"LIST_IMAGE","history-detail":"DETAIL_IMAGE","settings":"SETTINGS_IMAGE"}[stage]):
+                evidence.take(stage,boundary=boundary,own_window=own,checkpoint=lambda:checkpoint(tree()),screenshot=shot)
             print("PRODUCT_UI_VISUAL:"+stage+":PASS",flush=True)
         def transition(stage,rid,label,post,desc=False):
-            reveal(label,action=True)
+            with visual_phase(stage+"_REVEAL"):reveal(label,action=True)
             def target(t):
                 n=node(t,rid,label,desc,True);return (box(n.get('bounds','')),(rid,label)) if n is not None else None
-            obtained=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:sh("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:sh("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary)
+            with visual_phase(stage+"_TOUCH"):
+                obtained=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:sh("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:sh("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary)
             print("PRODUCT_UI_OBSERVATION:"+json.dumps(asdict(obtained),separators=(',',':')),flush=True)
             print("PRODUCT_UI_VISUAL_TOUCH:"+stage+":PASS",flush=True)
         # Capture only after the existing denied-consent Start and microphone-off checks.
-        reveal(LABEL)
+        with visual_phase("IDLE_REVEAL"):reveal(LABEL)
         def idle(t):
             rows=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('resource-id')==PACKAGE+':id/capture_status' and n.get('visible-to-user')!='false']
             return len(rows)==1 and rows[0].get('text','').startswith("Microphone not observed") and seen(t,"nav_meetings","Meetings")
@@ -1146,23 +1168,26 @@ def main():
         advance("HISTORY_EMPTY")
         transition("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
         advance("FIXTURE");offline("before synthetic fixture")
-        folder="files/meetings/"+FIXTURE_ID;payload=json.dumps(fixture()).encode();require(len(payload)<16384,"Fixture bound")
-        sh("run-as",PACKAGE,"mkdir",folder)
-        subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],input=payload,check=True,timeout=15,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-        actual=subprocess.check_output(["adb","-s",args.serial,"exec-out","run-as",PACKAGE,"cat",folder+"/meeting.json"],stderr=subprocess.PIPE,timeout=8)
-        require(actual==payload,"Exact synthetic fixture readback")
-        tap("Refresh local meetings");reveal("Synthetic prior meeting")
+        with visual_phase("FIXTURE_WRITE"):
+            folder="files/meetings/"+FIXTURE_ID;payload=json.dumps(fixture()).encode();require(len(payload)<16384,"Fixture bound")
+            sh("run-as",PACKAGE,"mkdir",folder)
+            subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],input=payload,check=True,timeout=15,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        with visual_phase("FIXTURE_READ"):
+            actual=subprocess.check_output(["adb","-s",args.serial,"exec-out","run-as",PACKAGE,"cat",folder+"/meeting.json"],stderr=subprocess.PIPE,timeout=8)
+            require(actual==payload,"Exact synthetic fixture readback")
+        with visual_phase("LIST_REFRESH"):tap("Refresh local meetings");reveal("Synthetic prior meeting")
         description="Open meeting: Synthetic prior meeting"
-        reveal(description,action=True)
+        with visual_phase("LIST_REVEAL"):reveal(description,action=True)
         capture("history-list",lambda t:seen(t,"history_row",description,True) and not seen(t,"history_selected_heading","Synthetic prior meeting"))
         advance("HISTORY_DETAIL")
         transition("OPEN","history_row",description,lambda t:seen(t,"history_selected_heading","Synthetic prior meeting"),True)
-        reveal("Synthetic prior meeting");capture("history-detail",lambda t:seen(t,"history_selected_heading","Synthetic prior meeting") and not seen(t,"history_row",description,True))
+        with visual_phase("DETAIL_REVEAL"):reveal("Synthetic prior meeting")
+        capture("history-detail",lambda t:seen(t,"history_selected_heading","Synthetic prior meeting") and not seen(t,"history_row",description,True))
         advance("SETTINGS_AGENT")
         transition("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         capture("settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after visual screenshots");boundary()
-        receipts=evidence.finish()
+        with visual_phase("FINAL_RECEIPT"):receipts=evidence.finish()
         for r in receipts:print("PRODUCT_UI_VISUAL_IMAGE:"+r['stage']+":"+str(r['width'])+":"+str(r['height'])+":"+r['sha256'],flush=True)
         emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS",flush=True)
 

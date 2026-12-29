@@ -8,14 +8,14 @@ STAGES=('idle-capture','history-list','history-detail','settings')
 MAX_PNG=12*1024*1024
 PNG=b'\x89PNG\r\n\x1a\n'
 class VisualHold(ValueError):pass
-def need(ok):
-    if not ok:raise VisualHold('VISUAL_EVIDENCE_HOLD')
+def need(ok,code="VISUAL_EVIDENCE_HOLD"):
+    if not ok:raise VisualHold(code)
 def sanitized_png(raw,width,height):
     """Preserve image bytes and safe color chunks, strip ancillary metadata.
     Reject unknown critical chunks, invalid CRC, duplicate headers and trailing bytes.
     """
-    need(type(raw) is bytes and 33<=len(raw)<=MAX_PNG and raw.startswith(PNG))
-    need(type(width) is int and type(height) is int and 1<=width<=4096 and 1<=height<=4096)
+    need(type(raw) is bytes and 33<=len(raw)<=MAX_PNG and raw.startswith(PNG),"PNG_HEADER_OR_BOUND")
+    need(type(width) is int and type(height) is int and 1<=width<=4096 and 1<=height<=4096,"PNG_DIMENSIONS")
     pos=8;chunks=[];seen=set();idat=False;ended=False;count=0
     critical={b'IHDR',b'PLTE',b'IDAT',b'IEND'};color={b'sRGB':1,b'gAMA':4,b'cHRM':32,b'tRNS':None}
     while pos<len(raw):
@@ -29,28 +29,28 @@ def sanitized_png(raw,width,height):
         if kind in color:need(kind not in seen and not idat and (color[kind] is None and 0<size<=256 or color[kind] is not None and size==color[kind]))
         if kind in critical or kind in color:chunks.append(raw[pos:end])
         seen.add(kind);pos=end;count+=1
-    need(ended);result=PNG+b''.join(chunks);need(len(result)<=MAX_PNG);return result
+    need(ended,"PNG_INCOMPLETE");result=PNG+b''.join(chunks);need(len(result)<=MAX_PNG);return result
 
 def sha(b):return hashlib.sha256(b).hexdigest()
 class VisualEvidence:
     def __init__(self,folder,width,height):
-        self.folder=Path(folder);need(self.folder.is_absolute() and self.folder.name=='visual-png' and self.folder.parent.resolve()==self.folder.parent and self.folder.parent.is_dir())
-        need(not self.folder.exists() and not self.folder.is_symlink());self.folder.mkdir(mode=0o700);self.width=width;self.height=height;self.receipts=[]
+        self.folder=Path(folder);need(self.folder.is_absolute() and self.folder.name=='visual-png' and self.folder.parent.resolve()==self.folder.parent and self.folder.parent.is_dir(),"OUTPUT_PATH")
+        need(not self.folder.exists() and not self.folder.is_symlink(),"OUTPUT_EXISTS");self.folder.mkdir(mode=0o700);self.width=width;self.height=height;self.receipts=[]
     def take(self,stage,*,boundary,own_window,checkpoint,screenshot):
-        need(len(self.receipts)<len(STAGES) and stage==STAGES[len(self.receipts)])
+        need(len(self.receipts)<len(STAGES) and stage==STAGES[len(self.receipts)],"STAGE_ORDER")
         # These callbacks must be the existing actual trusted runner checks,
         # not caller-provided fixture text or a synthetic Boolean in production.
-        boundary();need(own_window() is True and checkpoint() is True)
+        boundary();need(own_window() is True,"WINDOW_BEFORE");need(checkpoint() is True,"CHECKPOINT_BEFORE")
         image=sanitized_png(screenshot(),self.width,self.height)
-        need(own_window() is True and checkpoint() is True);boundary()
+        need(own_window() is True,"WINDOW_AFTER");need(checkpoint() is True,"CHECKPOINT_AFTER");boundary()
         name=stage+'.png';path=self.folder/name
         flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0)
         fd=os.open(path,flags,0o600)
         with os.fdopen(fd,'wb') as out:out.write(image)
-        need(path.is_file() and not path.is_symlink() and path.read_bytes()==image)
+        need(path.is_file() and not path.is_symlink() and path.read_bytes()==image,"IMAGE_READBACK")
         self.receipts.append({'stage':stage,'name':name,'width':self.width,'height':self.height,'sha256':sha(image)})
     def finish(self):
-        need(tuple(x['stage'] for x in self.receipts)==STAGES)
+        need(tuple(x['stage'] for x in self.receipts)==STAGES,"RECEIPT_INCOMPLETE")
         need(set(p.name for p in self.folder.iterdir())=={x['name'] for x in self.receipts})
         for r in self.receipts:
             path=self.folder/r['name'];need(not path.is_symlink() and stat.S_ISREG(path.stat().st_mode) and sha(path.read_bytes())==r['sha256'])

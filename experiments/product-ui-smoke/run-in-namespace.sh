@@ -48,6 +48,7 @@ cleanup(){
   exit "$rc"
 }
 trap cleanup EXIT
+if [[ "$mode" == visual-only ]];then echo "PRODUCT_UI_CHILD:BEGIN";fi
 mkdir -p "$ANDROID_AVD_HOME/MeetMeKitUI.avd" "$base/tmp"
 cat >"$ANDROID_AVD_HOME/MeetMeKitUI.ini" <<AVD
 avd.ini.encoding=UTF-8
@@ -174,10 +175,16 @@ if [[ "$mode" == insets-diagnostic-only ]];then
   exit 0
 fi
 if [[ "$mode" == visual-only ]];then
+  echo "PRODUCT_UI_CHILD:VISUAL_SMOKE_BEGIN"
   set +e
   timeout -k 5 280 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone --observe-visual-only --visual-output "$base/visual-png" --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/visual-smoke.log" 1048576
   visual_status=("${PIPESTATUS[@]}")
   set -e
+  "$python" "$lane/visual_diagnostics.py" "$base/visual-smoke.log" || true
+  if [[ "${visual_status[*]}" == "0 0" ]];then echo "PRODUCT_UI_CHILD:VISUAL_PIPELINE:PASS"
+  elif [[ "${visual_status[1]:-1}" != 0 ]];then echo "PRODUCT_UI_CHILD:VISUAL_PIPELINE:LOG_FAILURE"
+  elif [[ "${visual_status[0]:-1}" == 124 || "${visual_status[0]:-1}" == 137 ]];then echo "PRODUCT_UI_CHILD:VISUAL_PIPELINE:TIMEOUT"
+  else echo "PRODUCT_UI_CHILD:VISUAL_PIPELINE:COMMAND_FAILURE";fi
   [[ "${visual_status[*]}" == "0 0" ]] || { echo "PRODUCT_UI_CHILD:HOLD_VISUAL_SMOKE";exit 1; }
   "$python" "$lane/visual_artifact_receipt.py" "$base/visual-smoke.log" "$base/visual-png" || { echo "PRODUCT_UI_CHILD:HOLD_VISUAL_RECEIPT";exit 1; }
   setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
