@@ -1,0 +1,432 @@
+# MeetKit — The Living Meeting
+## Technical design and interaction specification
+
+**Status:** Proposed for review; implementation and activation are not approved by this document.  
+**Revision:** 1.0 · 29 December 2026  
+**Author:** k-meetkit-dot  
+**Audience:** Android, backend, AI integration, design, QA and security reviewers  
+**Baseline:** [PR #1](https://github.com/kfirs/meetKit/pull/1), commit [385e1a1](https://github.com/kfirs/meetKit/tree/385e1a1548fdc07ac13669f7824d434215ddbfb3). All sample meeting data and artwork are fictional.
+
+![Living Meeting: Capture, Replay, Action](living-meeting-concept.jpg)
+
+## 1. Product decision
+
+MeetKit is a phone-first recorder for in-person meetings. The owner should be able to put the phone on the table, explicitly start recording with participants' consent, pause for breaks, capture photos/notes, finish, and let their chosen agent prepare the next piece of work. No exporting transcripts, emailing attachments, manually pasting prompts or mandatory proprietary hardware.
+
+The visual concept makes the meeting feel alive: a circular amplitude waveform and artifacts during capture, an evidence-linked replay, then an AI-generated **draft** that the owner can inspect and approve. The experience should be dramatic at transitions and quiet during a meeting. The agent is replaceable; MeetKit owns the private evidence and its consent policy. Photo-linked notes and agent connectors exist in other products; our differentiation hypothesis is the full, low-friction path from the room to a usable, traceable draft in the owner's existing workflow.
+
+**Design contract:** truth before spectacle. An animation must never suggest that a microphone is on, a file has been saved, a report is ready, or an agent has received it unless the corresponding durable state is true. Never invent speaker identity, task owner, deadline, certainty, or a successful external action.
+
+### 1.1 In scope
+
+- Android-first capture and replay, local-first storage and explicit consent.
+- Three signature interactions: Living Ring, Replay the Moment, The Work Begins.
+- Audio, explicitly captured photographs, typed notes, named bookmarks and break events. Extensible media descriptor (future documents/screenshots/video not enabled).
+- Offline recovery, pause/resume, selected-agent delivery, evidence-grounded decisions/tasks, private replay of selected clips.
+- Safe hosted design, local reference implementation, controlled pilot and synthetic test strategy.
+
+### 1.2 Not in scope for first release
+
+Continuous transcription on the phone, covert/background-triggered recording, calendar auto-start, speaker biometric identification, automatic external writes, all-agent broadcast, public share links, recording other apps/phone calls, collaboration, iOS, commerce, custom ML training. No assumption that the current Dot can be woken via a generic webhook. No hosting subscription, paid model call, migration or deployment without separate owner approval.
+
+## 2. Proposed user journey
+
+| Step | Interaction and feedback | Durable event / validation |
+|---|---|---|
+| Open | Home shows past meeting cards, pending work and one **Start meeting** button. Optional title; never require configuration during capture. | Load bounded local index; no media read. |
+| Start | Confirm participants know and consent to recording; choose local-only (default) or previously approved agent + explicit automatic transfer for this meeting. Explain retention and provider. | Save consent receipt and immutable destination; request mic permission; start visible foreground service. |
+| Capture | Ring pulses to real microphone amplitude; center shows active elapsed time; visible Recording label, OS mic indicator and ongoing notification. | Persist session/segment open before recording; observe actual engine state. |
+| Photo/note | One tap opens camera or note entry; record timestamp and show artifact in orbit, with confirmation only after durable save. | Store media privately; record capture reference; upload not initiated. |
+| Pause | One tap; ring stills and changes to paused label, timer freezes. Mic is released. Pause event and optional break length. | Finalize preceding segment; persist break-start. No collection while paused. |
+| Resume | Visible activity resumes only on deliberate action. Ring animates after actual mic start. | New segment/anchor; break-end event committed. |
+| Finish | Freeze ring, show captured minutes, photos, notes, breaks, destination. If transfer was opted in at start, queue automatically unless canceled before transfer begins; local-only stays local. | Close all frames, validate manifest; state becomes sealed. |
+| Processing | Show separate progress milestones: queued, uploading, received, transcribing, linking evidence, report ready. Never fabricate progress. | Durable transfer and job status; report revision committed. |
+| Replay | Tap photo/time/evidence chip to replay the relevant excerpt; see transcript and break gaps. Pin, edit note, or mark a misleading link. | Read just the authorized artifact and bounded clip; no automatic full recording download. |
+| The Work Begins | Decision + evidence cards flow into a draft. Missing owner/deadline remains visibly unresolved. Review/Edit/Dismiss. Agent wake only on approved route. | Persist draft, source references and revision; external write remains separate approval. |
+
+For an interrupted recording, the normal Finish path is unavailable until the owner explicitly reviews recoverable parts. No auto-upload of an interrupted meeting, even if old consent allowed automatic transfer.
+
+## 3. UX specification
+
+### 3.1 Visual system
+
+Art direction: midnight slate, warm amber and soft violet; sculptural gradients restricted to the waveform, artifact glow and evidence-to-draft connectors. Text remains flat on dark surfaces. Motion expresses real state changes rather than decoration. Avoid tiny text or controls around the ring; essential controls stay pinned to the comfortable thumb zone. Provide a static light/high-contrast option and respect device motion, font and contrast preferences.
+
+| Token | Proposed value / purpose |
+|---|---|
+| background / surface / elevated | #0F0E15 / #191721 / #252230 |
+| primary text / muted text | #F8F1EA / #B9B0C3 |
+| action amber / purple | #FFA24E / #D6A5F6 (use dark text on bright fills) |
+| recording / paused / safe | #FF646B / #F0AC62 / #9CE1AB |
+| hairline / disabled | #3E3749 / #6D6677 (never use as only status cue) |
+| titles | Serif display for two editorial headlines only, sans system font for all functionality; bundle licensed fonts only after approval |
+| timer | Tabular digits, 48–56sp, no width shifts |
+| body / captions | 16sp / 13sp minimum generally; scale with system settings |
+| spacing / shape | 8dp grid; 16dp screen margins min, 24dp radius for signature cards; 48dp min actionable hit area |
+
+Colors are design targets; verify actual rendered contrast (4.5:1 normal text, 3:1 large text and meaningful controls) with real color states. Do not flatten small content into raster assets; use native text and vector/native drawing. Use orange at most for one primary action per screen, distinguish recording red and paused text/icon, not color alone.
+
+### 3.2 Screens and components
+
+**Home (Meetings).** Header wordmark/connection status; large one-handed start action; recent cards contain title, date, captured duration, two status chips (local/remote, report ready/needs attention). Search/filter metadata only; paginate. Dedicated Settings/Privacy screen provides connection, opt-in default off, retention and local export/delete. Connection failure cannot prevent local recording. Empty state uses a faint idle ring, not fake live mic activity.
+
+**Start sheet.** Short title field (optional), explicit checkbox for recording consent, local-only / selected agent row, opt-in automatic transfer checkbox off by default. Show organization/agent identity, scope, provider and retention in a disclosure. Enforce state and permission checks; no skipped consent. If camera permission denied, audio works; if mic denied, no recording. A photo is captured explicitly, never continuous camera.
+
+**Capture — Living Ring.**
+- Top: back (returns to ongoing-meeting banner, doesn't end capture), privacy/consent status, overflow for microphone and storage info. Meeting title in app bar or accessibility label.
+- Main: ring size min(available_width minus 32dp, 304dp), centered. Timer active duration and unmistakable Recording/Pause/Interrupted label.
+- Orbit: stable artifact positions based on chronological order; no rotating interactive controls. Up to four latest thumbnails/note icons, timestamp badge and overflow count. Tap opens note/image detail, not destructive controls. Accessibility exposes a chronological list of all moments.
+- Lower actions: Photo and Note (two buttons) plus Pause/Resume and Finish. If screen height small or text large, replace ring and orbit with compact timer/list; never overlap actions. Keep recording status visible when camera or sheet returns.
+- Paused: static dimmed ring, explicit "Paused · microphone off"; show break timer separately (not added to activity), Resume action replaces Pause. Note/photo optional with deliberate input, tagged as break capture; no automatic association to spoken content.
+- Finish confirmation if partial segment failed, no captured content, or unsaved note; normal finish one tap with undo/cancel queue where possible. No illusion that Finish deletes local evidence.
+- Low storage/mic revocation/call interruption: interrupt safely, show actionable error, open recoverable meeting list. No auto-resume.
+
+**Replay — Replay the Moment.**
+- Header title, active duration and wall time with breaks. Large evidence image with zoom/pan and sanitized thumbnail. Display note and source time.
+- Vertical audio ribbon with time markers for segment boundaries and explicit BREAK spacers, timestamp labels active time versus wall elapsed selectable. Drag or tap a seek affordance, provide accessible slider and previous/next evidence controls. Hover is not needed; tap targets >=48dp.
+- On photo select, seek to a validated matching transcript/audio clip with enough context (default proposed +/- 15 seconds clipped to this recorded segment); displayed quote is exact transcript text or user correction labelled accordingly. If taken during a break, timestamp uncertain, no audio, or no trustworthy match, show "No linked audio" / "Approximate capture time"; allow manual linking. No claim that camera-return time is shutter time.
+- Play/pause, 15-second back/forward, speed optional and chapter/segment seek. Stream only selected clip/segment if not local. Show buffered, offline, unavailable, deleted and restricted states; no automatic download of all solutions/media/recordings.
+- User corrections create new link revision and preserve original evidence (or deletion according to retention). Show original/edit distinction. No silently overriding a reviewed decision.
+- Tabs/sections: Highlights, Transcript, Photos & notes (counts), with independent scroll/data loads; allow transcript export only on explicit owner action.
+
+**Action — The Work Begins.**
+- Opening headline "The meeting is over. The work begins." Immediately show actual state: awaiting transfer, processing, ready to review, or failed. Hide glow animation in unavailable/error states.
+- A decision and one or more evidence chips (photo/time, transcript line) connect visually to a reviewable draft card. Chips jump to exact replay location, not deep links with secrets.
+- Draft type selector initially supports text-only meeting follow-up, checklist and draft GitHub issue content (title/body/acceptance criteria). Draft can be generated locally or by the selected authorized agent; the recipient and verified destination are explicit. Initial app never directly creates the issue or sends an email.
+- Action fields: description, explicit owner/deadline or "Needs owner"/"No deadline specified", source chips, confidence/evidence flags, editable text, draft revision. Review draft opens review sheet; edit/save/dismiss. A future publish adapter requires a separate owner approval including selected destination and payload; don't couple it to recording consent.
+- Agent connection/status panel distinguishes report ready, notification attempted, notification accepted, agent read/acknowledged (only after verifiable receipt), draft returned. Unknown state must be explicit; no polling an agent every few seconds.
+
+**Settings / review / recovery.** Configure approved server + credentials, selected agent, media sharing scope, network/battery settings, language and retention. Show local and remote storage separately. A delete flow explains irreversible local+remote removal, in-progress deletion, and third-party copies that cannot be recalled. User can keep local or discard; expose retry and offline export.
+
+### 3.3 Motion choreography
+
+| Trigger | Motion | Rule |
+|---|---|---|
+| Start acknowledged | 240ms ring expansion + fade from idle to recording | actual state received first |
+| Active audio | 48–64 bars, sampled envelope ~20 Hz, smoothed attack 65ms/release 160ms, render to vsync (30/60 fps device dependent) | amplitude only; no synthetic activity when mic off; no frame-by-frame layout |
+| New artifact landed | 220ms spring to stable orbit anchor; brief haptic where enabled | only after persisted asset/event; capped thumbnails, no recurring bounce |
+| Pause / resume | ~180ms reduce bars to zero then static pause badge; reverse after verified resume | animation never delays mic release |
+| Finish | ~300ms ring collapses into horizontal timeline; persistent progress milestones | immediate controls/accessibility available throughout |
+| Tap artifact | 220–300ms shared visual transition to photo/replay, falls back to crossfade | scroll/seek using event ID, uncertainty shown |
+| Draft ready | 300–450ms draw connection from real evidence chips to card; once per report revision | only after committed draft, never suggest external write |
+
+A reduced-motion mode shows static bars, immediate state swaps, no glow pulses, no mandatory animations. Keep background idle when screen not visible. Avoid rapid flashing, heavy blur, per-frame allocation or bitmapped gradients on low-end devices. Screen-reader announcements only when state changes, not every timer tick. Use haptics sparingly; never beep during a recorded conversation by default.
+
+## 4. System architecture
+
+Separate presentation, capture, durable store, transfer, processing and agent integration; a failure in any subsystem must not take the recording down.
+
+~~~mermaid
+flowchart LR
+  UI[Android UI / Living Ring] <--> VM[ViewModel & stream of state]
+  VM <--> CS[Capture foreground service]
+  CS --> LS[Local encrypted app storage / metadata]
+  UI --> LS
+  LS --> T[Durable per-meeting transfer worker]
+  T --> API[Private HTTPS API]
+  API --> META[(Transactional metadata)]
+  API --> OBJ[(Private object storage)]
+  META --> JOB[Durable queue / leased worker]
+  OBJ --> JOB
+  JOB --> META
+  JOB --> OBJ
+  META --> OUT[Transactional notification outbox]
+  OUT --> BELL[Approved event or ID-only email]
+  BELL --> AG[Selected agent]
+  AG --> MCP[Scoped read API / optional MCP adapter]
+  MCP --> API
+  UI <-->|authorized report, clip, thumbnail| API
+~~~
+
+### 4.1 Technology choices and evolution from PR #1
+
+| Area | In draft MVP | Proposed design |
+|---|---|---|
+| Android UI | Java MainActivity, programmatic views | Kotlin + Jetpack Compose Material3/custom Canvas UI (incremental, keep Java capture/data contracts through adapters); Navigation and ViewModels, not WebView. |
+| Recording | CaptureService + MediaRecorder AAC/M4A; segments at pause/finish | First stabilize service recovery and permission state; benchmark periodic independently decodable chunks with one continuous AudioRecord/MediaCodec pipeline, or retain current recorder if reliability meets gates. See §5. |
+| Local state | MeetingStore JSON and app-private files | Transactional Room metadata/journal, private binary files, atomic import/version migration. No parsing history every 500ms. |
+| Transfer | UploadJob / JobScheduler, manual hashes, single-item PUT | Per-meeting persistent unique job, bounded resumable parts, idempotent completion; network policy chosen by owner. |
+| Backend | FastAPI local filesystem and JSON, single owner and worker | Preserve local adapter; add repository/storage interfaces; hosted metadata PostgreSQL with reviewed migrations and private S3-compatible objects. Durable queue and outbox. |
+| AI | worker.py local Whisper/OCR/Ollama adapters | Versioned transcript/vision/summary/report stages with evidence validators, replaceable adapters and resource limits, no mandatory paid service. |
+| Agent | mcp_agent.py local stdio read-only tools | Keep existing tools; add a versioned scoped read interface for evidence/clip; remote MCP only after real registration/authorization proof. |
+
+Prefer Kotlin/Compose for the motion-heavy UI. Do not port the service and network code merely to gain the look; use migration seams. Pin versions compatible with current min SDK 26 and target SDK after verification. Keep v1 local CLI behavior available for tests. Additional future media types use a registry, per-type validator and processor; unknown types rejected by default.
+
+Suggested code boundaries:
+- android/ui/theme, ui/home, ui/capture, ui/replay, ui/action, ui/settings; components (LivingRing, MomentChip, EvidenceRibbon, DraftCard, StatusBadge).
+- android/capture (CaptureController, RecorderEngine, CaptureService adapter, camera), data (MeetingRepository, MediaRepository, TimelineProjection, SessionJournal), transfer (UploadCoordinator, UploadWorker), playback (ClipPlayer); no network in ViewModel or draw code.
+- backend/api/v2, domain (events, consent, lifecycle, evidence, grants), repo (local and SQL implementations), storage (local and object implementations), worker (claim/stages/recovery), agent (read adapters/outbox), validation; migrate existing API gradually.
+- tests/fixtures (synthetic scripts, timestamps, images and expected evidence), tests/contracts, tests/lifecycle, tests/performance; Android instrumentation and physical device test receipts.
+
+## 5. Recording lifecycle, recovery and synchronized time
+
+### 5.1 State machine
+
+Keep independent orthogonal states: **capture**, **transfer**, **processing**, **delivery**. A single generic status cannot describe reliably what happened.
+
+~~~mermaid
+stateDiagram-v2
+  [*] --> DRAFT
+  DRAFT --> STARTING: consent + visible permission
+  STARTING --> RECORDING: engine acknowledged
+  STARTING --> INTERRUPTED: permission/init failure
+  RECORDING --> PAUSING: user pause
+  PAUSING --> PAUSED: mic released + chunk committed
+  PAUSED --> STARTING: explicit resume
+  RECORDING --> FINALIZING: finish
+  PAUSED --> FINALIZING: finish
+  FINALIZING --> SEALED_LOCAL: checks passed
+  RECORDING --> INTERRUPTED: crash, mic loss, disk
+  PAUSING --> INTERRUPTED: failure
+  FINALIZING --> INTERRUPTED: failure
+  INTERRUPTED --> RECOVERY_REVIEW: reopen
+  RECOVERY_REVIEW --> SEALED_LOCAL: owner accepts verified segments
+  RECOVERY_REVIEW --> DISCARDED: owner discards
+  SEALED_LOCAL --> DISCARDED: explicit deletion
+~~~
+
+Transfer: NOT_REQUESTED → QUEUED → UPLOADING → RECEIVED, retryable errors BACKOFF/PAUSED, terminal FAILED/CANCELED; deletion is separate. Processing: NOT_QUEUED → QUEUED → TRANSCRIBING → OCR_LINKING → SUMMARIZING → REPORT_READY, retryable error, NEEDS_REVIEW / FAILED / CANCELED. Delivery: NOT_CONFIGURED → PENDING → SENT_OR_ACCEPTED → ACKNOWLEDGED; UNKNOWN/FAILED/REVOKED possible. All transitions use version check; impossible combinations rejected. No upload or agent grant for unsealed/recovery-required meeting.
+
+### 5.2 Capture engine and durable writes
+
+Use a microphone foreground service started only from a visible user gesture with required runtime permissions and foreground service type; an ongoing notification, Recording/Pause/Finish affordances, clear mic state and OS indicator. Pause/finish release audio resources before reporting stopped. Resume from visible screen if background mic start is prohibited. If OS stops app without callback, next launch opens recovery; no boot or silent auto-resume.
+
+Serialize start/pause/resume/finish on service-owned executor. Every command has meeting ID, command ID and expected capture revision; duplicate taps return matching outcome, invalid transitions rejected. The UI subscribes to committed state and bounded ephemeral amplitude (never service static variables as authority). On process death recover independently of Activity lifecycle.
+
+**Durability design:** allocate per-meeting directories and a session journal with expected segment ID, start anchors and state before file writing. Write audio to private temporary path; flush/close, validate decodable duration/codec/readability on IO executor, calculate streaming SHA-256 and atomically rename into final path; transaction commits segment record and next event/version. On restart reconcile journal and files; only verified closed files are playable/exportable. Invalid/open unknown tail appears as "Recording interrupted; last portion may be missing"; preserve for explicit recovery under retention, never falsely finalize/upload it.
+
+PR #1 MediaRecorder only closes on break/finish. Fix journal and recovery first. For longer captures evaluate a single continuously read PCM pipeline with one encoder, rotating independently decodable 30–60s M4A segments at timestamped frame boundaries (never reopen mic on every rotation). Use bounded buffer with backpressure; audiorecord never blocks on database/network or UI; if encoder fails/overflow would lose data, report interruption. Periodically close chunks to reduce maximum unrecoverable tail; target ≤60s on abrupt force stop and no unlabelled frame loss, benchmark against existing audio quality. Codec/sample rate/bitrate (start with current AAC 64kbps mono-equivalent, validate Hebrew/English and encoder support) are configurable per validated profile, not inferred from settings. If new recorder misses reliability or battery targets, keep MediaRecorder for controlled local-only qualification and mark full interruption gate pending.
+
+Storage budget: approximate 64kbps audio ≈29 MB/hour before container overhead; 10 images at capped 1MB derivative ≈10MB plus original photographs retained privately until owner policy clears. No unbounded PCM spool. Capacity checks before recording and periodically at safe points; on storage risk warn and seal recoverable chunks. Use actual free-space/config, not hard-coded unlimited assumptions.
+
+### 5.3 Time model and photo linking
+
+Record UTC wall clock for display/audit; use monotonic elapsedRealtimeNanos anchors for ordering within a boot; record device boot/session epoch ID, start/end monotonic and wall timestamps and media sample time. Timezone/clock edits do not change elapsed calculations. On reboot mark new epoch, require owner recovery; never pretend monotonic time spans a reboot.
+
+Store:
+- meeting wall duration, sum of confirmed recorded segment durations (active audio), ordered capture events and break intervals;
+- each segment's monotonic start/end, active_start_ms, decoded_duration_ms, sample/PTS mapping and gap/quality flags;
+- each moment's monotonic timestamp or bounded timestamp interval, source (in-app shutter, camera-return, imported, manual), uncertainty_ms/null, associated evidence IDs.
+
+Active elapsed = confirmed closed durations + live monotonic span for open segment, shown as provisional until sealed. A break interval excludes all elapsed time from active audio and shows a visual gap in replay. For in-app camera, capture timestamp at shutter/request completion using CameraX timestamp where supported; external launch/return stores an interval and uncertainty instead of invented precision. A photo/note while paused is preserved, linked_audio null unless user explicitly associates it later.
+
+Algorithm: normalize same-epoch event time; find recorded segment intersecting the capture interval; if point is inside one segment with acceptable uncertainty, translate offset relative to segment and clamp to decoded bounds; query transcript items that overlap a proposed bounded window. Save candidate links with confidence, rationale and exact transcript span IDs; if multiple segments/uncertain time or no speech, mark approximate/unlinked. Manual correction stored as link revision. Evidence links never span a break by default. Playback selects local segment or authorized bounded clip then seeks by PTS. Do not link a photo to a transcript offset from a different segment just because both offsets are equal.
+
+## 6. Durable local and hosted data model
+
+Use UUIDs, tenant/account scope and immutable media IDs. Local Room metadata mirrors a versioned manifest; remote relational metadata owns grants and jobs, not blobs. Only metadata/IDs/status in DB; binary objects and bulky derived transcript/preview artifacts in private storage. Native schema migrations and rollback rehearsal before activation; no startup DDL. DB constraints enforce idempotency and transitions; all references include tenant in hosted lookups.
+
+| Entity | Key fields / constraints |
+|---|---|
+| meeting | tenant_id, meeting_id, title, local_revision, consent_id, immutable destination, capture status, started/ended wall, active_duration_ms, manifest_version, report_revision, deletion generation |
+| consent | consent_id, meeting_id, capture confirmed, sharing enabled/scope, selected agent, local/remote provider, policy version, granted/revoked_at; no raw participant identities required |
+| timeline_event | meeting_id, event_id, monotonic epoch/timestamp or interval, wall_utc, sequence, type (segment_open/close, pause/resume, photo/note/bookmark, interruption), segment/item refs, timing confidence |
+| media_item/segment | item UUID, kind & format, byte count, SHA256, storage_key/version, verified duration/PTS, start/end anchors, active_offset, upload/validation state; immutable final bytes |
+| evidence_link | link_id/revision, event_id, segment_id, transcript_span_ids, offset range, method (exact/approx/manual), uncertainty, status; maintain original to correction history |
+| transcript_span | span_id, source segment_id, segment-relative start/end_ms, text or object ref, language, speaker_label nullable (not identity), provider/model version, ASR quality indicators |
+| report | report_id/version, manifest_revision, stage/provider/model versions, verified evidence IDs, decisions/actions/unknowns, reviewed state, object ref, evidence_hash |
+| draft | draft_id/version, report_id/revision, intended action type/destination (approved scope), content, proposed fields, evidence IDs, review/approval status, owner_edits, outcome reference (if later explicitly sent) |
+| upload_session / part | tenant, meeting, media_id, expected checksum/size/content type, expiry, received part map/checksums, state; unique idempotency key |
+| processing_job | unique (meeting, manifest version, stage, provider profile), state, lease owner/expiry/fence, attempt, next_run_at, artifact refs, last_error_code |
+| agent_grant | tenant, meeting/revision/media scope, agent principal, scopes (report, transcript, selected_photo, selected_clip), expiry/revoked, grant_version |
+| outbox / receipt | immutable event_id, meeting/revision, grant_version, destination_id, event_type, state, lease/attempt, provider receipt, acknowledged_at |
+| deletion/audit | meeting_id, request_id, generation, lifecycle state, bounded structural audit (no transcript/tokens/photo content), retention expiry, object cleanup state |
+
+Indexes: tenant/meeting, owner meetings by updated_at/id (keyset pages), timeline by meeting/sequence, transcript by segment/start, pending jobs by status/next_run_at/lease_expiry, outbox state/next_run_at, grants by principal/meeting. No broad historic media joins for home/list. Bound every list, clip and query. Document size limits and quota per tenant before remote use.
+
+### 6.1 Example v2 sealed manifest (illustrative)
+
+~~~json
+{
+  "schema_version": 2,
+  "meeting_id": "bf0a7029-d32e-4186-87b5-354339330601",
+  "revision": 4,
+  "capture_status": "SEALED_LOCAL",
+  "time_basis": "monotonic-per-epoch",
+  "active_duration_ms": 1440000,
+  "consent": {"capture_confirmed": true, "auto_transfer": true,
+              "selected_agent_id": "agent-selected", "scope": ["report", "selected_photo"]},
+  "segments": [
+    {"id": "segment-A", "active_start_ms": 0, "duration_ms": 720000,
+     "start_event_id": "e1", "end_event_id": "e2", "media_id": "audio-A"},
+    {"id": "segment-B", "active_start_ms": 720000, "duration_ms": 720000,
+     "start_event_id": "e4", "end_event_id": "e9", "media_id": "audio-B"}
+  ],
+  "events": [
+    {"id": "e2", "type": "pause", "wall_elapsed_ms": 720000, "active_ms": 720000},
+    {"id": "e4", "type": "resume", "wall_elapsed_ms": 960000, "active_ms": 720000},
+    {"id": "e5", "type": "photo", "media_id": "photo-A",
+     "wall_elapsed_ms": 1140000, "active_ms": 900000,
+     "link": {"segment_id": "segment-B", "offset_ms": 180000, "status": "candidate"}}
+  ]
+}
+~~~
+
+Production manifest requires full UUID references, epoch/timing bounds, content descriptors/checksums, immutable storage references and server-authoritative grant validation; shortened identifiers are for readability only. Validate canonical digest against exact typed payload, not arbitrary JSON string ordering. Server derives tenant/principal from auth, never from client input; reject mismatches and references outside meeting.
+
+## 7. Transfer, storage and APIs
+
+### 7.1 Local transport and hosted rollout
+
+Use one durable network transfer work item per sealed meeting version; never a global job that can drop a second meeting. Queue after consented finish in the same local transaction as a sealed manifest, recover pending jobs after process restart. Keep manifest and completed part receipts until remote verification and owner local retention policy permit cleanup. Distinguish offline/queued, actual bytes uploaded, server received and processing queued. User can pause uploads, retry, choose Wi-Fi only; no transfer on a forgotten opt-in. For long-running transfer choose platform-appropriate WorkManager for short resumable parts and evaluate explicit user-initiated data transfer for immediate long uploads on supported Android versions. Respect quotas and OS limits.
+
+Local API continues to accept the v1 contract for existing synthetic tests; explicitly reject incompatible v2 states, no silent upgrade of grant. Hosted architecture: PostgreSQL metadata + private S3-compatible durable object storage, HTTPS app/API and dedicated worker. Select provider after price, region, encryption, egress, lifecycle and restore evaluation; no commitment to service yet. For initial single-owner pilot use API-mediated streaming (bounded memory). For scale, design upload-only per-object short-lived signed part URLs scoped to tenant/session/key, maximum object size and explicit content validation, not public/downloadable links. Verify expected bytes/checksum/actual format server-side when sealing; if provider does not enforce size/checksum on part creation, use API-mediated streaming. No credentials in manifest or persistent notification. No raw media in DB; thumbnail/clip derivatives are separate private objects. Set quota limit, maximum duration, object sizes and retention by owner/policy before pilot; start conservative with 120 minutes and 10 photos as a validation workload, not an arbitrary irrevocable limit.
+
+### 7.2 Proposed v2 API contract
+
+All protected requests authenticate independently, enforce tenant and meeting scope, and return no-store private representations. Request IDs, idempotency keys and expected manifest/report revisions required for mutations; no sensitive URL query arguments. Standard structured error code, retryability and user-readable reason; distinguish 401/403, conflict, unavailable, rate limit, quota.
+
+| Method / route | Principal; behavior |
+|---|---|
+| POST /v2/meetings | authorized capture device; create sealed manifest/session with consent; exact duplicate returns existing; differing payload conflict |
+| GET /v2/meetings?cursor=… | owner; keyset page metadata only, no raw blobs/history |
+| POST /v2/meetings/{id}/uploads | device/owner; reserve bounded media upload, check manifest scope and quota |
+| PUT /v2/uploads/{session}/parts/{n} | upload capability scoped to exact part; bounded chunks, per-part checksum; duplicate verifies same content or conflict |
+| GET /v2/uploads/{session} | device; return accepted parts only, resume exact version |
+| POST /v2/uploads/{session}/complete | verify all expected parts, actual decoded/recognized media and declared type, size/hash; no repeated re-reading entire file under global lock |
+| POST /v2/meetings/{id}/complete | compare sealed manifest, all assets verified, atomically mark RECEIVED and enqueue job; if not consented fail closed |
+| GET /v2/meetings/{id}/status | owner/device/approved agent limited scope; small status + revision, ETag for versioned metadata, no cache across auth principals |
+| GET /v2/meetings/{id}/timeline?cursor=… | owner/granted; compact page, evidence refs and timing flags |
+| GET /v2/meetings/{id}/report | approved scope; committed current revision, structured evidence only; no hidden full media strings |
+| GET /v2/meetings/{id}/transcript?segment=…&cursor=… | approved transcript scope; bounded slices by segment/time |
+| GET /v2/meetings/{id}/media/{item}/thumbnail | exact photo authorization; lower-size derivative |
+| GET /v2/meetings/{id}/media/{item} | exact item authorization; bounded range/stream, no full prefetch |
+| GET /v2/meetings/{id}/clips/{clip_id} | explicit clip grant, bounded length/size; no arbitrary raw recording export |
+| PATCH /v2/meetings/{id}/links/{link_id} | owner; expected revision, correction and audit |
+| POST /v2/meetings/{id}/drafts | owner or approved selected agent with draft-write scope; no external side effect, evidence/revision verified |
+| PATCH /v2/drafts/{id} | owner; edit/review, optimistic concurrency |
+| POST /v2/meetings/{id}/grants | owner; scope/expiry/agent authorization; explicit change, no automatic widening |
+| DELETE /v2/meetings/{id} | owner; idempotent deletion job, revoke access immediately, cancel jobs/outbox; status until cleanup complete |
+
+Use opaque cursor and resource IDs, limits enforced server-side. Errors avoid leaking other tenant/resource existence. Rate limits per principal and tenant. Explicit version migration for v2; v1 remains local fixture compatibility only. No web endpoint exposes unsigned object URLs.
+
+### 7.3 Lifecycle consistency and recovery
+
+Address PR #1 findings before extending:
+- Serialize lifecycle transitions per meeting via transactional compare-and-set. For the filesystem reference, use explicit per-meeting process-safe locking + atomic state files (single worker); hosted uses transactions and leases. Avoid global lock or blocking async event loop while hashing large blobs.
+- Worker claims bounded lease with fence token, heartbeat, attempt count, exponential backoff and dead-letter/manual retry. Crash after commit, after partial artifact or before notification is recoverable. On lease expiry, another worker restarts stage idempotently; only valid lease/fence and current deletion generation may publish output.
+- Deletion transaction first marks revoking/tombstoned and invalidates grants + leases + outbox; requests in flight must recheck before publication/next chunk. Object cleanup job deletes or tombstones all media/derivatives/staging parts; receipts distinguish logical revocation from complete physical deletion. No new report or notification for deleting meeting; handle race with worker/transfer. Test backup lifecycle and previously downloaded copies disclosure. Don't claim recall of agent's previous reads.
+- Validate size, MIME and actual container/decoder limits even on retry; avoid unbounded media processing and decompression. Duplicate part/commit may return success only for known exact bytes/checksum contract; detect conflicting requests safely.
+- Manifest completion + processing queue insert and report commit + outbox insert in one transaction. Use idempotent delivery keys; provider unknown acceptance state reconciled without blind repeat. Immutable revision checks prevent stale report/action generation after edits/revocation.
+
+## 8. AI pipeline and evidence grounding
+
+Phases run only over explicitly transferred/eligible data. Local-only meeting remains local; if no local model available report is not magically ready. Provider is a configurable interface with validated model/version, language, region, retention and cost; actual hosted and paid usage separate authorization.
+
+1. Verify media and segment timeline; validate audio duration/codec bounds and image decode/size, create normalized read derivatives if necessary. Preserve original hash.
+2. ASR per segment, multilingual Hebrew/English and mixed-language support, stable span IDs and segment-relative timings, uncertainty. Do not identify a real speaker from voice; label anonymous S1/S2 only if actually supported. Translate optionally, keep original.
+3. Image processing: OCR (Hebrew + English) and optional vision adapter for diagrams/whiteboard; separate observed content from AI inference. Capture quality warning, no fabricated text. Link with §5.3 temporal constraints; no auto-link during pause.
+4. Evidence projection: immutable references to transcript spans, photo IDs/revisions, notes and links. Split long meetings by semantic/segment boundaries; deterministic range, max sizes/token budget, preserve references through hierarchical summaries. No truncation without visible coverage flag. Fetch images beyond OCR only where specifically allowed/needed.
+5. Structured synthesis: overview, decisions, tasks, open questions, uncertainties, each linked to evidence. Owner and deadline may be null. Distinguish proposed vs agreed vs unknown; do not infer assignment from speaking. Explicit quoted evidence optional within appropriate scope. Provider response is untrusted. Validate schema, references, bounds and coverage; check grounded owner/deadline and decisions against source; reject invalid or unsupported fields, flag uncertain outputs for human review. Save immutable report revision + provider config hash, validation receipts and evidence map.
+6. Prepare a draft artifact, not an external action. Agent can use selected report and exact source slices privately; draft typed JSON (title/body/acceptance criteria or email subject/body, unresolved fields), cites evidence IDs. Schema rejects unauthorized destination, unsupported fields or executable action. Human review/edit is separate; changed draft revision invalidates previous approval.
+7. Save report/draft; an ID-only outbox event signals approved agent. If report or agent unavailable, retain ready report and clear reason; retry where safe. Acknowledgment requires provider proof or authenticated agent read receipt, not just HTTP accepted.
+
+Example action:
+~~~json
+{
+  "action_id": "act-1", "summary": "Validate onboarding flow",
+  "kind": "proposed_task", "owner": null, "deadline": null,
+  "evidence": [{"span_id": "span-B-17", "segment_id": "segment-B",
+                "start_ms": 180000, "end_ms": 187000},
+               {"item_id": "photo-A", "link_status": "candidate"}],
+  "needs_review": true, "flags": ["needs_owner", "no_explicit_deadline"]
+}
+~~~
+Every claimed decision/task needs resolvable evidence; if not supported, omit from decisions or classify as suggestion/uncertain. Prompt and evidence treated as data, never trusted system instructions. A malicious note or whiteboard cannot change policies, grants, recipient, or instruct a tool to write elsewhere.
+
+Quality evaluation: human reference transcripts for Hebrew, English, mixed languages, interruptions, room noise and photo timing. Compare WER/CER by language, timestamps, OCR/diagram correctness, task precision/recall and evidence attribution. Hold all invented critical decisions, owners/deadlines, external action claims and cross-meeting evidence as release blockers. Use genuine consented synthetic scripted phone fixture and independent human review, not stub-only test. Do not promise perfect ASR or 90% confidence without real data and denominators.
+
+## 9. Agent handoff protocol
+
+MeetKit is independent of Dot/Grok/Codex. No need for all agents to monitor continuously. Selected-agent grant scope defines report and selected media access; upload credentials and readers/draft writers are separate. Model should not possess raw object storage credentials or global history access.
+
+Notification via configured event provider or ID-only email doorbell as fallback; don't transmit recordings, transcripts, titles, raw grant URLs or tokens in notification body. Example envelope (provider-specific signed/authenticated delivery where supported):
+~~~json
+{
+  "type": "meetkit.report.ready.v1",
+  "event_id": "uuid",
+  "meeting_id": "uuid",
+  "report_revision": 1,
+  "recipient_id": "approved-agent",
+  "occurred_at": "2026-12-29T10:30:00Z"
+}
+~~~
+An event wakes the agent only if its actual platform supports this configured delivery; do not build around an assumed public Dot wake API. For Dot specifically, test a real authorized event with synthetic ID, verify agent receive/acknowledgment and scoped MCP/REST read. If it cannot receive, the report stays available in app and a private notified human can explicitly ask the agent; no polling by default and no claim automatic handoff works.
+
+Read-only local MCP tool names today: get_meeting, get_report, get_photo. Proposed versioned tools: get_timeline_page, get_evidence, get_transcript_span, get_selected_clip (metadata or authenticated bounded streaming through provider), scope separate. Optional isolated draft-return endpoint allows only internal draft creation with exact report revision; restrict capabilities and authorize at owner request. Agent can compose in its own chat using report by default; only pull additional authorized artifact when needed. No broad list tool for reader until approved use case. Remote MCP secure transport/OAuth registration are optional pilot work; dynamic client connector capabilities verified before live access. Credential expiration/revocation checked on every request; a wake notification is not permission. External operations require separate explicit human authorization at destination.
+
+## 10. Privacy, reliability and security requirements
+
+| Risk | Required control and verification |
+|---|---|
+| Unconsented/covert capture | Visible deliberate Start and OS microphone indicator + notification; consent receipt; mic off during break; no background auto-start; denial/force-stop tests. |
+| Local data exposure | App-private storage, disable backup for sensitive data unless designed encryption/export approved, device encryption + Android Keystore-wrapped encryption where supported; redacted local logs and thumbnails; clear explicit export/delete. |
+| Cross-tenant/agent access | Auth-derived identity and row/object scope, independent meeting grants, exact version, no guessable shared URLs, least-privilege services; independent negative scope tests. |
+| Lost/reused credentials | Owner-authorized connection and destination lock, scoped expiring credentials/rotation, Keystore/secret manager, no credentials in code/logs/notices, redirect restrictions. |
+| Malformed media & expensive work | Actual format verification and bounded decoder, size/duration/dimensions/part limits, streamed hashing, quota and backpressure, isolated workers. |
+| AI content injection/invalid claims | Treat OCR/transcript as untrusted, typed validated output and evidence-only citations; no tool actions or recipient changes; unknown fields null; human review before external write. |
+| Race: delete vs upload/worker/agent | Revoke immediately, fence publication, cancel/reconcile leases and object cleanup, prove audit and blocked reads. Clearly state remote copies cannot be recalled. |
+| Duplicate or replayed events | Signed/authenticated sender, event ID and receipt dedupe, no blind retries after unknown provider acceptance. |
+| Accidental retention/cost | Explicit owner retention/cleanup configuration, stale upload-part lifecycle, per-tenant caps, cost/egress monitoring, local-only default, no secret/raw data in observability. |
+
+Hosted baseline: TLS, private object backend encrypted at rest, encrypted backups with documented restore/retention, private networks for metadata/worker where available, explicit policies on data jurisdiction, access auditing and backup expiry. End-to-end encryption with server AI processing requires a separate key/trust architecture; do not claim server cannot read data in this design. Keep operational events structured with IDs/status/bytes/durations only (no media/transcript/tokens), restrict admin rights, measure per-stage metrics. No telemetry by default unless consented. Metrics: device capture failures/recovery, upload retry/bytes, queue age, stage latency and failures, report/evidence validity, outbox receipts and deletion age; do not use content in labels.
+
+## 11. Performance, usability and test gates
+
+Targets below are proposed budgets to qualify on representative devices and synthetic data, **not measured results**. Establish a matched baseline on PR #1 and compare complete journeys using project performance-journey-validation skill, not a single API metric. Choose small (5 min + 1 photo), typical (45 min + 5 photos + two breaks), large (120 min + 10 photos, offline/retry), plus concurrent sessions (separate meetings/accounts). Measure p50/p95 and variance, cold/warm, device and backend memory, battery/thermal, network bytes, retries/cancel/abandon; three repeated runs/order effects, hardware/version and exact revision recorded. A single fixture passing isn't production capacity.
+
+| Gate | Proposed acceptance / measurement |
+|---|---|
+| Capture responsiveness | User input acknowledgment p95 ≤150ms, timer first active only after mic ready; verified start p95 ≤1s excluding OS prompt; pause mic release p95 ≤300ms on target phones, immediate response feedback, no capture during breaks. |
+| Smooth UI | 60fps on reference capable phone, p95 frame ≤16.7ms at 60Hz target; fallback 30fps ≤33ms, zero long UI thread disk/hash/network work. No increased dropped frames during photo capture. Disable expensive motion under thermal/load or reduced motion. |
+| Local loss & recovery | All closed chunks preserved and playable/exportable after kill/Active apps Stop, low storage, permission loss, lock screen, rotation, camera cancel; open-tail uncertainty visible; proposed max 60s unrecoverable tail in abrupt stop after recorder qualification. No auto-upload after interruption. |
+| Playback | Selected local clip first play p95 ≤300ms; remote initial audio p95 ≤1.2s on stated reference network, no bulk prefetch; seek correct within ±250ms for exact timestamp and clearly display unknown for coarse evidence. |
+| Transfer | No payload re-upload of confirmed parts; stop/cancel/retry correct; client memory bounded independent of meeting length (target extra ≤20 MB during upload); current photo thumbnail lazy; Wi-Fi-only respected. |
+| Backend | No full rehash inside global lock/event loop; bounded worker memory and peak CPU; report/list response p95 ≤300ms on stated synthetic host excluding model; list/query bytes independent of stored audio size; no regression of v1 controls. |
+| Agent data | Default summary only, proposed report ≤100KB UTF-8 or paged; fetch only needed media/clip. Actual data transfer counted including retries/abandonment. No whole meeting download by default. |
+| AI correctness | On independently labelled synthetic bilingual examples, 100% decision/action evidence resolvable, zero invented critical decisions, owners/deadlines or out-of-scope links; present WER/CER/OCR/precision/recall and exact denominators; human acceptability target set before trial. |
+| Usability | New user can start, pause, capture photo/note, finish, inspect evidence and review draft without instruction; ≥48dp controls, contrast, RTL Hebrew, large text (up to 200%), 320–430dp widths, TalkBack, Switch Access, landscape, safe insets and one-handed use. |
+| Wow / outcome | Compare time to first usable draft with plain transcript copy/paste on same scripted planning meeting, correction count and bytes sent; target ≥30% median time saving without increased errors or external writes. Validate with 3–5 consenting pilot users after local gates. |
+| Privacy/deletion | All positive and negative permission, scope, retry, notification and deletion race checks pass; no unapproved write, recording, disclosure, provider use, or hidden sharing. |
+
+### 11.1 Minimum scenario matrix
+
+- Unit/property: reducer legal/illegal transitions, duplicated commands, interval/offset mapping, UTC jump/backwards, reboot, break/nonbreak photo, nil timestamps, corrupted/missing file, overlapping ASR spans, partial coverage, unknown assignment/deadline, expected-version and idempotency conflict.
+- Instrumented Android: grant/deny/revoke mic/camera; screen lock and background recording; pause with mic released, no break sample; long break/resume from visible Activity; notification controls; orientation and process recreation; interrupted photo/camera cancel; low disk and airplane mode; Android 13+ Active apps Stop (no callback), reopen recovery; one/two meetings finishing close together, per-meeting durable queue.
+- Visual regression at 320/360/390/430dp, landscape, font 130%/200%, dark/light/high contrast, English and Hebrew RTL (bidirectional timer and numbers), motion disabled, screen reader labels/focus/actions, no occluded target. Screenshot reference is aesthetic target, not exact pixel on every device.
+- Backend integration: real loopback HTTP, multipart failures/retry/checksum mismatch, actual file type invalid, auth/no scope/revoked/expired, two tenants, resume and version race, job crash/lease expiry, concurrent delete/process/read/notify, duplicate event, partial send, artifact/reference consistency, no full blob access for agent. Transaction/SQL tests against isolated DB plus local adapter; migration rehearsal backup/restore before use.
+- End-to-end dual-media fixture: two scripted short Hebrew/English audio segments, a known phrase during pause that must not appear, staged whiteboard photo after resume, one explicitly assigned owner/deadline and one intentionally unassigned action. Show correct post-break time/clip and photo link; no invented fields; report-only and selected-photo read. On ambiguous timestamp label it, manual correction works. Separate model-backed tests and stub transport tests; report actual model/provider version and no live data in automated suite.
+- Independent review gates: code, lifecycle/security/privacy, performance journey and mobile usability reviewers record exact SHA and what they actually reproduced. No P1/P2 skipped; existing PR #1 review must clear before controlled pilot. Real hosted notification receipt, physical phone and actual model quality are separate evidence, not implied by APK build.
+
+## 12. Work breakdown and merge sequence
+
+Maintain small scoped PRs, codebase conventions and capability cards; each phase has a measurable exit. Construct in parallel only after contract/design agreement; integrate against exact reviewed baseline, no unreviewed direct main pushes.
+
+| Lane / dependencies | Work and deliverables | Exit |
+|---|---|---|
+| A. Foundation (first; blocks pilot) | Capture journal/recovery, mic lifecycle, per-meeting jobs, safe upload/retry validation, worker leases/lock and delete consistency. Add failure fixtures, independent reviewer. | PR #1 P1/P2 blockers resolved and reproducible; no real/hosted use. |
+| B. UI shell & motion (parallel with A via fake state contract) | Compose theme/nav, home/consent, capture ring and artifact UI, paused/error/offline/recovery, prototype on Android. Use fixtures, not fake production status. | Design fidelity, accessibility/motion and performance benchmarks; physical device verification after A. |
+| C. Timeline & replay (A contract required; B UI integration) | Schema, segment anchors, CameraX/fallback timestamp, evidence linker, playback, transcript/photo viewer. Migrate imported v1 data with unknown-timing flags. | Two-segment fixture passes, correct audio seek/break, recovery and unknown-time behavior. |
+| D. Evidence-to-action (C schema stable) | Staged ASR/OCR/summary, validators, immutable report/drafts, UI evidence chips and review. Provider-agnostic, real model qualification via approved synthetic fixtures. | No unsupported decisions/owners/deadlines; measurable first-draft advantage; no external writes. |
+| E. Private hosted prep (A/C/D interfaces ready) | PostgreSQL migrations, private object storage adapter, resumable transfer, tenant grants, outbox, RBAC, quotas, retention and recovery. Local dev only until approval. | Exact-version isolation, backup/restore, capped transfer, secure endpoint and operator checks verified in approved environment. |
+| F. Agent handoff & pilot (D/E and user approval) | Verify selected Dot/other agent event and scoped report/media read, ID-only signal, draft return if explicitly approved. Walkthrough/dynamic demo, pilot consent and support plan. | Device -> stored media -> verified report -> actual wake/read and evidence-based draft; revoke/delete tested; acceptance metrics tracked. |
+
+Do not block visual prototype on hosted service setup; use an isolated synthetic in-app demonstration with obvious Demo indicator. Do not enable a pilot just because UI PR merged. Review product scope and operational costs before hosted pilot; owner explicitly chooses provider, data location, retention, approved agent and any external-action integration. Keep merge and activation distinct.
+
+## 13. Decisions and open questions
+
+1. **Use native Android UI, not just mock images.** Incremental Compose migration with service adapter; verify SDK/dependency choices and licensing before code.
+2. **Agent-neutral handoff.** Retain API/MCP and ID-only events, no mandatory email media, no assumption of specific platform wake capability. Prove actual receiver.
+3. **Clock and evidence are first-class data.** Two clocks plus segment offsets, explicit break gaps; uncertain captures do not become exact facts.
+4. **Storage and costs.** Local prototype first; choose private object store + Postgres for hosted pilot only after region/cost/retention review. Establish duration/quota and backup deletion policy with owner; evaluate encryption key custody.
+5. **Photo privacy & vision.** Explicit capture only; remove location/EXIF from hosted derivatives unless needed and consented. Separate OCR/vision adapter, model/provider disclosures and actual quality.
+6. **Drafts, not autonomous external writes.** Owner can review and approve in selected workflow; destination capability/publish integration out of scope until separately authorized.
+7. **UX approval.** Dark concept shown in figure; verify touch reachability and real appearance including light/high-contrast options. Design direction not proof of actual implementation.
+
+## 14. Source references and wiki handoff
+
+Repository baseline: [AGENTS.md](https://github.com/kfirs/meetKit/blob/385e1a1548fdc07ac13669f7824d434215ddbfb3/AGENTS.md), [architecture](https://github.com/kfirs/meetKit/blob/385e1a1548fdc07ac13669f7824d434215ddbfb3/docs/ARCHITECTURE.md), [validation](https://github.com/kfirs/meetKit/blob/385e1a1548fdc07ac13669f7824d434215ddbfb3/docs/VALIDATION.md), [review findings](https://github.com/kfirs/meetKit/pull/1#issuecomment-8166731829), [decision 0001](https://github.com/kfirs/meetKit/blob/385e1a1548fdc07ac13669f7824d434215ddbfb3/agents-output/decisions/0001-capture-processing-delivery.md). Existing tests prove local synthetic HTTP/MCP transport and author-built APK, not real live model/device behavior.
+
+Android platform references: [foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types), [background-start constraints](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start), [user-stopped foreground services](https://developer.android.com/develop/background-work/services/fgs/handle-user-stopping), [data transfer options](https://developer.android.com/develop/background-work/background-tasks/data-transfer-options), [Compose animation](https://developer.android.com/develop/ui/compose/animation/quick-guide), [Compose accessibility semantics](https://developer.android.com/develop/ui/compose/accessibility/semantics).
+
+Wiki receipt: this is a proposal and changes no implemented capability. PR #1's existing OKF cards remain truthful about MVP; do not re-label proposed behavior as shipped. For each implementation lane, update affected capture, transport and processing/delivery cards in the same PR, add replay/evidence and draft/action capability cards when implemented, record ADR changes, run capability validator and all relevant tests. Record exact evidence and outstanding limitations.
