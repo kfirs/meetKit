@@ -1,5 +1,7 @@
-# inPersonMeetKit
+# MeetMeKit
 A private, agent-independent, Android-first meeting recorder.
+
+MeetMeKit is the public product name. Existing technical identifiers and the GitHub repository `kfirs/meetKit` are unchanged.
 
 ## Product flow
 Start a consented meeting → capture audio locally → pause/resume for breaks → take timestamped whiteboard photos or notes → finish → upload only if explicitly enabled for that meeting → transcribe and prepare a report → notify an approved agent using the meeting ID only. The agent retrieves the report or individual authorized media via an API/MCP adapter. No large email attachments.

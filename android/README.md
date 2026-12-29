@@ -1,4 +1,4 @@
-# inPersonMeetKit Android MVP
+# MeetMeKit Android MVP
 
 Android native Java client, Android 8+ (API 26; compile/target 35). A debug-signed APK was compiled and packaged using official JDK 17, Android API 35 and build-tools 35.0.0 archives verified against publisher checksums. No real meetings, remote services, credentials or account are bundled.
 

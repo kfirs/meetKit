@@ -101,7 +101,7 @@ public final class LivingMeetingDemoActivity extends Activity {
         scroll.post(()->{scroll.scrollTo(0,newPage?0:oldScroll);if(requested!=null&&requested.isEnabled())requested.requestFocus();});
     }
     private void mast(){
-        LinearLayout top=column();TextView brand=text("◉ MeetKit",24,AMBER,true);brand.setLetterSpacing(-.05f);add(top,brand,2);add(top,text("LIVING MEETING · DEMO ONLY",12,LILAC,true),6);
+        LinearLayout top=column();TextView brand=text("◉ MeetMeKit",24,AMBER,true);brand.setLetterSpacing(-.05f);add(top,brand,2);add(top,text("LIVING MEETING · DEMO ONLY",12,LILAC,true),6);
         paragraph(top,"No microphone, camera or real agent is used.");
         if(state.screen()!=Screen.HOME)buttonTo(top,"Meetings","home",false,true,()->go(Screen.HOME));if(state.screen()==Screen.HOME)buttonTo(top,"Settings","settings",false,true,()->go(Screen.SETTINGS));
         add(page,top,4);
@@ -240,7 +240,7 @@ public final class LivingMeetingDemoActivity extends Activity {
     }
     private void confirmSend(Agent target){
         new AlertDialog.Builder(this).setTitle(state.origin()==Origin.AGENT_REQUESTED?"Send back to agent":"Send to agent")
-            .setMessage("Fictional recipient: "+target.label+"\nScope: fictional capture, notes and photos. The selected agent would analyze them, not MeetKit. No actual file, connection, or notification. This only advances the demonstration.")
+            .setMessage("Fictional recipient: "+target.label+"\nScope: fictional capture, notes and photos. The selected agent would analyze them, not MeetMeKit. No actual file, connection, or notification. This only advances the demonstration.")
             .setNegativeButton("Cancel",null).setPositiveButton("Confirm sample handoff",(d,w)->{if(state.send(target,true,now()))render("handoff",false);}).show();
     }
     private void action(){

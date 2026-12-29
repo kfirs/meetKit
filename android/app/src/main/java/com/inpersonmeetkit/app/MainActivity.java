@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         LinearLayout shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);shell.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);
         layout=shell;pause=button("Pause microphone",this::toggle);pause.setVisibility(View.GONE);
         shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));setContentView(shell);
-        layout=root;TextView header=heading("MeetKit");header.setTextSize(26);label("Your private meeting record");
+        layout=root;TextView header=heading("MeetMeKit");header.setTextSize(26);label("Your private meeting record");
         status=label("Checking local capture…");status.setTextSize(18);status.setPadding(dp(12),dp(16),dp(12),dp(16));status.setBackground(card(SURFACE,0xff64566d));status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         captureNav=button("Capture",()->showTab(0,true));meetingsNav=button("Meetings",()->showTab(1,true));agentsNav=button("Settings · Agents",()->showTab(2,true));
         capturePanel=panel();layout=capturePanel;heading("Living meeting");label("Start only with everyone's consent. The microphone state above is based on the recorder, not an animation.");

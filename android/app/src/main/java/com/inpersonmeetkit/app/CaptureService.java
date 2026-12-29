@@ -22,7 +22,7 @@ public class CaptureService extends Service {
     private Notification notification(String status){
         Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         PendingIntent p=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification.Builder builder=new Notification.Builder(this,"record").setContentTitle("inPersonMeetKit").setContentText(status).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentIntent(p).setOngoing(true);
+        Notification.Builder builder=new Notification.Builder(this,"record").setContentTitle("MeetMeKit").setContentText(status).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentIntent(p).setOngoing(true);
         // User can release the actual microphone from the notification even while a
         // separate camera Activity owns the screen. There is never a Start/Resume action here.
         String activeMic=microphoneMeeting;
