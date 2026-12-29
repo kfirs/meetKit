@@ -145,7 +145,21 @@ def editable_action_target(tree,label,width,height,dpi):
     x1,y1,x2,y2=rect(node);a,b,c,d=region
     return node if a<=x1<x2<=c and b<=y1<y2<=d else None
 
-FIELD_HOLD_CODES=frozenset({'TARGET_48DP','DUMP_UNAVAILABLE','PERMISSION_OVERLAY','WINDOW_UNKNOWN','WINDOW_FOREIGN','IME_UNKNOWN','IME_RELATION','FIELD_AMBIGUOUS','FIELD_WRONG_FOCUS','FIELD_NOT_PROTECTED','FIELD_EXISTING_VALUE','FIELD_NO_VISIBLE','FIELD_NOT_FOCUSED','FIELD_UNCONFIRMED_VALUE','FOCUS_TIMEOUT','IME_NOT_HIDDEN'})
+def editable_clip_direction(tree,label,width,height,dpi):
+    # Identify only the exact field; deliberately do not accept a clipped tap.
+    nodes=[n for n in tree.iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('visible-to-user')!='false' and label in {n.get('text',''),n.get('content-desc','')}]
+    if len(nodes)>1:raise FieldHold('FIELD_AMBIGUOUS')
+    if not nodes:return None
+    node=nodes[0];region=scroll_region(tree,width,height,dpi);bound=rect(node)
+    if region is None or bound is None:raise FieldHold('TARGET_SCROLL_REGION')
+    if any(node.get(k)!='true' for k in ('enabled','clickable','focusable')):raise FieldHold('TARGET_48DP')
+    a,b,c,d=region;x1,y1,x2,y2=bound;minimum=round(dpi*48/160)
+    if not (a<=x1<x2<=c and x2-x1>=minimum and y1<y2 and y1<d and y2>b):raise FieldHold('TARGET_48DP')
+    if y1<=b and y2<d:return 'down'
+    if y2>=d and y1>b:return 'up'
+    raise FieldHold('TARGET_INTERIOR_UNDERSIZED')
+
+FIELD_HOLD_CODES=frozenset({'TARGET_48DP','TARGET_SCROLL_REGION','TARGET_INTERIOR_UNDERSIZED','TARGET_CLIPPED','DUMP_UNAVAILABLE','PERMISSION_OVERLAY','WINDOW_UNKNOWN','WINDOW_FOREIGN','IME_UNKNOWN','IME_RELATION','FIELD_AMBIGUOUS','FIELD_WRONG_FOCUS','FIELD_NOT_PROTECTED','FIELD_EXISTING_VALUE','FIELD_NO_VISIBLE','FIELD_NOT_FOCUSED','FIELD_UNCONFIRMED_VALUE','FOCUS_TIMEOUT','IME_NOT_HIDDEN'})
 class FieldHold(AssertionError):
     def __init__(self,code):
         require(code in FIELD_HOLD_CODES,'Unknown field HOLD code');self.code=code;super().__init__(code)
@@ -853,6 +867,7 @@ def main():
         # Bounded search within exact app scrolling region; no blindly
         # repeated screen swipes or raw labels in public diagnostics.
         deadline=time.monotonic()+40
+        clip_swipes=0
         for direction in ("up","down"):
             last_signature=None
             for _ in range(6):
@@ -861,6 +876,15 @@ def main():
                 node=editable_action_target(tree,text,width,height,dpi) if editable else find_control(tree,text,width,height,match,action,round(dpi*48/160))
                 if node is not None:return node
                 region=scroll_region(tree,width,height,dpi)
+                if editable:
+                    clip=editable_clip_direction(tree,text,width,height,dpi)
+                    if clip is not None:
+                        if clip_swipes>=3:raise FieldHold('TARGET_CLIPPED')
+                        if settings_window_evidence(sh("dumpsys","window"))!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
+                        x1,y1,x2,y2=region;center=(y1+y2)//2;delta=min(round(dpi*72/160),(y2-y1)//4)
+                        first,last=(center+delta//2,center-delta//2) if clip=='up' else (center-delta//2,center+delta//2)
+                        sh("input","swipe",str((x1+x2)//2),str(first),str((x1+x2)//2),str(last),"350")
+                        clip_swipes+=1;time.sleep(.4);last_signature=None;continue
                 if region is None:break
                 signature=tuple((n.get('text'),n.get('content-desc'),n.get('bounds')) for n in tree.iter('node') if n.get('package')==PACKAGE)
                 if signature==last_signature:break
@@ -868,6 +892,7 @@ def main():
                 x1,y1,x2,y2=region;first=y1+(y2-y1)//4;last=y2-(y2-y1)//4
                 if direction=='down':first,last=last,first
                 sh("input","swipe",str((x1+x2)//2),str(first),str((x1+x2)//2),str(last),"240")
+                if editable:time.sleep(.4)
         if editable:raise FieldHold("TARGET_48DP")
         raise AssertionError("Missing or undersized exact control")
 

@@ -254,6 +254,21 @@ class SmokeTest(unittest.TestCase):
         self.assertIsNone(smoke.focus_package('mCurrentFocus=null'))
         with self.assertRaises(AssertionError):smoke.emit_ui_stage('PRIVATE_TEXT','BEGIN')
 
+    def test_exact_clipped_field_direction(self):
+        label='Add agent display name';dims=(720,1280,320)
+        tree=ET.Element('hierarchy');parent=ET.SubElement(tree,'node',{'package':P,'class':'android.widget.ScrollView','scrollable':'true','bounds':'[0,100][720,1200]'})
+        row=ET.SubElement(parent,'node',{'package':P,'class':'android.widget.EditText','content-desc':label,'visible-to-user':'true','enabled':'true','clickable':'true','focusable':'true','bounds':'[20,1160][700,1200]'})
+        self.assertEqual(smoke.editable_clip_direction(tree,label,*dims),'up');self.assertIsNone(smoke.editable_action_target(tree,label,*dims))
+        row.set('bounds','[20,100][700,140]');self.assertEqual(smoke.editable_clip_direction(tree,label,*dims),'down')
+        row.set('bounds','[20,500][700,540]')
+        with self.assertRaises(smoke.FieldHold) as exc:smoke.editable_clip_direction(tree,label,*dims)
+        self.assertEqual(exc.exception.code,'TARGET_INTERIOR_UNDERSIZED')
+        row.set('bounds','[20,500][700,596]');self.assertIsNotNone(smoke.editable_action_target(tree,label,*dims))
+        row.set('package','other');self.assertIsNone(smoke.editable_clip_direction(tree,label,*dims))
+        row.set('package',P);ET.SubElement(parent,'node',row.attrib)
+        with self.assertRaises(smoke.FieldHold) as exc:smoke.editable_clip_direction(tree,label,*dims)
+        self.assertEqual(exc.exception.code,'FIELD_AMBIGUOUS')
+
     def test_field_confirmation_observation_only_and_private_markers(self):
         import io,contextlib,re,subprocess
         label='Add agent display name';token='Writer token (never displayed or sent except to this server)';dims=(720,1280,320);ime='com.android.inputmethod.latin'
