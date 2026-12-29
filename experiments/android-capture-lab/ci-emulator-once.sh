@@ -17,14 +17,44 @@ export PATH="$ANDROID_HOME/platform-tools:$PATH"
 export QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio
 mkdir -p "$base/tools" "$base/home" "$base/sdk/system-images/android-35/default" "$base/avd"
 epid=""
+# All teardown actions are bounded; do not let a frozen ADB server or
+# emulator process turn a known HOLD into a job-level timeout.
 cleanup(){
+  local original=$? failed=0
+  trap - EXIT
+  set +e
+  echo "LAB_TEARDOWN:BEGIN"
   if [[ -n "$epid" ]]; then
-    adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
-    kill "$epid" 2>/dev/null || true
-    wait "$epid" 2>/dev/null || true
+    echo "LAB_TEARDOWN:EMU_REQUEST"
+    timeout -k 2 5 adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+    if kill -0 "$epid" 2>/dev/null; then
+      echo "LAB_TEARDOWN:TERM"
+      kill -TERM "$epid" 2>/dev/null || true
+      for _ in 1 2 3 4 5; do kill -0 "$epid" 2>/dev/null || break; sleep 1; done
+    fi
+    if kill -0 "$epid" 2>/dev/null; then
+      echo "LAB_TEARDOWN:KILL"
+      kill -KILL "$epid" 2>/dev/null || true
+      for _ in 1 2 3 4 5; do kill -0 "$epid" 2>/dev/null || break; sleep 1; done
+    fi
+    if ! kill -0 "$epid" 2>/dev/null; then
+      wait "$epid" 2>/dev/null || true
+      echo "LAB_TEARDOWN:EMU_EXITED"
+    else
+      echo "LAB_TEARDOWN:EMU_UNCONFIRMED";failed=1
+    fi
   fi
-  if [[ -x "$ANDROID_HOME/platform-tools/adb" ]]; then adb kill-server >/dev/null 2>&1 || true; fi
-  rm -rf -- "$base" "$lab/build"
+  if [[ -x "$ANDROID_HOME/platform-tools/adb" ]]; then
+    echo "LAB_TEARDOWN:ADB_STOP"
+    timeout -k 2 5 adb kill-server >/dev/null 2>&1 || { echo "LAB_TEARDOWN:ADB_HOLD";failed=1; }
+  fi
+  # Preserve synthetic work files if process exit is unconfirmed. Runner is disposable.
+  if ((failed==0)); then
+    timeout -k 2 10 rm -rf -- "$base" "$lab/build" || { echo "LAB_TEARDOWN:FILES_HOLD";failed=1; }
+  fi
+  if ((failed==1)); then echo "LAB_TEARDOWN:HOLD";exit 1;fi
+  echo "LAB_TEARDOWN:COMPLETE"
+  exit "$original"
 }
 trap cleanup EXIT
 download(){
@@ -56,6 +86,13 @@ python "$lab/tests/test_ci_route_control.py"
 mkdir -p "$base/packet-timeline-host"
 java -jar "$base/tools/ecj.jar" -source 1.8 -target 1.8 -proc:none -nowarn -d "$base/packet-timeline-host" "$lab/src/com/inpersonmeetkit/app/CaptureLabPacketTimeline.java" "$lab/tests/CaptureLabPacketTimelineTest.java"
 java -cp "$base/packet-timeline-host" com.inpersonmeetkit.app.CaptureLabPacketTimelineTest
+# Deterministic startup-confirmation tests use only Java doubles. Android
+# jar is needed for existing diagnostic exception type linkage, not execution.
+unzip -q "$base/tools/platform.zip" -d "$base/host-platform"
+host_android="$base/host-platform/android-35/android.jar"
+mkdir -p "$base/input-confirm-host"
+java -jar "$base/tools/ecj.jar" -source 1.8 -target 1.8 -proc:none -nowarn -classpath "$host_android" -d "$base/input-confirm-host" "$lab/src/com/inpersonmeetkit/app/CaptureLabDiagnostics.java" "$lab/src/com/inpersonmeetkit/app/CaptureLabInputSignals.java" "$lab/tests/CaptureLabDiagnosticsTest.java"
+java -cp "$base/input-confirm-host:$host_android" com.inpersonmeetkit.app.CaptureLabDiagnosticsTest
 if ! MEETKIT_CAPTURE_LAB_TOOLS="$base/tools" bash "$lab/build.sh" >"$base/build.log" 2>&1; then echo "HOLD: source APK build failed"; exit 1; fi
 if ! MEETKIT_CAPTURE_LAB_TOOLS="$base/tools" bash "$lab/codec/build.sh" >"$base/codec-build.log" 2>&1; then echo "HOLD: isolated codec probe build failed"; exit 1; fi
 codec_apk="$lab/build/MeetKit-Synthetic-AAC-Probe.apk"
@@ -118,21 +155,24 @@ PlayStore.enabled=false
 fastboot.forceColdBoot=yes
 fastboot.forceFastBoot=no
 AVD
-adb start-server >/dev/null
-[[ -z "$(adb devices | sed '1d' | grep -v '^$')" ]] || { echo "HOLD: unexpected existing Android device"; exit 1; }
+timeout -k 2 8 adb start-server >/dev/null
+devices=$(timeout -k 2 5 adb devices) || { echo "HOLD: device inventory unavailable"; exit 1; }
+[[ "$devices" == "List of devices attached" || "$devices" == "List of devices attached"$'\n' ]] || { echo "HOLD: unexpected existing Android device"; exit 1; }
 "$ANDROID_HOME/emulator/emulator" -avd MeetKitCI -no-metrics -no-window -accel on -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -port 5554 >"$base/emulator.log" 2>&1 &
 epid=$!
 boot=0
 for _ in $(seq 1 50); do
   kill -0 "$epid" 2>/dev/null || { echo "HOLD: emulator exited before boot"; exit 1; }
-  if timeout 5 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | grep -qx 1; then boot=1; break; fi
+  if timeout -k 2 5 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | grep -qx 1; then boot=1; break; fi
   sleep 5
 done
 ((boot==1)) || { echo "HOLD: emulator boot timed out"; exit 1; }
-[[ "$(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r')" == 1 && "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" == 35 ]] || { echo "HOLD: unexpected Android runtime"; exit 1; }
-adb -s emulator-5554 shell wm dismiss-keyguard >/dev/null 2>&1 || true
+qemu=$(timeout -k 2 5 adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r') || exit 1
+sdk=$(timeout -k 2 5 adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r') || exit 1
+[[ "$qemu" == 1 && "$sdk" == 35 ]] || { echo "HOLD: unexpected Android runtime"; exit 1; }
+timeout -k 2 5 adb -s emulator-5554 shell wm dismiss-keyguard >/dev/null 2>&1 || true
 echo "Official isolated API35 emulator booted; starting file-only codec preflight."
-if timeout 190 python "$lab/codec/verify.py" --serial emulator-5554 --apk "$codec_apk" --sha256 "$codec_digest" --aapt "$aapt" 2>"$base/codec-probe.err"; then
+if timeout -k 5 190 python "$lab/codec/verify.py" --serial emulator-5554 --apk "$codec_apk" --sha256 "$codec_digest" --aapt "$aapt" 2>"$base/codec-probe.err"; then
   echo "LAB_CODEC_PREFLIGHT:PASS"
   printf 'Independent synthetic file-only AAC preflight PASS; no microphone. APK SHA256 %s.\n' "$codec_digest" >>"${GITHUB_STEP_SUMMARY:?}"
 else
@@ -142,8 +182,9 @@ else
 fi
 # Prevent an uncontrolled screen-timeout from conflating foreground
 # action qualification with deliberate KEYCODE_SLEEP qualification.
-adb -s emulator-5554 shell settings put system screen_off_timeout 600000 >/dev/null
-[[ "$(adb -s emulator-5554 shell settings get system screen_off_timeout | tr -d '\r')" == 600000 ]] || exit 1
+timeout -k 2 5 adb -s emulator-5554 shell settings put system screen_off_timeout 600000 >/dev/null
+screen_timeout=$(timeout -k 2 5 adb -s emulator-5554 shell settings get system screen_off_timeout | tr -d '\r') || exit 1
+[[ "$screen_timeout" == 600000 ]] || exit 1
 echo "Starting consented virtual silence journey after independent codec preflight."
 # Each journey owns a fresh install and independent evidence. A lock
 # failure must not erase the prior affirmative foreground seal.
@@ -151,7 +192,7 @@ run_journey(){
   local mode=$1
   echo "LAB_JOURNEY:$mode:BEGIN"
   set +e
-  timeout 240 python "$lab/tests/emulator_journey.py" --serial emulator-5554 --journey "$mode" --apk "$apk" --expected-apk-sha256 "$digest" --aapt "$aapt" --out "$base/evidence-$mode" --virtual-silence-host-mic-disabled 2>&1 \
+  timeout -k 5 240 python "$lab/tests/emulator_journey.py" --serial emulator-5554 --journey "$mode" --apk "$apk" --expected-apk-sha256 "$digest" --aapt "$aapt" --out "$base/evidence-$mode" --virtual-silence-host-mic-disabled 2>&1 \
    | tee "$base/journey-$mode.log" \
    | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import safe_progress,STAGES; n=0
 for line in sys.stdin:
@@ -177,38 +218,41 @@ for line in sys.stdin:
 # pre-existing package: prove absence before the first journey.
 pkg=com.inpersonmeetkit.capturetest.recordercheck
 sole_emulator(){
-  [[ "$(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || return 1
-  [[ "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" == 35 ]] || return 1
-  [[ "$(adb devices | awk 'NR>1 && NF {print $1 " " $2}')" == "emulator-5554 device" ]] || return 1
+  local qemu sdk device_lines
+  qemu=$(timeout -k 2 5 adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r') || return 1
+  sdk=$(timeout -k 2 5 adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r') || return 1
+  device_lines=$(timeout -k 2 5 adb devices | awk 'NR>1 && NF {print $1 " " $2}') || return 1
+  [[ "$qemu" == 1 && "$sdk" == 35 && "$device_lines" == "emulator-5554 device" ]] || return 1
 }
 sole_emulator || exit 1
-initial_packages=$(adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || exit 1
+initial_packages=$(timeout -k 2 5 adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || exit 1
 [[ -z "$initial_packages" ]] || exit 1
 fresh_lab(){
   # A failing route is recorded first. Clean only its own synthetic install,
   # and require affirmative inactive AppOps twice after force-stop; unknown,
   # absent history on an installed package, or still running means HOLD.
   sole_emulator || return 1
-  local packages status
-  packages=$(adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || return 1
+  local packages status uninstall_result
+  packages=$(timeout -k 2 5 adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || return 1
   if [[ -z "$packages" ]]; then
     echo "LAB_CLEANUP:ABSENT"
     return 0
   fi
   [[ "$packages" == "package:$pkg" ]] || return 1
-  adb -s emulator-5554 shell am force-stop "$pkg" >/dev/null 2>"$base/cleanup-stop.err" || return 1
+  timeout -k 2 5 adb -s emulator-5554 shell am force-stop "$pkg" >/dev/null 2>"$base/cleanup-stop.err" || return 1
   for _ in 1 2; do
-    status=$(timeout 5 adb -s emulator-5554 shell cmd appops get "$pkg" RECORD_AUDIO 2>"$base/cleanup-ops.err" | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import appops_running; print("INACTIVE" if appops_running(sys.stdin.buffer.read()) is False else "UNCONFIRMED")') || return 1
+    status=$(timeout -k 2 5 adb -s emulator-5554 shell cmd appops get "$pkg" RECORD_AUDIO 2>"$base/cleanup-ops.err" | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import appops_running; print("INACTIVE" if appops_running(sys.stdin.buffer.read()) is False else "UNCONFIRMED")') || return 1
     [[ "$status" == INACTIVE ]] || return 1
     sleep 1
   done
   echo "LAB_CLEANUP:INACTIVE"
-  [[ "$(adb -s emulator-5554 uninstall "$pkg" 2>"$base/cleanup-uninstall.err" | tr -d '\r')" == Success ]] || return 1
-  packages=$(adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || return 1
+  uninstall_result=$(timeout -k 2 5 adb -s emulator-5554 uninstall "$pkg" 2>"$base/cleanup-uninstall.err" | tr -d '\r') || return 1
+  [[ "$uninstall_result" == Success ]] || return 1
+  packages=$(timeout -k 2 5 adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r') || return 1
   [[ -z "$packages" ]] || return 1
-  timeout 5 adb -s emulator-5554 shell cmd statusbar collapse >/dev/null 2>&1 || return 1
-  timeout 5 adb -s emulator-5554 shell input keyevent 224 >/dev/null 2>&1 || return 1
-  timeout 5 adb -s emulator-5554 shell wm dismiss-keyguard >/dev/null 2>&1 || return 1
+  timeout -k 2 5 adb -s emulator-5554 shell cmd statusbar collapse >/dev/null 2>&1 || return 1
+  timeout -k 2 5 adb -s emulator-5554 shell input keyevent 224 >/dev/null 2>&1 || return 1
+  timeout -k 2 5 adb -s emulator-5554 shell wm dismiss-keyguard >/dev/null 2>&1 || return 1
   echo "LAB_JOURNEY:fresh_synthetic_install:PASS"
 }
 record_skip(){

@@ -81,9 +81,17 @@ HIT_STATES=frozenset(("VISIBLE","CLIPPED","AMBIGUOUS","MISSING","WRONG_WINDOW"))
 def foreground_window(raw):
     text=raw.decode("utf-8","replace")
     # Current focus only, never search background activity list.
-    lines=re.findall(r"(?m)^\s*mCurrentFocus=Window\{[^\n]*? u[0-9]+ ([A-Za-z0-9_.]+)/[^\n]*\}",text)
-    if len(lines)!=1:return "UNKNOWN"
-    pkg=lines[0]
+    fields=re.findall(r"(?m)^\s*mCurrentFocus=([^\n]+)\s*$",text)
+    if len(fields)!=1:return "UNKNOWN"
+    focus=re.fullmatch(r"Window\{[0-9a-fA-F]+ u[0-9]+ ([^{}]+)\}",fields[0].strip())
+    if focus is None:return "UNKNOWN"
+    # Android SystemUI's exact shade Window title may be non-component.
+    # It still requires the unique SystemUI notification row + action below.
+    name=focus[1]
+    if name=="NotificationShade":return "SYSTEM_UI"
+    component=re.fullmatch(r"([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+",name)
+    if component is None:return "UNKNOWN"
+    pkg=component[1]
     if pkg==PACKAGE:return "APP"
     if pkg=="com.android.systemui":return "SYSTEM_UI"
     if pkg in ("com.android.permissioncontroller","com.google.android.permissioncontroller"):return "PERMISSION_DIALOG"
@@ -299,7 +307,14 @@ def main():
             node=notification_control(tree,label)
             hit,point=control_hit(tree,node);print("LAB_HIT:"+hit,flush=True)
             if point is not None:
-                adb("shell","input","tap",str(point[0]),str(point[1]),timeout=5)
+                fresh=safe_state(timeout=4)
+                if fresh is None:continue
+                current,_=fresh;current_focus=window();print("LAB_WINDOW:"+current_focus,flush=True)
+                if current_focus!="SYSTEM_UI":continue
+                newest=notification_control(current,label)
+                after_hit,after_point=control_hit(current,newest);print("LAB_HIT:"+after_hit,flush=True)
+                if after_point is None or after_point!=point:continue
+                adb("shell","input","tap",str(after_point[0]),str(after_point[1]),timeout=5)
                 adb("shell","cmd","statusbar","collapse",timeout=5)
                 return
             time.sleep(.5)
@@ -462,7 +477,7 @@ def main():
     except BaseException:
         stage(current_stage,"FAILED")
         # Explicit emulator test cleanup only. Preserve app-private failures.
-        adb("shell","am","force-stop",PACKAGE)
+        adb("shell","am","force-stop",PACKAGE,timeout=5)
         raise
 
 if __name__=="__main__":

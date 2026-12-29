@@ -42,6 +42,9 @@ class SourceBoundaries(unittest.TestCase):
     def test_build_scope(self):
         build=(ROOT/"build.sh").read_text()
         self.assertIn('CanonicalCaptureLifecycle,CanonicalMeetingStore,CaptureOwnership,NativeTimeline,MeetingStore,FoundationPolicy',build)
+        self.assertIn("CanonicalPhotoStaging,CanonicalStageReview,SelectedMeetingCompanion",build)
+        self.assertNotIn("CanonicalPhotoProvider",build)
+        self.assertNotIn("AndroidCanonicalCompanion",build)
         self.assertNotIn("MainActivity",build)
         self.assertNotIn("UploadJob",build)
         self.assertNotIn("PhotoProvider",build)

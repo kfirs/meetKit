@@ -74,6 +74,12 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(foreground_window(b"mCurrentFocus=Window{abc u0 com.android.systemui/.Shade}"),"SYSTEM_UI")
         self.assertEqual(foreground_window(b"mCurrentFocus=Window{abc u0 com.android.permissioncontroller/.Dialog}"),"PERMISSION_DIALOG")
         self.assertEqual(foreground_window(b"mCurrentFocus=null"),"UNKNOWN")
+        self.assertEqual(foreground_window(b"mCurrentFocus=Window{1ab u0 NotificationShade}"),"SYSTEM_UI")
+        self.assertEqual(foreground_window(b"mCurrentFocus=Window{1ab u0 NotificationShadeFake}"),"UNKNOWN")
+        self.assertEqual(foreground_window(b"mCurrentFocus=Window{1ab u0 NotificationShade}\nmCurrentFocus=null"),"UNKNOWN")
+        self.assertEqual(foreground_window(b"mCurrentFocus=Window{1ab u0 NotificationShade}\nmCurrentFocus=Window{2ab u0 com.android.systemui/.Shade}"),"UNKNOWN")
+        self.assertEqual(foreground_window(b"mCurrentFocus=Window{1ab u0 com.android.systemui.fake/.Shade}"),"OTHER")
+
         root=ET.Element("root")
         n=ET.SubElement(root,"node",{"bounds":"[0,100][720,250]"})
         self.assertEqual(control_hit(root,n,viewport=(0,120,720,250)),("VISIBLE",(360,185)))
@@ -83,6 +89,9 @@ class ParserTests(unittest.TestCase):
         action=ET.SubElement(row,"node",{"package":"com.android.systemui","text":"Pause / release mic","clickable":"true","enabled":"true"})
         self.assertIs(notification_control(root,"Pause / release mic"),action)
         self.assertIsNone(notification_control(root,"Finish / release mic"))
+        duplicate=ET.fromstring(ET.tostring(row));root.append(duplicate)
+        self.assertIsNone(notification_control(root,"Pause / release mic"));root.remove(duplicate)
+
         self.assertEqual(safe_progress(["LAB_WINDOW:APP","LAB_HIT:VISIBLE","LAB_WINDOW:private.name","LAB_HIT:VISIBLE raw"]),["LAB_WINDOW:APP","LAB_HIT:VISIBLE"])
     def test_pause_snapshot(self):
         tree=ET.Element("root")

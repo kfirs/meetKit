@@ -30,6 +30,23 @@ final class CaptureLabDiagnosticsTest{
         CaptureLabDiagnostics empty=new CaptureLabDiagnostics();check(renderReceipt(empty.receipt(Outcome.NOT_STARTED,Durable.UNKNOWN)).contains("journal state: UNKNOWN"));
         try{renderReceipt("MKCD1\nREVIEW_REQUIRED\nSEALED\nIDLE\n-\n-\n-\n-\nsecret=John@example.com\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));throw new AssertionError("unexpected receipt");}catch(IllegalArgumentException expected){checks++;}
         try{renderReceipt(new byte[4097]);throw new AssertionError("unexpected receipt");}catch(IllegalArgumentException expected){checks++;}
+        try{
+            java.util.concurrent.atomic.AtomicLong t=new java.util.concurrent.atomic.AtomicLong();
+            java.util.concurrent.atomic.AtomicInteger samples=new java.util.concurrent.atomic.AtomicInteger();
+            CaptureLabInputSignals lag=new CaptureLabInputSignals(x->{});
+            check(lag.awaitOwnInput(()->samples.incrementAndGet()<4?CaptureLabInputSignals.OwnInput.ABSENT:CaptureLabInputSignals.OwnInput.PRESENT,t::get,t::addAndGet)==null&&samples.get()==4&&t.get()==300);
+            lag.close();
+            t.set(0);samples.set(0);CaptureLabInputSignals absent=new CaptureLabInputSignals(x->{});
+            check(absent.awaitOwnInput(()->{samples.incrementAndGet();return CaptureLabInputSignals.OwnInput.ABSENT;},t::get,t::addAndGet)==Cause.OWN_INPUT_NULL&&samples.get()==16&&t.get()==1500);absent.close();
+            t.set(0);CaptureLabInputSignals silence=new CaptureLabInputSignals(x->{});
+            check(silence.awaitOwnInput(()->CaptureLabInputSignals.OwnInput.SILENCED,t::get,t::addAndGet)==Cause.INPUT_SILENCED&&t.get()==0);silence.close();
+            CaptureLabInputSignals faulted=new CaptureLabInputSignals(x->{});faulted.fail(Cause.NATIVE_ERROR);
+            check(faulted.awaitOwnInput(()->{throw new AssertionError("no input query after fault");},t::get,t::addAndGet)==Cause.NATIVE_ERROR);faulted.close();
+            CaptureLabInputSignals late=new CaptureLabInputSignals(x->{});
+            check(late.awaitOwnInput(()->{t.addAndGet(1600);return CaptureLabInputSignals.OwnInput.PRESENT;},t::get,t::addAndGet)==Cause.OWN_INPUT_NULL);late.close();
+            CaptureLabInputSignals stopped=new CaptureLabInputSignals(x->{});stopped.stopping();
+            check(stopped.awaitOwnInput(()->CaptureLabInputSignals.OwnInput.PRESENT,t::get,t::addAndGet)==Cause.START_CANCELED);stopped.close();
+        }catch(InterruptedException e){throw new AssertionError(e);}
         System.out.println("CaptureLabDiagnosticsTest: "+checks+" privacy and cause checks; no device.");
     }
 }

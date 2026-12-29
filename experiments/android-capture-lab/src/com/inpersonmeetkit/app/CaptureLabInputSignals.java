@@ -2,6 +2,8 @@ package com.inpersonmeetkit.app;
 
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.function.LongSupplier;
 
 /** Pure, per-native-recorder event admission/drain fence. Never contains audio. */
 final class CaptureLabInputSignals {
@@ -12,6 +14,27 @@ final class CaptureLabInputSignals {
     private CaptureLabDiagnostics.Cause reason;
     CaptureLabInputSignals(Consumer<CaptureLabInputSignals> fault){this.fault=fault;}
     synchronized void confirmed(){confirmed=true;}
+    enum OwnInput {PRESENT, ABSENT, SILENCED}
+    interface Delay {void sleep(long millis)throws InterruptedException;}
+    /** Only the recorder's own fresh configuration can confirm startup. No retry of start. */
+    CaptureLabDiagnostics.Cause awaitOwnInput(Supplier<OwnInput> query,LongSupplier elapsed,Delay delay)throws InterruptedException{
+        final long began=elapsed.getAsLong();
+        for(int attempt=0;attempt<=15;attempt++){
+            synchronized(this){if(faulted)return reason;if(stopping||closed)return CaptureLabDiagnostics.Cause.START_CANCELED;}
+            if(elapsed.getAsLong()-began>1500)return CaptureLabDiagnostics.Cause.OWN_INPUT_NULL;
+            OwnInput observed=query.get();
+            synchronized(this){
+                if(faulted)return reason;
+                if(stopping||closed)return CaptureLabDiagnostics.Cause.START_CANCELED;
+                if(observed==OwnInput.SILENCED)return CaptureLabDiagnostics.Cause.INPUT_SILENCED;
+                if(observed==OwnInput.PRESENT&&elapsed.getAsLong()-began<=1500){confirmed=true;return null;}
+            }
+            long remaining=1500-(elapsed.getAsLong()-began);
+            if(attempt==15||remaining<=0)break;
+            delay.sleep(Math.min(100,remaining));
+        }
+        return CaptureLabDiagnostics.Cause.OWN_INPUT_NULL;
+    }
     synchronized void stopping(){stopping=true;}
     synchronized boolean faulted(){return faulted;}
     synchronized CaptureLabDiagnostics.Cause reason(){return reason;}

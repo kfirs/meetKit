@@ -69,9 +69,12 @@ final class CaptureLabRecorder implements CanonicalCaptureLifecycle.Recorder {
             r.setMaxDuration(60*60*1000);r.setMaxFileSize(64L*1024*1024);
             r.setOutputFile(exactFile.getAbsolutePath());stage=Step.RECORDER_PREPARE;diagnostic.at(stage);r.prepare();
             stage=Step.RECORDER_START;diagnostic.at(stage);r.start();stage=Step.INPUT_CONFIRM;diagnostic.at(stage);
-            AudioRecordingConfiguration own=r.getActiveRecordingConfiguration();
-            if(own==null||own.isClientSilenced()||g.faulted()){diagnostic.failure(Step.INPUT_CONFIRM,own==null?Cause.OWN_INPUT_NULL:own.isClientSilenced()?Cause.INPUT_SILENCED:g.reason());throw new IOException("own_input_unconfirmed_or_silenced");}
-            g.confirmed();
+            Cause hold=g.awaitOwnInput(()->{
+                AudioRecordingConfiguration own=r.getActiveRecordingConfiguration();
+                return own==null?CaptureLabInputSignals.OwnInput.ABSENT:
+                    own.isClientSilenced()?CaptureLabInputSignals.OwnInput.SILENCED:CaptureLabInputSignals.OwnInput.PRESENT;
+            },SystemClock::elapsedRealtime,Thread::sleep);
+            if(hold!=null){diagnostic.failure(Step.INPUT_CONFIRM,hold);throw new IOException("own_input_unconfirmed_or_silenced");}
         }catch(Exception error){
             diagnostic.failure(stage,error);
             try{releaseOnly();}catch(Exception release){error.addSuppressed(release);}
