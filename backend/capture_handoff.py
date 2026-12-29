@@ -607,8 +607,9 @@ class CaptureHandoffCoordinator:
                 # No doorbell or agent session released on any partial failure.
                 reject("capture_ready_failed_reconcile")
 
-    def _live(self, session):
-        c, g = session.consent, session.grant
+    def _current_route_authority(self, session):
+        """Control/routing check only; safe within the separate journal transaction."""
+        c = session.consent
         if (c.owner_id, c.meeting_id) in self._revoked:
             reject("capture_consent_revoked")
         owner = Actor(Role.OWNER, c.owner_id, c.owner_id)
@@ -616,6 +617,11 @@ class CaptureHandoffCoordinator:
         if (route.device_id, config.principal_id) != (c.device_id, c.principal_id):
             reject("capture_route_changed")
         self._finish(binding, session.finish_command_id, fresh=False)
+        return owner, route
+
+    def _live(self, session):
+        c, g = session.consent, session.grant
+        owner, route = self._current_route_authority(session)
         _, view, manifest = self._seal(owner, route, c, c.mode)
         delivery = view["delivery_selection"]
         expected_selection = "preseal" if c.mode == "auto" else "postseal"
@@ -668,6 +674,28 @@ class CaptureHandoffCoordinator:
         return HandoffState(session.doorbell, session.phase, session.acknowledged, session.claimed,
                             session.updates[-1] if session.updates else None, session.owner_reviewed)
 
+    def _owner_session_not_deleted(self, owner, s):
+        """A terminal journal tombstone is stronger than any retained session state."""
+        g = s.grant
+        try:
+            self._journal.project(journal.CaptureContext(owner.owner_id, g.capture_source_id), g.meeting_id)
+        except Exception:
+            # Fail closed even if the canonical journal is unavailable. A
+            # process-local session is never authority to disclose insights.
+            s.updates = ()
+            s.owner_reviewed = False
+            s.phase = Phase.BLOCKED
+            self._by_event.pop((owner.owner_id, s.doorbell.correlation_id), None)
+            self._by_meeting.pop((owner.owner_id, g.meeting_id), None)
+            self._consents.pop((owner.owner_id, g.meeting_id), None)
+            self._revoked.add((owner.owner_id, g.meeting_id))
+            with self._binding_lock:
+                keys = [key for key, binding in self._bindings.items()
+                        if key[0] == owner.owner_id and binding.meeting_id == g.meeting_id]
+                for key in keys:
+                    self._bindings.pop(key, None)
+            reject("canonical_capture_unavailable")
+
     def status(self, owner: Actor, correlation_id: str) -> HandoffState:
         if not isinstance(owner, Actor) or owner.role is not Role.OWNER:
             reject("owner_required")
@@ -675,12 +703,16 @@ class CaptureHandoffCoordinator:
             s = self._by_event.get((owner.owner_id, correlation_id))
             if s is None:
                 reject("capture_handoff_not_found")
+            self._owner_session_not_deleted(owner, s)
             self._expire(s)
             if s.phase not in {Phase.FAILED, Phase.TIMED_OUT, Phase.BLOCKED}:
                 try:
                     self._live(s)
                 except CaptureHandoffRejected:
                     s.phase = Phase.BLOCKED
+            # Recheck after authority evaluation: a tombstone can be committed
+            # while a separate route or control store is being read.
+            self._owner_session_not_deleted(owner, s)
             return self._state(s)
 
     def _agent_session(self, agent, correlation_id, sealed_revision, sealed_digest):
@@ -820,10 +852,28 @@ class CaptureHandoffCoordinator:
                     self._expire(s)
                     if s.phase is Phase.TIMED_OUT:
                         reject("capture_handoff_terminal")
-                    verified = self._returns.confirm(ready, s.grant, stored)
+                    # The final local authorization check runs inside the
+                    # journal transaction immediately before confirmation.
+                    # Authority loss after this point does not retroactively
+                    # reject an accepted result; later access is rechecked.
+                    denied_at_confirmation = []
+                    def authorize_confirmation():
+                        try:
+                            self._current_route_authority(s)
+                            self._expire(s)
+                            if s.phase is Phase.TIMED_OUT:
+                                reject("capture_handoff_terminal")
+                        except CaptureHandoffRejected as exc:
+                            denied_at_confirmation.append(exc)
+                            raise
+                    try:
+                        verified = self._returns.confirm(ready, s.grant, stored, authorize=authorize_confirmation)
+                    except Exception:
+                        if denied_at_confirmation:
+                            raise denied_at_confirmation[0]
+                        raise
                     if not verified.confirmed:
                         reject("returned_result_not_confirmed")
-                    self._live(s)
                 except CaptureHandoffRejected:
                     if s.phase is not Phase.TIMED_OUT:
                         s.phase = Phase.BLOCKED

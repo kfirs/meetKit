@@ -274,14 +274,22 @@ class CaptureReturnStore:
         except ReturnRejected:raise
         except Exception:reject("returned_result_commit_failed")
 
-    def confirm(self,ready:CaptureReadyStore,g:CaptureGrant,stored:StoredResult)->StoredResult:
-        """Mark privately committed result visible only after coordinator recheck."""
+    def confirm(self,ready:CaptureReadyStore,g:CaptureGrant,stored:StoredResult,*,authorize)->StoredResult:
+        """Mark visible at final local authorization point, inside journal transaction.
+
+        The trusted local coordinator callback checks separate control/routing
+        authority and monotonic deadline. It must not read the journal or call
+        external services. This is not a cross-store atomic guarantee.
+        """
         try:
             with self.journal.connect() as c:
                 c.execute("BEGIN IMMEDIATE");_schema(c);self._ready(c,ready,g,stored.correlation_id)
                 row=self._row(c,g.tenant_id,g.meeting_id,stored.result_revision)
                 if row is None or row["grant_key"]!=g.job_key or self._stored(row)!=stored:
                     reject("returned_result_identity_mismatch")
+                if not callable(authorize):
+                    reject("returned_result_confirmation_authority_required")
+                authorize()
                 c.execute("INSERT OR IGNORE INTO capture_return_confirmations VALUES(?,?,?)",
                           (g.tenant_id,g.meeting_id,stored.result_revision))
                 result=self._stored(self._row(c,g.tenant_id,g.meeting_id,stored.result_revision));c.commit();return result

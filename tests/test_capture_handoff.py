@@ -216,6 +216,8 @@ class HandoffTests(unittest.TestCase):
         self.denied("capture_handoff_terminal",lambda:self.returned(complete))
         self.assertEqual(len(self.coord.owner_results(self.owner,self.mid)),1)  # prior local owner result
         self.push("consent_revoked",{},20)
+        self.denied("canonical_capture_unavailable",lambda:self.coord.status(self.owner,self.doorbell.correlation_id))
+        self.denied("capture_handoff_not_found",lambda:self.coord.status(self.owner,self.doorbell.correlation_id))
         self.assertEqual(self.coord.history(self.owner),())
         with self.journal.connect() as c:self.assertEqual(c.execute("SELECT COUNT(*) FROM capture_return_results").fetchone()[0],0)
     def test_other_owner_history_and_result_read_denied(self):
@@ -300,6 +302,71 @@ class HandoffTests(unittest.TestCase):
             self.denied("capture_handoff_terminal",lambda:self.returned(update))
         self.assertEqual(self.coord.status(self.owner,self.doorbell.correlation_id).phase,Phase.TIMED_OUT)
         self.assertEqual(self.coord.owner_results(self.owner,self.mid),())
+
+    def test_deadline_passes_inside_confirmation_before_linearization(self):
+        self.auto_ready();self.claim();update=self.update()
+        original=self.coord._returns.confirm
+        def late(*args,authorize,**kwargs):
+            def expire_then_check():
+                self.tick+=10000
+                authorize()
+            return original(*args,authorize=expire_then_check,**kwargs)
+        with patch.object(self.coord._returns,"confirm",side_effect=late):
+            self.denied("capture_handoff_terminal",lambda:self.returned(update))
+        self.assertEqual(self.coord.status(self.owner,self.doorbell.correlation_id).phase,Phase.TIMED_OUT)
+        self.assertEqual(self.coord.owner_results(self.owner,self.mid),())
+
+    def test_authority_loss_after_confirmation_keeps_accepted_owner_history(self):
+        self.auto_ready();self.claim();update=self.update()
+        original=self.coord._returns.confirm
+        def lose_route_after(*args,**kwargs):
+            value=original(*args,**kwargs)
+            self.r.set_availability(self.owner,self.agent_config.config_id,available=False)
+            return value
+        with patch.object(self.coord._returns,"confirm",side_effect=lose_route_after):
+            self.assertEqual(self.returned(update).phase,Phase.COMPLETE)
+        self.assertEqual(self.coord.status(self.owner,self.doorbell.correlation_id).phase,Phase.BLOCKED)
+        self.assertEqual(self.coord.owner_results(self.owner,self.mid)[0].payload,update.payload)
+        self.assertEqual(self.coord.history(self.owner)[0].result_status,"complete")
+
+    def test_terminal_deletion_denies_previously_complete_status(self):
+        self.auto_ready();self.claim();self.returned(self.update())
+        self.rev=self.journal.project(self.ctx,self.mid)["revision"]
+        self.push("meeting_deleted",{},20)
+        self.denied("canonical_capture_unavailable",lambda:self.coord.status(self.owner,self.doorbell.correlation_id))
+        self.denied("capture_handoff_not_found",lambda:self.coord.status(self.owner,self.doorbell.correlation_id))
+        self.assertEqual(self.coord.history(self.owner),())
+
+    def test_terminal_consent_revocation_denies_previously_complete_status(self):
+        self.auto_ready();self.claim();self.returned(self.update())
+        self.rev=self.journal.project(self.ctx,self.mid)["revision"]
+        self.push("consent_revoked",{},20)
+        self.denied("canonical_capture_unavailable",lambda:self.coord.status(self.owner,self.doorbell.correlation_id))
+        self.assertEqual(self.coord.history(self.owner),())
+
+    def test_authority_loss_inside_confirmation_keeps_return_unconfirmed(self):
+        self.auto_ready();self.claim();update=self.update()
+        original=self.coord._returns.confirm
+        def lose_route(*args,authorize,**kwargs):
+            def check():
+                self.r.set_availability(self.owner,self.agent_config.config_id,available=False)
+                authorize()
+            return original(*args,authorize=check,**kwargs)
+        with patch.object(self.coord._returns,"confirm",side_effect=lose_route):
+            self.denied("capture_capability_or_route_unavailable",lambda:self.returned(update))
+        self.assertEqual(self.coord.owner_results(self.owner,self.mid),())
+        self.assertEqual(self.coord.status(self.owner,self.doorbell.correlation_id).phase,Phase.BLOCKED)
+
+    def test_status_rechecks_tombstone_when_authority_changes_mid_read(self):
+        self.auto_ready();self.claim();self.returned(self.update())
+        self.rev=self.journal.project(self.ctx,self.mid)["revision"]
+        original=self.coord._live
+        def delete_before_return(session):
+            self.push("meeting_deleted",{},20)
+            return original(session)
+        with patch.object(self.coord,"_live",side_effect=delete_before_return):
+            self.denied("canonical_capture_unavailable",lambda:self.coord.status(self.owner,self.doorbell.correlation_id))
+        self.assertEqual(self.coord.history(self.owner),())
 
 
 if __name__=="__main__":unittest.main(verbosity=2)
