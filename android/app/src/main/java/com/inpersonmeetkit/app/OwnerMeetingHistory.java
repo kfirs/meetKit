@@ -38,23 +38,26 @@ final class OwnerMeetingHistory {
         private final long revision;
         private final String seal;
         private final long resultRevision;
-        Key(String meeting, long revision, String seal, long resultRevision){
+        private final String contentSnapshot;
+        Key(String meeting, long revision, String seal, long resultRevision,String contentSnapshot){
             meeting=id(meeting); check(revision>0&&revision<=MAX_REV,"invalid_revision");
             seal=digest(seal); check(resultRevision>=0&&resultRevision<=128,"invalid_result_revision");
             this.meeting=meeting;
             this.revision=revision;
             this.seal=seal;
             this.resultRevision=resultRevision;
+            this.contentSnapshot=digest(contentSnapshot);check(!this.contentSnapshot.isEmpty(),"missing_content_snapshot");
         }
         String meeting(){return meeting;}
         long revision(){return revision;}
         String seal(){return seal;}
         long resultRevision(){return resultRevision;}
+        String contentSnapshot(){return contentSnapshot;}
         @Override public boolean equals(Object other){
             if(this==other)return true;if(!(other instanceof Key))return false;Key v=(Key)other;
-            return Objects.equals(meeting,v.meeting)&&revision==v.revision&&Objects.equals(seal,v.seal)&&resultRevision==v.resultRevision;
+            return Objects.equals(meeting,v.meeting)&&revision==v.revision&&Objects.equals(seal,v.seal)&&resultRevision==v.resultRevision&&contentSnapshot.equals(v.contentSnapshot);
         }
-        @Override public int hashCode(){return Objects.hash(meeting,revision,seal,resultRevision);}
+        @Override public int hashCode(){return Objects.hash(meeting,revision,seal,resultRevision,contentSnapshot);}
     }
     static final class Cursor {
         private final long createdMs;
@@ -185,22 +188,33 @@ final class OwnerMeetingHistory {
         }
         @Override public int hashCode(){return Objects.hash(meetings,next);}
     }
+    /** Continuation bound to exact immutable selected content and section. */
+    static final class DetailCursor {
+        private final Scope scope;private final Key key;private final Section section;private final long ordinal;
+        DetailCursor(Scope scope,Key key,Section section,long ordinal){
+            this.scope=Objects.requireNonNull(scope);this.key=Objects.requireNonNull(key);this.section=Objects.requireNonNull(section);
+            check(ordinal>0&&ordinal<=MAX_REV,"invalid_line_cursor");this.ordinal=ordinal;
+        }
+        Scope scope(){return scope;} Key key(){return key;} Section section(){return section;} long ordinal(){return ordinal;}
+        @Override public boolean equals(Object other){return other instanceof DetailCursor&&scope.equals(((DetailCursor)other).scope)&&key.equals(((DetailCursor)other).key)&&section==((DetailCursor)other).section&&ordinal==((DetailCursor)other).ordinal;}
+        @Override public int hashCode(){return Objects.hash(scope,key,section,ordinal);}
+    }
     static final class Detail {
         private final Summary summary;
         private final Section section;
         private final List<Line> lines;
-        private final Long next;
+        private final DetailCursor next;
         Detail(Summary summary, Section section, List<Line> lines, Long next){
             Objects.requireNonNull(summary);Objects.requireNonNull(section); lines=immutable(lines);
             this.summary=summary;
             this.section=section;
             this.lines=lines;
-            this.next=next;
+            this.next=next==null?null:new DetailCursor(summary.scope(),summary.key(),section,next);
         }
         Summary summary(){return summary;}
         Section section(){return section;}
         List<Line> lines(){return lines;}
-        Long next(){return next;}
+        DetailCursor next(){return next;}
         @Override public boolean equals(Object other){
             if(this==other)return true;if(!(other instanceof Detail))return false;Detail v=(Detail)other;
             return Objects.equals(summary,v.summary)&&Objects.equals(section,v.section)&&Objects.equals(lines,v.lines)&&Objects.equals(next,v.next);
@@ -248,9 +262,10 @@ final class OwnerMeetingHistory {
         List<Summary> page=rows.subList(0,Math.min(rows.size(),PAGE_SIZE));
         return new Page(page,more?page.get(page.size()-1).cursor():null);
     }
-    Detail detail(Key exact, Section section, long after)throws Exception {
+    Detail detail(Key exact, Section section, DetailCursor cursor)throws Exception {
         Objects.requireNonNull(exact); Objects.requireNonNull(section);
-        check(after>=0&&after<=MAX_REV,"invalid_line_cursor");
+        check(cursor==null||(scope.equals(cursor.scope())&&exact.equals(cursor.key())&&section==cursor.section()),"stale_or_mismatched_line_cursor");
+        long after=cursor==null?0:cursor.ordinal();
         Snapshot snap=Objects.requireNonNull(repository.detail(scope,exact,section,after,TEXT_PAGE_SIZE+1));
         Summary row=snap.summary(); check(scope.equals(row.scope())&&exact.equals(row.key()),"stale_or_out_of_scope");
         List<Line> lines=snap.lines(); check(lines.size()<=TEXT_PAGE_SIZE+1,"over_limit");

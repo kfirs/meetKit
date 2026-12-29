@@ -13,18 +13,18 @@ final class OwnerMeetingHistoryProjection implements Repository {
     interface ReadScope { List<Row> query(String sql,List<String> bind) throws Exception; }
     interface Work<T> { T read(ReadScope snapshot)throws Exception; }
     interface Source { <T> T read(Scope ownerAndRoom,Work<T> work)throws Exception; }
-    private static final String COLS="owner_id,room_id,meeting_id,journal_revision,sealed_digest,result_revision,CASE WHEN length(title)<=160 THEN title ELSE NULL END AS title,created_ms,duration_ms,audio_count,photo_count,capture_state,transcript_state,transcript_source,return_state,result_kind,owner_reviewed";
+    private static final String COLS="owner_id,room_id,meeting_id,journal_revision,sealed_digest,result_revision,content_snapshot,CASE WHEN length(title)<=160 THEN title ELSE NULL END AS title,created_ms,duration_ms,audio_count,photo_count,capture_state,transcript_state,transcript_source,return_state,result_kind,owner_reviewed";
     static final String LIST="SELECT "+COLS+" FROM owner_meeting_summary WHERE owner_id=? AND room_id=? AND deleted=0";
     static final String ORDER=" ORDER BY created_ms DESC,meeting_id DESC LIMIT ?";
-    static final String DETAIL="SELECT "+COLS+" FROM owner_meeting_summary WHERE owner_id=? AND room_id=? AND meeting_id=? AND deleted=0 AND journal_revision=? AND sealed_digest=? AND result_revision=? LIMIT 1";
-    static final String LINES="SELECT ordinal,kind,CASE WHEN length(body)<=4000 THEN body ELSE NULL END AS body,start_ms,end_ms,uncertain,CASE WHEN length(evidence)<=2048 THEN evidence ELSE NULL END AS evidence FROM owner_meeting_lines WHERE owner_id=? AND room_id=? AND meeting_id=? AND journal_revision=? AND sealed_digest=? AND result_revision=? AND section=? AND ordinal>? ORDER BY ordinal ASC LIMIT ?";
+    static final String DETAIL="SELECT "+COLS+" FROM owner_meeting_summary WHERE owner_id=? AND room_id=? AND meeting_id=? AND deleted=0 AND journal_revision=? AND sealed_digest=? AND result_revision=? AND content_snapshot=? LIMIT 1";
+    static final String LINES="SELECT ordinal,kind,CASE WHEN length(body)<=4000 THEN body ELSE NULL END AS body,start_ms,end_ms,uncertain,CASE WHEN length(evidence)<=2048 THEN evidence ELSE NULL END AS evidence FROM owner_meeting_lines WHERE owner_id=? AND room_id=? AND meeting_id=? AND journal_revision=? AND sealed_digest=? AND result_revision=? AND content_snapshot=? AND section=? AND ordinal>? ORDER BY ordinal ASC LIMIT ?";
     private final Source source;
     OwnerMeetingHistoryProjection(Source source){this.source=Objects.requireNonNull(source);}
     private static List<String> scope(Scope s){return Arrays.asList(s.owner(),s.room());}
-    private static List<String> key(Scope s,Key k){return Arrays.asList(s.owner(),s.room(),k.meeting(),Long.toString(k.revision()),k.seal(),Long.toString(k.resultRevision()));}
+    private static List<String> key(Scope s,Key k){return Arrays.asList(s.owner(),s.room(),k.meeting(),Long.toString(k.revision()),k.seal(),Long.toString(k.resultRevision()),k.contentSnapshot());}
     private static Summary summary(Row r){
         long reviewed=r.number("owner_reviewed");check(reviewed==0||reviewed==1,"invalid_flag");
-        return new Summary(new Scope(r.text("owner_id"),r.text("room_id")),new Key(r.text("meeting_id"),r.number("journal_revision"),r.text("sealed_digest"),r.number("result_revision")),
+        return new Summary(new Scope(r.text("owner_id"),r.text("room_id")),new Key(r.text("meeting_id"),r.number("journal_revision"),r.text("sealed_digest"),r.number("result_revision"),r.text("content_snapshot")),
             r.text("title"),r.number("created_ms"),r.number("duration_ms"),Math.toIntExact(r.number("audio_count")),Math.toIntExact(r.number("photo_count")),
             Capture.valueOf(r.text("capture_state")),Transcript.valueOf(r.text("transcript_state")),TranscriptSource.valueOf(r.text("transcript_source")),Return.valueOf(r.text("return_state")),Result.valueOf(r.text("result_kind")),reviewed==1);
     }

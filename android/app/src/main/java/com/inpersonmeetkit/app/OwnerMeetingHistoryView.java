@@ -84,21 +84,21 @@ final class OwnerMeetingHistoryView extends LinearLayout {
                 words(row.title(),19,AMBER);
                 words(DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(row.createdMs()))+" · "+duration(row.durationMs()),15,MUTED);
                 words(capture(row.capture())+" · "+transcript(row.transcript())+" · "+agentStatus(row),15,MUTED);
-                button("Open "+row.title(),()->detail(row.key(),Section.ORIGINAL,0));
+                button("Open "+row.title(),()->detail(row.key(),Section.ORIGINAL,null));
             }
             if(after!=null)button("First page",()->list(null));
             if(page.next()!=null)button("Next meetings",()->list(page.next()));
         });
     }
-    private void detail(Key exact,Section section,long offset){
+    private void detail(Key exact,Section section,DetailCursor offset){
         load("Meeting details",()->model.detail(exact,section,offset),d->{
             Summary row=d.summary();heading(row.title());
             words(capture(row.capture())+" · "+duration(row.durationMs()),16,AMBER);
             words(row.audio()+" audio item(s) · "+row.photos()+" photo(s)",15,MUTED);
             button("Back to meetings",()->list(listCursor));
-            button("Original capture",()->detail(row.key(),Section.ORIGINAL,0));
-            button("Transcript",()->detail(row.key(),Section.TRANSCRIPT,0));
-            button("Agent insights",()->detail(row.key(),Section.INSIGHTS,0));
+            button("Original capture",()->detail(row.key(),Section.ORIGINAL,null));
+            button("Transcript",()->detail(row.key(),Section.TRANSCRIPT,null));
+            button("Agent insights",()->detail(row.key(),Section.INSIGHTS,null));
             words(sectionTitle(section),20,LILAC);
             if(section==Section.ORIGINAL)words("Original evidence references and owner notes. Media stays private; playback is not connected here.",15,MUTED);
             if(section==Section.TRANSCRIPT)words(transcript(row.transcript())+" · "+transcriptSource(row.transcriptSource())+". Derived text is not original evidence and may contain errors.",15,MUTED);
@@ -113,7 +113,7 @@ final class OwnerMeetingHistoryView extends LinearLayout {
                 if(!line.evidence().isEmpty())words("Evidence references: "+line.evidence(),14,MUTED);
                 if(line.kind()==Kind.ACTION_DRAFT)words("Draft only. Nothing has been sent or executed.",14,AMBER);
             }
-            if(offset>0)button("First "+sectionTitle(section).toLowerCase(Locale.ROOT)+" page",()->detail(row.key(),section,0));
+            if(offset!=null)button("First "+sectionTitle(section).toLowerCase(Locale.ROOT)+" page",()->detail(row.key(),section,null));
             if(d.next()!=null)button("More "+sectionTitle(section).toLowerCase(Locale.ROOT),()->detail(row.key(),section,d.next()));
         });
     }

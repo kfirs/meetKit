@@ -1,0 +1,84 @@
+package com.inpersonmeetkit.app;
+
+import android.media.*;
+import java.io.*;
+import java.nio.ByteBuffer;
+
+/** Bounded, file-only pre-seal decode verification. No permanent PCM output. */
+final class CaptureLabValidator implements CanonicalCaptureLifecycle.Validator {
+    private static void need(boolean b,String error)throws IOException{if(!b)throw new IOException(error);}
+    @Override public CanonicalCaptureLifecycle.Validation validate(File file,String kind)throws Exception{
+        need("audio".equals(kind)&&file.isFile()&&file.length()>16&&file.length()<=64L*1024*1024,"invalid_lab_audio");
+        MediaExtractor x=new MediaExtractor();MediaCodec codec=null;boolean started=false;
+        try(FileInputStream in=new FileInputStream(file)){
+            byte[] header=new byte[12];need(in.read(header)==12&&header[4]=='f'&&header[5]=='t'&&header[6]=='y'&&header[7]=='p',"not_mp4");
+            x.setDataSource(in.getFD(),0,file.length());
+            need(x.getTrackCount()==1,"unexpected_track_count");
+            MediaFormat format=x.getTrackFormat(0);
+            need("audio/mp4a-latm".equals(format.getString(MediaFormat.KEY_MIME)),"not_aac");
+            need(format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)==1,"not_mono");
+            int rate=format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+            need(rate>=8000&&rate<=48000,"unsupported_rate");
+            long declared=format.getLong(MediaFormat.KEY_DURATION);
+            need(declared>0&&declared<=3601_000_000L,"invalid_track_duration");
+            x.selectTrack(0);
+            format.setInteger(MediaFormat.KEY_PCM_ENCODING,AudioFormat.ENCODING_PCM_16BIT);
+            codec=MediaCodec.createDecoderByType("audio/mp4a-latm");codec.configure(format,null,null,0);codec.start();started=true;
+            long frames=0,lastInput=-1,lastOutput=-1,progress=System.nanoTime(),start=progress;
+            int outputRate=0;boolean inputDone=false,outputDone=false;
+            MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
+            while(!outputDone){
+                need(!Thread.currentThread().isInterrupted()&&System.nanoTime()-start<300_000_000_000L,"validation_canceled_or_timeout");
+                boolean moved=false;
+                if(!inputDone){
+                    int i=codec.dequeueInputBuffer(10000);
+                    if(i>=0){
+                        ByteBuffer b=codec.getInputBuffer(i);need(b!=null,"missing_input_buffer");b.clear();
+                        long size=x.getSampleSize(),pts=x.getSampleTime();
+                        if(size<0){codec.queueInputBuffer(i,0,0,Math.max(0,lastInput),MediaCodec.BUFFER_FLAG_END_OF_STREAM);inputDone=true;}
+                        else{
+                            need(size>0&&size<=262144&&size<=b.remaining()&&pts>=0&&pts>lastInput&&(lastInput<0||pts-lastInput<=500000),"invalid_aac_packet");
+                            need((x.getSampleFlags()&(MediaExtractor.SAMPLE_FLAG_ENCRYPTED|MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME))==0,"unsupported_packet");
+                            need(x.readSampleData(b,0)==size,"truncated_packet");codec.queueInputBuffer(i,0,(int)size,pts,0);lastInput=pts;x.advance();
+                        }moved=true;
+                    }
+                }
+                int o=codec.dequeueOutputBuffer(info,10000);
+                if(o==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
+                    MediaFormat f=codec.getOutputFormat();int r=f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    int encoding=f.containsKey(MediaFormat.KEY_PCM_ENCODING)?f.getInteger(MediaFormat.KEY_PCM_ENCODING):AudioFormat.ENCODING_PCM_16BIT;
+                    need("audio/raw".equals(f.getString(MediaFormat.KEY_MIME))&&f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)==1&&encoding==AudioFormat.ENCODING_PCM_16BIT&&r==rate,"invalid_pcm_format");
+                    need(outputRate==0||outputRate==r,"decoder_rate_changed");outputRate=r;moved=true;
+                }else if(o>=0){
+                    try{
+                        if((info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)!=0)need(info.size==0,"unexpected_pcm_config");
+                        if(info.size>0){
+                            ByteBuffer pcm=codec.getOutputBuffer(o);
+                            need(outputRate>0&&pcm!=null&&info.offset>=0&&info.size<=262144&&(info.size&1)==0&&(long)info.offset+info.size<=pcm.capacity(),"invalid_pcm_buffer");
+                            need(info.presentationTimeUs>=0&&info.presentationTimeUs>=lastOutput,"nonmonotonic_pcm");
+                            lastOutput=info.presentationTimeUs;frames+=info.size/2;
+                            need(frames<=outputRate*3600L+outputRate,"decoded_audio_too_long");
+                        }
+                        outputDone=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;
+                        need(!outputDone||inputDone,"premature_eos");
+                    }finally{codec.releaseOutputBuffer(o,false);}
+                    moved|=info.size>0||outputDone;
+                }
+                if(moved)progress=System.nanoTime();else need(System.nanoTime()-progress<10_000_000_000L,"decoder_stalled");
+            }
+            need(outputRate>0&&frames>0&&lastInput>=0,"empty_decode");
+            // Decoded frames, not wall clock. Padding/compressed-frame timing
+            // discrepancies are held by strict canonical close validation.
+            long decodedUs=(frames*1_000_000L)/outputRate;
+            // Permit bounded encoder priming/padding discrepancy, never an
+            // arbitrary duration or gap from file metadata.
+            need(Math.abs(decodedUs-declared)<=Math.max(150000L,3072_000_000L/outputRate),"duration_disagreement");
+            long duration=decodedUs/1000L;
+            need(duration>0,"empty_duration");
+            return new CanonicalCaptureLifecycle.Validation("audio/mp4",duration,true);
+        }finally{
+            try{if(codec!=null){try{if(started)codec.stop();}finally{codec.release();}}}
+            finally{x.release();}
+        }
+    }
+}
