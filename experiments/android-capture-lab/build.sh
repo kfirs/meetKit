@@ -19,8 +19,8 @@ lab=src/com/inpersonmeetkit/app
 mkdir -p "$stage/classes" "$stage/apk"
 java -jar "$tools/ecj.jar" -source 1.8 -target 1.8 -proc:none -nowarn -classpath "$sdk" -d "$stage/classes" \
  "$core"/{CanonicalCaptureLifecycle,CanonicalMeetingStore,CaptureOwnership,NativeTimeline,MeetingStore,FoundationPolicy}.java \
- "$lab"/{CaptureLabActivity,CaptureLabService,CaptureLabSession,CaptureLabRecorder,CaptureLabValidator,CaptureLabInputSignals}.java
-"$bt/aapt2" link -I "$sdk" --manifest AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 35 --version-code 1 --version-name 0.1-capture-lab -o "$stage/apk/base.apk"
+ "$lab"/{CaptureLabActivity,CaptureLabService,CaptureLabSession,CaptureLabRecorder,CaptureLabValidator,CaptureLabInputSignals,CaptureLabDiagnostics,CaptureLabDiagnosticReceipt,CaptureLabProvisioningSelfTest,CaptureLabRecorderTeardown}.java
+"$bt/aapt2" link -I "$sdk" --manifest AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 35 --version-code 5 --version-name 0.5-recorder-check -o "$stage/apk/base.apk"
 mapfile -t classes < <(find "$stage/classes" -name '*.class' -type f)
 "$bt/d8" --min-api 29 --lib "$sdk" --output "$stage/apk" "${classes[@]}"
 (cd "$stage/apk" && zip -q base.apk classes.dex)
@@ -29,9 +29,9 @@ mapfile -t classes < <(find "$stage/classes" -name '*.class' -type f)
 # installation; explicitly preserve/inspect any prior local test media first.
 keytool -genkeypair -keystore "$stage/lab.jks" -storepass android -alias androiddebugkey -keypass android -dname "CN=MeetKit Audio Capture Lab Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 365
 mkdir -p build
-"$bt/apksigner" sign --ks "$stage/lab.jks" --ks-pass pass:android --key-pass pass:android --out build/MeetKit-Capture-Lab.apk "$stage/apk/aligned.apk"
-"$bt/apksigner" verify --verbose build/MeetKit-Capture-Lab.apk
-"$bt/zipalign" -c -P 16 4 build/MeetKit-Capture-Lab.apk
-"$bt/aapt" dump permissions build/MeetKit-Capture-Lab.apk
-"$bt/aapt" dump badging build/MeetKit-Capture-Lab.apk | head -12
-sha256sum build/MeetKit-Capture-Lab.apk
+"$bt/apksigner" sign --ks "$stage/lab.jks" --ks-pass pass:android --key-pass pass:android --out build/MeetKit-Capture-Recorder-Check.apk "$stage/apk/aligned.apk"
+"$bt/apksigner" verify --verbose build/MeetKit-Capture-Recorder-Check.apk
+"$bt/zipalign" -c -P 16 4 build/MeetKit-Capture-Recorder-Check.apk
+"$bt/aapt" dump permissions build/MeetKit-Capture-Recorder-Check.apk
+"$bt/aapt" dump badging build/MeetKit-Capture-Recorder-Check.apk | head -12
+sha256sum build/MeetKit-Capture-Recorder-Check.apk

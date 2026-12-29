@@ -45,14 +45,16 @@ final class CanonicalCaptureLifecycle {
     private final CanonicalMeetingStore store;private final NativeTimeline.Clock clock;private final File privateRoot;private final Recorder recorder;private final Camera camera;private final Validator validator;private final Thread worker;
     private static final Map<String,CanonicalCaptureLifecycle> RUNTIMES=new HashMap<>();
     private final Object hardwareMonitor=new Object();private String runtimeMeeting;private Permit currentPermit;private Hardware hardware;private Photo pendingPhoto;
-    CanonicalCaptureLifecycle(CanonicalMeetingStore store,NativeTimeline.Clock clock,Recorder recorder,Camera camera,Validator validator,Thread worker){
+    CanonicalCaptureLifecycle(CanonicalMeetingStore store,NativeTimeline.Clock clock,Recorder recorder,Camera camera,Validator validator,Thread worker)throws IOException{
         this.store=store;this.clock=clock;this.privateRoot=store.lifecycleMediaRoot();this.recorder=recorder;this.camera=camera;this.validator=validator;this.worker=worker;
     }
     private static String id(String id){if(id==null||!UUID.fromString(id).toString().equals(id)||id.equals("00000000-0000-0000-0000-000000000000"))throw new IllegalArgumentException("invalid_uuid");return id;}
     private static String newId(){return UUID.randomUUID().toString();}
     private static void require(boolean b,String reason)throws IOException{if(!b)throw new IOException(reason);}
     private void onWorker(){if(Thread.currentThread()!=worker)throw new IllegalStateException("capture_worker_required");}
-    private String runtimeKey()throws IOException{require(privateRoot.getCanonicalFile().equals(privateRoot.getAbsoluteFile()),"noncanonical_media_root");return privateRoot.getAbsolutePath();}
+    private String runtimeKey()throws IOException{require(!java.nio.file.Files.isSymbolicLink(privateRoot.toPath())&&privateRoot.getCanonicalFile().equals(privateRoot.getAbsoluteFile()),"noncanonical_media_root");return privateRoot.getAbsolutePath();}
+    // No ownership mutation or hardware call; lab preflight uses the exact path guard.
+    void verifyRuntimePath()throws IOException{runtimeKey();}
     private void claimRuntime(String meeting)throws IOException{id(meeting);synchronized(RUNTIMES){String key=runtimeKey();CanonicalCaptureLifecycle existing=RUNTIMES.get(key);require(existing==null||(existing==this&&meeting.equals(runtimeMeeting)),"capture_runtime_busy");runtimeMeeting=meeting;RUNTIMES.put(key,this);}}
     private void requireRuntime(String meeting)throws IOException{synchronized(RUNTIMES){require(RUNTIMES.get(privateRoot.getAbsolutePath())==this&&meeting.equals(runtimeMeeting),"capture_runtime_conflict");}}
     private void releaseRuntime(String meeting)throws IOException{synchronized(RUNTIMES){requireRuntime(meeting);RUNTIMES.remove(privateRoot.getAbsolutePath());runtimeMeeting=null;}}
@@ -81,11 +83,11 @@ final class CanonicalCaptureLifecycle {
         }catch(Exception e){failClosed(permit.meeting,e);throw e;}
     }
     private File allocate(String meeting,String media,String suffix)throws Exception{
-        require(privateRoot.getCanonicalFile().equals(privateRoot.getAbsoluteFile()),"noncanonical_media_root");
+        require(!java.nio.file.Files.isSymbolicLink(privateRoot.toPath())&&privateRoot.getCanonicalFile().equals(privateRoot.getAbsoluteFile()),"noncanonical_media_root");
         if(!privateRoot.exists())require(privateRoot.mkdir(),"media_root_unavailable");
-        File d=new File(privateRoot,id(meeting));require(d.getCanonicalFile().equals(d.getAbsoluteFile()),"noncanonical_media_directory");
+        File d=new File(privateRoot,id(meeting));require(!java.nio.file.Files.isSymbolicLink(d.toPath())&&d.getCanonicalFile().equals(d.getAbsoluteFile()),"noncanonical_media_directory");
         if(!d.exists())require(d.mkdir(),"media_directory_unavailable");
-        File f=new File(d,id(media)+suffix);require(f.getCanonicalFile().equals(f.getAbsoluteFile())&&f.createNewFile(),"media_file_not_new");
+        File f=new File(d,id(media)+suffix);require(!java.nio.file.Files.isSymbolicLink(f.toPath())&&f.getCanonicalFile().equals(f.getAbsoluteFile())&&f.createNewFile(),"media_file_not_new");
         return f;
     }
     private void beginSegment(Permit permit)throws Exception{

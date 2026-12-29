@@ -46,6 +46,22 @@ final class CanonicalCaptureLifecycleTest {
  }
  public static void main(String[] args)throws Exception{
    Path path=Files.createTempDirectory("canonical-lifecycle-host-");try{
+     // Real filesystem alias models Android's /data/user/0 -> /data/data.
+     Path trusted=Files.createDirectory(path.resolve("trusted-data"));Path alias=Files.createSymbolicLink(path.resolve("android-user-zero"),trusted);
+     Path files=Files.createDirectory(trusted.resolve("files"));Context aliasedContext=new Context(alias.resolve("files").toFile());
+     File oldRoot=new File(aliasedContext.getFilesDir(),"canonical-media-v1");
+     check(!oldRoot.getAbsoluteFile().equals(oldRoot.getCanonicalFile())); // v3 runtimeKey rejected here
+     Clock aliasClock=new Clock();CanonicalMeetingStore aliasStore=new CanonicalMeetingStore(aliasedContext,aliasClock,u(1),u(2));
+     aliasStore.initializeNewStore(true);Mic aliasMic=new Mic();CanonicalCaptureLifecycle aliasLane=new CanonicalCaptureLifecycle(aliasStore,aliasClock,aliasMic,new Cam(),new Valid(aliasMic),Thread.currentThread());
+     aliasLane.verifyRuntimePath();aliasLane.start(new Permit(u(95),true,true,()->true),"alias fixture");
+     check(aliasMic.active&&aliasMic.file.getCanonicalFile().equals(aliasMic.file.getAbsoluteFile())&&aliasMic.file.toPath().startsWith(files));
+     aliasClock.t=200;check(aliasLane.finish(u(95))==Finish.SEALED&&CaptureOwnership.current(aliasedContext).mode==CaptureOwnership.Mode.NONE);
+     // A child symlink is never trusted, even when the Android parent alias is.
+     Path outside=Files.createDirectory(path.resolve("outside"));Path unsafeFiles=Files.createDirectory(trusted.resolve("unsafe"));
+     Context unsafe=new Context(alias.resolve("unsafe").toFile());CanonicalMeetingStore unsafeStore=new CanonicalMeetingStore(unsafe,aliasClock,u(1),u(2));unsafeStore.initializeNewStore(true);
+     Files.createSymbolicLink(unsafeFiles.resolve("canonical-media-v1"),outside);
+     denied(()->new CanonicalCaptureLifecycle(unsafeStore,aliasClock,new Mic(),new Cam(),new Valid(new Mic()),Thread.currentThread()));
+     check(Files.list(outside).count()==0);
      Session disabled=new Session(path.resolve("disabled"),false);
      denied(()->disabled.lane.start(new Permit(u(3),true,true,()->true),"disabled"));check(disabled.mic.starts==0&&!disabled.root.exists());
      Session x=new Session(path.resolve("normal"),true);

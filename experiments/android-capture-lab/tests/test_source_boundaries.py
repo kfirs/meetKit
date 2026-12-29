@@ -6,7 +6,7 @@ A="{http://schemas.android.com/apk/res/android}"
 class SourceBoundaries(unittest.TestCase):
     def test_manifest(self):
         manifest=ET.parse(ROOT/"AndroidManifest.xml").getroot()
-        self.assertEqual(manifest.attrib["package"],"com.inpersonmeetkit.capturetest")
+        self.assertEqual(manifest.attrib["package"],"com.inpersonmeetkit.capturetest.recordercheck")
         self.assertEqual({p.attrib[A+"name"] for p in manifest.findall("uses-permission")},{
             "android.permission.RECORD_AUDIO","android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_MICROPHONE","android.permission.POST_NOTIFICATIONS"})

@@ -20,7 +20,7 @@ final class CaptureLabSession {
         public String epoch(){return PROCESS_EPOCH;}
     };
     static volatile Run current;
-    static volatile boolean inspectionBusy;
+    static volatile boolean inspectionBusy,provisioningPassed;
     static volatile String idleMessage="No capture started. Recording is local only.";
     static final class Gesture{
         final AtomicBoolean valid=new AtomicBoolean(true);
@@ -28,13 +28,14 @@ final class CaptureLabSession {
     }
     static final class Run{
         final String id=UUID.randomUUID().toString(),token=UUID.randomUUID().toString();
+        final CaptureLabDiagnostics diagnostics=new CaptureLabDiagnostics();
         volatile Gesture gesture;
         volatile CanonicalCaptureLifecycle lane;
         volatile CaptureLabRecorder recorder;
-        volatile boolean terminal,stopping,serviceStarted;
+        volatile boolean terminal,stopping,serviceStarted,diagnosticSaved,canonicalSealConfirmed;
         boolean stopScheduled,wantFinish,wantInterrupt,sealClaimed;
         volatile String state="STARTING",detail="Waiting for the visible foreground service.";
-        volatile long startedMs,stopMs;
+        volatile long startedMs,stopMs,stopRequestedMs;
         Run(Gesture gesture){this.gesture=gesture;}
         void cancelGesture(){Gesture g=gesture;if(g!=null)g.cancel();}
         synchronized boolean queueStop(boolean finish,boolean interrupt){

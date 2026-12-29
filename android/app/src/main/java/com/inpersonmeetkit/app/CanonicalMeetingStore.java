@@ -29,7 +29,15 @@ final class CanonicalMeetingStore {
     }
     private File root(){return new File(context.getFilesDir(),"canonical-meetings-v1");}
     // Fixed app-private media namespace, never caller-selected; not created by startup.
-    File lifecycleMediaRoot(){return new File(context.getFilesDir(),"canonical-media-v1");}
+    File lifecycleMediaRoot()throws IOException{
+        // Resolve only the Android-owned Context root, not caller-supplied
+        // child paths. /data/user/0 may legitimately alias /data/data.
+        File trusted=context.getFilesDir().getCanonicalFile();
+        require(trusted.isDirectory(),"trusted_files_directory_unavailable");
+        File child=new File(trusted,"canonical-media-v1");
+        require(!java.nio.file.Files.isSymbolicLink(child.toPath())&&child.getCanonicalFile().equals(child.getAbsoluteFile()),"noncanonical_media_root");
+        return child;
+    }
     private File marker(){return new File(root(),"schema");}
     private File path(String meeting){return new File(root(),id(meeting)+".json");}
     private static void require(boolean test,String reason)throws IOException{if(!test)throw new IOException(reason);}

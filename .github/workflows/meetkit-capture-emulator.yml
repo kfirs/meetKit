@@ -1,0 +1,28 @@
+name: One-shot capture lab Android emulator qualification
+on:
+  push:
+    branches:
+      - codex/meetkit-wave2-3-adapters
+    paths:
+      - '.github/workflows/meetkit-capture-emulator.yml'
+      - 'experiments/android-capture-lab/**'
+permissions:
+  contents: read
+concurrency:
+  group: meetkit-capture-emulator-one-shot
+  cancel-in-progress: false
+jobs:
+  synthetic-capture:
+    # The approved exact base limits this to one branch push, not recurring CI.
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == 'd24fb3a0e3e083d78afc766198afd398262b5697'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact candidate source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Run isolated KVM qualification
+        shell: bash
+        run: bash experiments/android-capture-lab/ci-emulator-once.sh

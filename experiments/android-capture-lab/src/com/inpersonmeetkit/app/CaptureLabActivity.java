@@ -12,18 +12,22 @@ import static com.inpersonmeetkit.app.CaptureLabSession.*;
 
 /** User-driven synthetic-only qualification UI; no automatic capture on launch. */
 public final class CaptureLabActivity extends Activity {
-    private Handler ui;private TextView status,detail,inspection;private Button grant,start,pause,resume,finish,inspect,reconcile;
+    private Handler ui;private TextView status,detail,inspection,diagnostic,lastReceipt,provisioning;private Button grant,start,pause,resume,finish,inspect,reconcile,preflight;
     private CheckBox consent;private volatile Gesture gesture;private volatile boolean visible;
     private final Runnable refresh=new Runnable(){public void run(){if(visible){render();ui.postDelayed(this,250);}}};
     @Override public void onCreate(Bundle state){
         super.onCreate(state);ui=new Handler(getMainLooper());int pad=dp(18);
         ScrollView scroller=new ScrollView(this);LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);col.setPadding(pad,pad,pad,pad);scroller.addView(col);setContentView(scroller);
-        TextView title=text("Capture Lab · audio only",26);col.addView(title);col.addView(text("Independent test app. No network, no agent, no photos. Use only silence or your own consented synthetic phrases, never a real meeting.",16));
+        TextView title=text("Capture Diagnostic · audio only",26);col.addView(title);col.addView(text("Independent test app. No network, no agent, no photos. Use only silence or your own consented synthetic phrases, never a real meeting.",16));
         status=text("NOT RECORDING",25);detail=text("",16);col.addView(status);col.addView(detail);
+        diagnostic=text("Diagnostic observations for this synthetic test appear below. No audio, paths, IDs or detailed exceptions.",15);
+        preflight=button(col,"1. Run storage self-test (no microphone)",v->runPreflight());provisioning=text("Storage self-test required before capture.",16);col.addView(provisioning);
         consent=new CheckBox(this);consent.setText("I explicitly agree to this local synthetic test. Everyone present consents.");consent.setMinHeight(dp(56));col.addView(consent);consent.setOnCheckedChangeListener((b,checked)->render());
         grant=button(col,"Grant microphone & notification permissions",v->askPermissions());
         start=button(col,"Start recording",v->launch(false));pause=button(col,"Pause / release microphone",v->control(CaptureLabService.PAUSE));
         resume=button(col,"Resume with fresh consent",v->launch(true));finish=button(col,"Finish / release microphone",v->control(CaptureLabService.FINISH));
+        col.addView(text("Safe diagnostic details",20));col.addView(diagnostic);
+        button(col,"Read last stopped diagnostic",v->readReceipt());lastReceipt=text("Previous stopped diagnostic not loaded.",15);col.addView(lastReceipt);
         col.addView(text("Recovery (no microphone)",20));
         inspect=button(col,"Inspect retained owner / journal",v->inspect(false));
         reconcile=button(col,"Mark cold interrupted capture for review",v->inspect(true));
@@ -45,7 +49,7 @@ public final class CaptureLabActivity extends Activity {
     @Override public void onResume(){super.onResume();visible=true;ui.removeCallbacks(refresh);refresh.run();}
     @Override public void onPause(){visible=false;Gesture g=gesture;if(g!=null)g.cancel();ui.removeCallbacks(refresh);super.onPause();}
     private void launch(boolean continuing){
-        if(!visible||inspectionBusy||!consent.isChecked()||!permissions(this))return;
+        if(!visible||inspectionBusy||!consent.isChecked()||!permissions(this)||!provisioningPassed)return;
         Gesture g=new Gesture();Run r;
         if(continuing){
             r=current;if(r==null||r.terminal||r.stopping||!"PAUSED".equals(r.state))return;
@@ -71,10 +75,23 @@ public final class CaptureLabActivity extends Activity {
     private void render(){
         Run r=current;boolean inFlight=r!=null&&(!r.terminal||r.serviceStarted);
         String phase=r==null?"NOT RECORDING":r.state;
-        status.setText(phase);detail.setText(r==null?idleMessage:r.detail+("\nTest ID: "+r.id.substring(0,8)));
-        grant.setEnabled(!inFlight);start.setEnabled(consent.isChecked()&&!inFlight&&!inspectionBusy&&permissions(this));resume.setEnabled(consent.isChecked()&&r!=null&&!r.terminal&&!r.stopping&&"PAUSED".equals(phase)&&permissions(this));
+        status.setText(phase);detail.setText(r==null?idleMessage:r.detail+"\n"+r.diagnostics.brief());
+        if(r!=null)diagnostic.setText(r.diagnostics.display()+(r.terminal?(r.diagnosticSaved?"\nLast stopped diagnostic saved locally.":"\nLast stopped diagnostic not confirmed saved."):""));
+        grant.setEnabled(!inFlight);start.setEnabled(provisioningPassed&&consent.isChecked()&&!inFlight&&!inspectionBusy&&permissions(this));preflight.setEnabled(!inFlight&&!inspectionBusy);resume.setEnabled(consent.isChecked()&&r!=null&&!r.terminal&&!r.stopping&&"PAUSED".equals(phase)&&permissions(this));
         pause.setEnabled(r!=null&&!r.terminal&&!"PAUSED".equals(phase));finish.setEnabled(r!=null&&!r.terminal);
         inspect.setEnabled(!inFlight&&!inspectionBusy);reconcile.setEnabled(!inFlight&&!inspectionBusy);
+    }
+    private void runPreflight(){
+        if(!visible||!beginInspection())return;
+        provisioningPassed=false;provisioning.setText("Testing local storage…");render();
+        new Thread(()->{
+            String result=CaptureLabProvisioningSelfTest.run(this);
+            endInspection();ui.post(()->{provisioning.setText(result);render();});
+        },"capture-lab-no-mic-preflight").start();
+    }
+    private void readReceipt(){
+        if(!visible)return;
+        new Thread(()->{String result=CaptureLabDiagnosticReceipt.read(this);ui.post(()->lastReceipt.setText(result));},"capture-lab-read-diagnostic").start();
     }
     private void inspect(boolean mark){
         if(!visible||!beginInspection())return;
@@ -85,7 +102,7 @@ public final class CaptureLabActivity extends Activity {
                 if(!CaptureOwnership.provisionedOrRequired(this))report="No owner or canonical store has been provisioned.";
                 else {
                     CaptureOwnership.Owner owner=CaptureOwnership.current(this);
-                    if(owner.mode==CaptureOwnership.Mode.NONE)report="No unsealed owner. Sealed results remain local.";
+                    if(owner.mode==CaptureOwnership.Mode.NONE)report="No unsealed owner. This alone does not establish a successful seal. Read the last stopped diagnostic for its separate observed journal state.";
                     else if(owner.mode!=CaptureOwnership.Mode.CANONICAL)report="Unexpected owner mode; held for manual review.";
                     else {
                         CanonicalMeetingStore s=store(this);
@@ -102,7 +119,7 @@ public final class CaptureLabActivity extends Activity {
                                 if(!"SEALED".equals(s.readView(owner.meeting).getString("status")))lane.detachStoppedForRecovery(owner.meeting);
                             }
                         }
-                        JSONObject v=s.readView(owner.meeting);report="Retained owner "+owner.meeting.substring(0,8)+" · "+v.getString("status")+"\n"+CaptureLabService.summary(v)+"\nRaw remains private; no automatic resume, discard or seal.";
+                        JSONObject v=s.readView(owner.meeting);report="Retained local owner · "+v.getString("status")+"\n"+CaptureLabService.summary(v)+"\nRaw remains private; no automatic resume, discard or seal.";
                     }
                 }
             }catch(Exception e){report="Local owner/journal requires review. No raw files removed; no recording opened.";}
