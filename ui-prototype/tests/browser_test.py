@@ -10,11 +10,11 @@ uri=(ROOT/"index.html").as_uri()
 def check_layout(page, name):
     result=page.evaluate("""() => {
       let bad=[];
-      for(const b of document.querySelectorAll('button')) {
+      for(const b of document.querySelectorAll('button,select')) {
         if(b.disabled || b.getClientRects().length===0) continue;
         const r=b.getBoundingClientRect();
         if(r.height<47.5 || r.width<47.5 || r.left < -1 || r.right > innerWidth+1) bad.push({text:b.textContent.trim(),rect:[r.left,r.right,r.width,r.height]});
-        if(!b.textContent.trim()&&!b.getAttribute('aria-label')) bad.push({unlabeled:true});
+        if(b.tagName==='BUTTON'&&!b.textContent.trim()&&!b.getAttribute('aria-label')) bad.push({unlabeled:true});
       }
       return {overflow:document.documentElement.scrollWidth-innerWidth,bad};
     }""")
@@ -53,7 +53,17 @@ with sync_playwright() as pw:
         assert page.get_by_text("DEMO · fictional",exact=False).is_visible()
         check_layout(page,tag+" home")
         if width==390 and scale==1:page.screenshot(path=str(ARTIFACT/"home.png"),full_page=True)
+        click(page,"[data-action=settings]")
+        assert page.locator("#default-agent").input_value()=="review-demo"
+        click(page,'[data-add-agent="dot-demo"]')
+        page.locator("#default-agent").select_option("dot-demo")
+        assert_focus_visible(page,"#default-agent",tag+" default selection focus")
+        check_layout(page,tag+" settings")
+        click(page,"[data-action=home]")
         click(page,"[data-action=consent]")
+        assert not page.locator("#auto-handoff").is_checked()
+        assert page.get_by_text("Local only · automatic handoff off.",exact=True).is_visible()
+        check_layout(page,tag+" consent")
         assert page.locator("[data-action=start]").is_disabled()
         page.locator("#consent").check()
         keyboard_activate(page,"[data-action=start]")
@@ -83,7 +93,9 @@ with sync_playwright() as pw:
         click(page,"[data-action=mark]")
         keyboard_activate(page,"[data-action=finish]")
         assert_focus_visible(page,"#heading",tag+" finish-to-replay focus")
-        assert page.get_by_text("Sample report ready · fixture only").is_visible()
+        page.get_by_text("Sample report ready · fixture only",exact=True).wait_for()
+        assert page.locator("#handoff-stage").inner_text()=="Report ready · local only"
+        assert page.locator("[data-action=open-handoff]").inner_text()=="Send to agent"
         check_layout(page,tag+" replay")
         if width==390 and scale==1:page.screenshot(path=str(ARTIFACT/"replay.png"),full_page=True)
         click(page,"[data-select=demo-1]")
@@ -106,8 +118,30 @@ with sync_playwright() as pw:
         click(page,"[data-action=back15]")
         click(page,"[data-action=back15]")
         assert page.locator("#seek").input_value()=="1127000"
-        keyboard_activate(page,"[data-action=action]")
+        # Local reports stay local until explicit configured agent selection and
+        # report-scope confirmation, with cancellation and recipient changes safe.
+        keyboard_activate(page,"[data-action=open-handoff]")
+        assert_focus_visible(page,"#heading",tag+" handoff heading")
+        check_layout(page,tag+" manual handoff")
+        assert page.locator("#manual-agent").input_value()=="dot-demo"
+        assert page.locator("[data-action=confirm-handoff]").is_disabled()
+        click(page,"[data-action=cancel-handoff]")
+        assert page.locator("#handoff-stage").inner_text()=="Report ready · local only"
+        click(page,"[data-action=open-handoff]")
+        page.locator("#scope-confirm").check()
+        page.locator("#manual-agent").select_option("review-demo")
+        assert not page.locator("#scope-confirm").is_checked()
+        assert page.locator("[data-action=confirm-handoff]").is_disabled()
+        page.locator("#scope-confirm").check()
+        keyboard_activate(page,"[data-action=confirm-handoff]")
+        assert_focus_visible(page,"#handoff-title",tag+" requested feedback focus")
+        for status in ["Handoff requested · simulated","Accepted · simulated","Agent reviewing · simulated","Sample insights returned"]:
+            page.locator("#handoff-stage").filter(has_text=status).wait_for()
+        assert page.locator("[data-action=open-handoff]").count()==0
+        assert page.locator("#handoff-title").evaluate("(e)=>e===document.activeElement"),tag+" progress retained focus"
+        keyboard_activate(page,"#handoff-panel [data-action=action]")
         assert_focus_visible(page,"#heading",tag+" replay-to-action focus")
+        assert page.get_by_text("Suggested next steps",exact=True).is_visible()
         check_layout(page,tag+" action")
         if width==390 and scale==1:page.screenshot(path=str(ARTIFACT/"action.png"),full_page=True)
         click(page,"[data-evidence=note-2]")
@@ -127,6 +161,30 @@ with sync_playwright() as pw:
         click(page,"[data-action=home]")
         click(page,"[data-action=reset]")
         assert page.get_by_text("Try a sample meeting").is_visible()
+        click(page,"[data-action=settings]")
+        assert page.locator("#default-agent").input_value()=="dot-demo",tag+" settings retained"
+        click(page,"[data-action=home]")
+        if width==320 and scale==2:
+            # Configured default is Dot, simulated initiating agent is the other
+            # configured agent. Recording and automatic handoff still require
+            # per-meeting consent; manual return is pinned and not retargetable.
+            click(page,"[data-action=agent-request]")
+            assert page.get_by_text("Sample request from",exact=False).is_visible()
+            assert not page.locator("#auto-handoff").is_checked()
+            assert page.locator("[data-action=start]").is_disabled()
+            page.locator("#consent").check()
+            click(page,"[data-action=start]")
+            click(page,"[data-action=finish]")
+            page.get_by_text("Sample report ready · fixture only",exact=True).wait_for()
+            assert page.locator("[data-action=open-handoff]").inner_text()=="Send back to agent"
+            click(page,"[data-action=open-handoff]")
+            assert page.locator("#manual-agent").input_value()=="review-demo"
+            assert page.locator("#manual-agent").is_disabled()
+            page.locator("#scope-confirm").check()
+            click(page,"[data-action=confirm-handoff]")
+            page.locator("#handoff-stage").filter(has_text="Sample insights returned").wait_for()
+            assert page.locator("[data-action=open-handoff]").count()==0
+
         assert not external,(tag,external)
         assert not faults,(tag,faults)
         receipts.append({"scenario":tag,"status":"pass","device":"headless Chromium","external_requests":len(external),"page_errors":len(faults)})

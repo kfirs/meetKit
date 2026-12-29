@@ -1,18 +1,23 @@
 (() => {
   "use strict";
   const S=window.MeetKitState, screen=document.querySelector("#screen"), announcement=document.querySelector("#announce");
-  let state=S.newState(), peekId=null, showNote=false, noteText='', editingDraft=false, draftTitle='', draftDescription='', replayTick=0;
+  let state=S.newState(), peekId=null, showNote=false, noteText='', editingDraft=false, draftTitle='', draftDescription='', replayTick=0, stageTimer=null;
   const el=(s,p=document)=>p.querySelector(s);
   const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const clock=S.formatClock;
   const time=()=>performance.now();
   const glyph=kind=>({photo:"▧",note:"▤",highlight:"✦"}[kind]||"◉");
+  const agentLabel=id=>S.SAMPLE_AGENTS[id]||"Unconfigured sample agent";
+  const handoffButton=()=>state.origin==="agent"?"Send back to agent":"Send to agent";
+  const requestedAgent=()=>state.configuredAgents.find(id=>id!==state.defaultAgent)||state.defaultAgent;
+  const agentOptions=(ids, selected)=>ids.map(id=>'<option value="'+esc(id)+'"'+(id===selected?' selected':'')+'>'+esc(agentLabel(id))+'</option>').join("");
   function dispatch(action, message, focus){
     const prev=state;
     state=S.reducer(state,action,time());
     if(state===prev)return;
     if(message)announcement.textContent=message;
     render(focus,prev.view!==state.view);
+    scheduleStage();
   }
   function statusLabel(){
     if(state.phase==="paused")return '<span class="status paused">PAUSED SAMPLE · NO MIC</span>';
@@ -23,11 +28,44 @@
   function home(){
     const live=["recording","paused"].includes(state.phase);
     return '<p class="eyebrow">Your meeting, in motion</p><h1 class="editorial" tabindex="-1" id="heading">The conversation<br><em>comes alive.</em></h1><div class="hero-orb" aria-hidden="true"><b>Make it<br>matter.</b></div><p class="muted">A single space for ideas, moments and the work that follows. Explore a fictional meeting already in progress, with no access to your microphone or camera.</p>'+
-      (live?'<button class="primary full" data-action="continue">Continue simulated meeting</button>':state.phase==="sealed"?'<div class="stack"><button class="primary full" data-action="replay">Open sample report</button><button data-action="reset">Reset demo</button></div>':'<button class="primary full" data-action="consent">Try a sample meeting</button>')+
+      (live?'<button class="primary full" data-action="continue">Continue simulated meeting</button>':state.phase==="sealed"?'<div class="stack"><button class="primary full" data-action="replay">Open sample report</button><button data-action="reset">Reset demo</button></div>':'<div class="stack"><button class="primary full" data-action="consent">Try a sample meeting</button><div class="card stack"><p class="eyebrow">Agent-requested sample</p><p class="meta">Example request from <b>'+esc(agentLabel(requestedAgent()))+'</b>. You still choose when to start.</p><button data-action="agent-request">Try agent-requested meeting</button></div><button class="ghost full" data-action="settings">Settings → Agents</button></div>')+
       '<div class="card"><p class="eyebrow">One meeting · three experiences</p><div class="row"><span aria-hidden="true">◉</span> Capture moments</div><div class="row"><span aria-hidden="true">↳</span> Replay the evidence</div><div class="row"><span aria-hidden="true">✧</span> Review a useful draft</div></div>';
   }
+  function settings(){
+    const available=Object.keys(S.SAMPLE_AGENTS).filter(id=>!state.configuredAgents.includes(id));
+    return '<p class="eyebrow">Settings → Agents</p><h1 id="heading" tabindex="-1">Your agents</h1><p class="muted">Configure sample agents once, then use your default for future sample meetings. These are fictional choices; no account connection, credential or actual agent.</p>'+
+      '<div class="card stack"><h2>Configured agents</h2>'+state.configuredAgents.map(id=>'<div class="row between"><span>'+esc(agentLabel(id))+'</span>'+(id===state.defaultAgent?'<span class="tag">Default</span>':'')+'</div>').join("")+
+      '<label class="field">Default agent<select id="default-agent">'+agentOptions(state.configuredAgents,state.defaultAgent)+'</select></label><p class="meta">Default is used when you start a meeting yourself. An agent-requested meeting goes back to its requesting agent.</p></div>'+
+      (available.length?'<div class="card stack"><h2>Add a sample agent</h2>'+available.map(id=>'<button data-add-agent="'+esc(id)+'">Add '+esc(agentLabel(id))+'</button>').join("")+'</div>':'')+
+      '<p class="local-only">These sample settings stay in this page session, even if you reset a meeting. Reloading clears them.</p><button class="primary full" data-action="home">Done</button>';
+  }
   function consent(){
-    return '<p class="eyebrow">Before the sample begins</p><h1 tabindex="-1" id="heading">Start a meeting</h1><p class="muted">The production app will ask you to confirm participant consent before starting its microphone. This demonstration never requests a device permission and captures no audio or photos.</p><div class="card stack"><label class="field">Sample meeting title<input id="title" type="text" maxlength="120" value="'+esc(state.title)+'"></label><label class="consent"><input id="consent" type="checkbox" '+(state.consent?"checked":"")+'> I understand this is a fictional sample and no recording will begin.</label><div class="local-only">Local-only demo. No upload or external destination.</div></div><div class="stack"><button class="primary full" data-action="start" '+(!state.consent?"disabled":"")+'>Start demo meeting</button><button class="ghost full" data-action="home">Back</button></div>';
+    const agent=state.initiatingAgent||state.defaultAgent,origin=state.origin==="agent";
+    return '<p class="eyebrow">Before the sample begins</p><h1 tabindex="-1" id="heading">Start a meeting</h1>'+
+      (origin?'<div class="local-only">Sample request from <b>'+esc(agentLabel(agent))+'</b>. You still decide whether to begin and whether to hand off.</div>':'')+
+      '<p class="muted">The production app will ask you to confirm participant consent before starting its microphone. This demonstration never requests a device permission and captures no audio or photos.</p><div class="card stack"><label class="field">Sample meeting title<input id="title" type="text" maxlength="120" value="'+esc(state.title)+'"></label><label class="consent"><input id="consent" type="checkbox" '+(state.consent?"checked":"")+'> I understand this is a fictional sample and no recording will begin.</label></div>'+
+      '<div class="card stack"><p class="eyebrow">After finishing</p><h2>'+esc(origin?"Requesting agent":"Configured default agent")+'</h2><p><b>'+esc(agentLabel(agent))+'</b></p><p class="meta">Keep the report local by default. You can request a review afterward with “'+handoffButton()+'”.</p><label class="consent"><input id="auto-handoff" type="checkbox" '+(state.autoHandoff?"checked":"")+'> Automatically request a sample review '+(origin?"back to this agent":"from this default agent")+' when the report is ready.</label><div id="transfer-choice" class="local-only">'+(state.autoHandoff?"Automatic sample review opted in for this meeting.":"Local only · automatic handoff off.")+'</div><p class="meta">Sample scope: fictional summary and two seeded evidence references only. No actual recording, photos, typed notes, messages or external actions.</p></div>'+
+      '<div class="stack"><button class="primary full" data-action="start" '+(!state.consent?"disabled":"")+'>Start demo meeting</button><button class="ghost full" data-action="home">Back</button></div>';
+  }
+  function handoff(){
+    return '<p class="eyebrow">Your sample report is ready</p><h1 id="heading" tabindex="-1">'+handoffButton()+'</h1><p class="muted">Ask a sample agent to review the fictional meeting and suggest next steps. This is a demonstration — nothing leaves this page.</p>'+
+      '<div class="card stack"><label class="field">Review agent<select id="manual-agent"'+(state.origin==="agent"?' disabled':'')+'>'+agentOptions(state.origin==="agent"?[state.meetingAgent]:state.meetingAgents,state.manualRecipient)+'</select></label>'+
+      '<p class="meta">'+(state.origin==="agent"?"Returning to the same requesting agent.":"This uses your configured default. You can choose another configured sample agent.")+'</p><h2>What would be shared?</h2><ul class="scope-list"><li>Fictional report summary</li><li>Two pre-seeded evidence references and example transcript lines</li><li>No actual audio, photos, typed notes, credentials or external actions</li></ul>'+
+      '<label class="consent"><input id="scope-confirm" type="checkbox" '+(state.scopeConfirmed?"checked":"")+'> I confirm this sample report scope and selected agent.</label></div>'+
+      '<div class="stack"><button class="primary full" data-action="confirm-handoff" '+(!state.scopeConfirmed?"disabled":"")+'>Confirm sample handoff</button><button class="ghost full" data-action="cancel-handoff">Cancel</button></div>';
+  }
+  const stageText={"idle":"Report ready · local only","requested":"Handoff requested · simulated","accepted":"Accepted · simulated","reviewing":"Agent reviewing · simulated","insights_ready":"Sample insights returned"};
+  const handoffSteps=["requested","accepted","reviewing","insights_ready"];
+  function panelContent(){
+    if(state.reportStatus==="preparing")return '<h2 tabindex="-1" id="handoff-title">Preparing sample report</h2><p class="meta">Illustrative processing only. No model or network call.</p><div class="tag">Report preparation</div>';
+    if(state.handoffStatus==="idle")return '<h2 tabindex="-1" id="handoff-title">Get an agent’s insights</h2><span class="tag" id="handoff-stage">'+stageText.idle+'</span><p class="spaced">Your sample report is ready. '+esc(agentLabel(state.meetingAgent))+' is your '+(state.origin==="agent"?"requesting":"configured")+' agent.</p><button class="primary full" data-action="open-handoff">'+handoffButton()+'</button><p class="meta spaced">You confirm the sample report scope first. No real data is sent.</p>';
+    const at=handoffSteps.indexOf(state.handoffStatus);
+    return '<h2 tabindex="-1" id="handoff-title">Sample agent review</h2><p><b>'+esc(agentLabel(state.handoffRecipient))+'</b></p><span class="tag" id="handoff-stage">'+stageText[state.handoffStatus]+'</span><ol class="handoff-steps"><li class="done">Report ready locally</li>'+handoffSteps.map((step,i)=>'<li class="'+(i<at?"done":i===at?"current":"pending")+'"'+(i===at?' aria-current="step"':'')+'>'+stageText[step]+'</li>').join("")+'</ol><p class="meta">One fictional request · no agent called, no data sent.</p>'+
+      (state.handoffStatus==="insights_ready" && state.view!=="action"?'<button class="primary full" data-action="action">Review sample insights</button>':'');
+  }
+  function panel(){return '<section class="card handoff-panel" aria-labelledby="handoff-title" id="handoff-panel">'+panelContent()+'</section>';}
+  function insightContent(){
+    return state.handoffStatus==="insights_ready" ? '<div class="card"><p class="eyebrow">Sample insights returned · not AI-generated</p><h2>Suggested next steps</h2><ul class="scope-list"><li>Validate onboarding before adding more features. <span class="meta">Evidence: whiteboard · 19:02</span></li><li>Clarify who will own the validation and when it will be completed. <span class="meta">Evidence: decision · 21:32; owner and deadline not stated.</span></li></ul><p class="meta">Fictional insight fixture from '+esc(agentLabel(state.handoffRecipient))+'. Review and edit the draft below. Nothing is created or sent.</p></div>' : '';
   }
   function ring(){
     const svg=[];
@@ -49,7 +87,7 @@
   }
   function capture(){
     const c=S.snapshot(state,time()),peek=state.items.find(i=>i.id===peekId),paused=state.phase==="paused";
-    return '<div class="row between">'+statusLabel()+'<span class="meta">Local sample</span></div><h2 tabindex="-1" id="heading">'+esc(state.title)+'</h2>'+
+    return '<div class="row between">'+statusLabel()+'<span class="meta">'+(state.autoHandoff?"Auto sample review opted in":"Local-only sample")+'</span></div><h2 tabindex="-1" id="heading">'+esc(state.title)+'</h2>'+
       ring()+clockLine()+
       (paused?'<div class="local-only" id="break-status">Paused. Active time is frozen. Sample break: <b id="live-break">'+clock(c.liveBreakMs)+'</b>.</div>':'<p class="meta">Illustrative waveform · not a microphone signal.</p>')+
       '<div class="grid3"><button class="capture-tool" data-action="photo"><span class="tool-glyph" aria-hidden="true">▧</span>Sample photo</button><button class="capture-tool" data-action="note"><span class="tool-glyph" aria-hidden="true">▤</span>Note</button><button class="capture-tool" data-action="mark"><span class="tool-glyph" aria-hidden="true">✦</span>Mark</button></div>'+
@@ -68,12 +106,12 @@
         (item.quote?'<blockquote class="quote">“'+esc(item.quote)+'”</blockquote>':'<p>'+ (item.timing==="break"?'Captured during a sample break. No linked audio.':'No verified linked audio or transcript. Timing is illustrative.')+'</p>')+
         (clip?'<div class="evidence-line"><span class="stamp">'+clock(clip.startMs)+'</span><div class="timeline" aria-hidden="true"></div><span class="stamp">'+clock(clip.endMs)+'</span></div><label class="field meta" for="seek">Illustrative clip position · silent preview</label><input type="range" class="seek" id="seek" min="'+clip.startMs+'" max="'+clip.endMs+'" step="1000" value="'+state.replayOffsetMs+'"><div class="row between meta"><b id="clip-clock">'+clock(state.replayOffsetMs)+'</b><span>Not actual audio</span></div><div class="grid3"><button data-action="back15" aria-label="Seek sample 15 seconds backward">−15s</button><button class="play" data-action="play">'+(state.playing?"Ⅱ Pause":"▶ Preview")+'</button><button data-action="forward15" aria-label="Seek sample 15 seconds forward">+15s</button></div>':'')+'</div>';
     }
-    return '<p class="eyebrow">Sample report ready · fixture only</p><h1 class="editorial" tabindex="-1" id="heading">Replay <em>the moment.</em></h1>'+clockLine()+detail+
-      '<div class="card"><h3>Evidence timeline</h3><div class="break-row">Sample break · '+clock(state.breaks.reduce((n,b)=>n+b.endWallMs-b.startWallMs,0))+'</div><div class="moment-list">'+state.items.map(i=>listMoment(i,true)).join("")+'</div></div><button class="primary full" data-action="action">See the sample action draft</button>';
+    return '<p class="eyebrow">'+(state.reportStatus==="preparing"?"Preparing sample report · fixture only":"Sample report ready · fixture only")+'</p><h1 class="editorial" tabindex="-1" id="heading">Replay <em>the moment.</em></h1>'+clockLine()+panel()+(state.reportStatus!=="ready"?"":detail+
+      '<div class="card"><h3>Evidence timeline</h3><div class="break-row">Sample break · '+clock(state.breaks.reduce((n,b)=>n+b.endWallMs-b.startWallMs,0))+'</div><div class="moment-list">'+state.items.map(i=>listMoment(i,true)).join("")+'</div></div><button class="secondary full" data-action="action">See the sample action draft</button>');
   }
   function action(){
     const d=state.draft, dismissed=d.status==="dismissed_local";
-    return '<p class="eyebrow">The evidence becomes action</p><h1 class="editorial" tabindex="-1" id="heading">The meeting is over.<br><em>The work begins.</em></h1><p class="muted">A fictional draft based only on the two seeded evidence moments below. No AI call, sharing or issue creation.</p>'+
+    return '<p class="eyebrow">The evidence becomes action</p><h1 class="editorial" tabindex="-1" id="heading">The meeting is over.<br><em>The work begins.</em></h1><p class="muted">A fictional draft based only on the two seeded evidence moments below. No AI call, sharing or issue creation.</p>'+panel()+'<div id="insight-content">'+insightContent()+'</div>'+
       '<div class="grid2"><button class="chip" data-evidence="photo-1">▧ Whiteboard · 19:02</button><button class="chip" data-evidence="note-2">✓ Decision · 21:32</button></div>'+
       '<svg class="bridge" viewBox="0 0 320 42" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="left"><stop stop-color="#ffae70"/><stop offset="1" stop-color="#f1a7f6"/></linearGradient></defs><path d="M70 0 C70 25 160 13 160 42 M250 0 C250 25 160 13 160 42" stroke="url(#left)" stroke-width="2" fill="none"/></svg>'+
       '<div class="draft-card"><p class="eyebrow">‹› Draft GitHub issue · not sent</p><h2 class="draft-title">'+esc(d.title)+'</h2><p>'+esc(d.description)+'</p><div class="row"><span class="tag">Needs owner</span><span class="tag">No deadline specified</span></div></div>'+
@@ -87,10 +125,10 @@
     const oldScroll=window.scrollY;
     let view=state.view;
     for(const b of document.querySelectorAll("[data-view]")){
-      b.disabled=b.dataset.view==="capture"?!["recording","paused"].includes(state.phase):state.phase!=="sealed";
+      b.disabled=b.dataset.view==="capture"?!["recording","paused"].includes(state.phase):state.phase!=="sealed" || (b.dataset.view==="action" && state.reportStatus!=="ready");
       if(b.dataset.view===view)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");
     }
-    screen.innerHTML=({home,consent,capture,replay,action}[view]||home)();
+    screen.innerHTML=({home,settings,consent,capture,replay,action,handoff}[view]||home)();
     if(focus){
       let target=el(focus,screen);
       if(target && !target.getClientRects().length && target.dataset.peek){
@@ -128,6 +166,7 @@
     if(!button || button.disabled)return;
     if(button.id==="home-button"){dispatch({type:"NAVIGATE",view:"home"},"Home", "#heading");return;}
     if(button.dataset.view){dispatch({type:"NAVIGATE",view:button.dataset.view},"Opened "+button.dataset.view,"#heading");return;}
+    if(button.dataset.addAgent){dispatch({type:"ADD_AGENT",agent:button.dataset.addAgent},"Sample agent added","#default-agent");return;}
     if(button.dataset.peek){
       peekId=button.dataset.peek;announcement.textContent="Sample moment selected";
       const source=button.classList.contains("orbit-badge")?".orbit-badge":".moment";
@@ -137,6 +176,11 @@
     const a=button.dataset.action;
     if(!a)return;
     switch(a){
+      case "settings":dispatch({type:"OPEN_SETTINGS"},"Agent settings","#heading");break;
+      case "agent-request":dispatch({type:"OPEN_AGENT_REQUEST",agent:requestedAgent()},"Sample agent request; your consent is required","#heading");break;
+      case "open-handoff":dispatch({type:"OPEN_HANDOFF"},"Confirm sample report scope","#heading");break;
+      case "cancel-handoff":dispatch({type:"CANCEL_HANDOFF"},"Sample handoff cancelled","[data-action=open-handoff]");break;
+      case "confirm-handoff":dispatch({type:"CONFIRM_HANDOFF"},"Synthetic review requested. Nothing sent.","#handoff-title");break;
       case "consent":dispatch({type:"OPEN_CONSENT"},"Demo start confirmation","#heading");break;
       case "start":dispatch({type:"START"},"Simulated recording started; no microphone used","#heading");break;
       case "continue":dispatch({type:"NAVIGATE",view:"capture"},"Returned to sample meeting","#heading");break;
@@ -154,7 +198,7 @@
       }
       case "finish":{
         if(showNote && el("#note",screen)?.value.trim()){announcement.textContent="Save or cancel the open sample note before finishing.";el("#note",screen).focus();break;}
-        showNote=false;dispatch({type:"FINISH"},"Sample meeting finished; fictional report ready","#heading");break;
+        showNote=false;dispatch({type:"FINISH"},"Sample meeting finished; preparing fictional report","#heading");break;
       }
       case "replay":dispatch({type:"NAVIGATE",view:"replay"},"Sample replay","#heading");break;
       case "action":dispatch({type:"NAVIGATE",view:"action"},"Sample action draft","#heading");break;
@@ -177,8 +221,46 @@
     if(event.target.id==="draft-description")draftDescription=event.target.value;
     if(event.target.id==="title"){state=S.reducer(state,{type:"TITLE",value:event.target.value},time());}
     if(event.target.id==="consent"){state=S.reducer(state,{type:"CONSENT",value:event.target.checked},time());el("[data-action=start]",screen).disabled=!state.consent;}
+    if(event.target.id==="auto-handoff"){
+      state=S.reducer(state,{type:"AUTO_HANDOFF",value:event.target.checked},time());
+      el("#transfer-choice",screen).textContent=state.autoHandoff?"Automatic sample review opted in for this meeting.":"Local only · automatic handoff off.";
+    }
+    if(event.target.id==="default-agent"){dispatch({type:"SET_DEFAULT_AGENT",agent:event.target.value},"Sample default agent changed","#default-agent");}
+    if(event.target.id==="manual-agent"){
+      state=S.reducer(state,{type:"MANUAL_RECIPIENT",value:event.target.value},time());
+      el("#scope-confirm",screen).checked=false;el("[data-action=confirm-handoff]",screen).disabled=true;
+    }
+    if(event.target.id==="scope-confirm"){
+      state=S.reducer(state,{type:"CONFIRM_SCOPE",value:event.target.checked},time());
+      el("[data-action=confirm-handoff]",screen).disabled=!state.scopeConfirmed;
+    }
     if(event.target.id==="seek"){state=S.reducer(state,{type:"SEEK_EXAMPLE",offsetMs:Number(event.target.value)},time());const label=el("#clip-clock",screen);if(label)label.textContent=clock(state.replayOffsetMs);}
   });
+  function scheduleStage(){
+    if(stageTimer!==null){clearTimeout(stageTimer);stageTimer=null;}
+    if(state.nextStageAtMs===null)return;
+    stageTimer=setTimeout(()=>{
+      const previous=state;
+      state=S.reducer(state,{type:"ADVANCE_DEMO"},time());
+      if(state!==previous){
+        announcement.textContent=state.handoffStatus==="idle"?"Sample report ready locally.":stageText[state.handoffStatus]+". Nothing sent.";
+        if(previous.reportStatus==="preparing" && state.reportStatus==="ready" && state.view==="replay"){
+          // Reveal the report once it is ready; keep any keyboard heading focus.
+          const focusedHeading=document.activeElement?.id==="heading";
+          render(focusedHeading?"#heading":undefined);
+        }else{
+          const current=el("#handoff-panel",screen),insights=el("#insight-content",screen);
+          if(current){
+            const focusedTitle=document.activeElement?.id==="handoff-title";
+            current.innerHTML=panelContent();
+            if(focusedTitle)el("#handoff-title",current).focus({preventScroll:true});
+          }
+          if(insights)insights.innerHTML=insightContent();
+        }
+      }
+      scheduleStage();
+    },Math.max(1,state.nextStageAtMs-time()+2));
+  }
   let timer=null;
   function scheduleTick(){
     if(timer!==null)clearInterval(timer);
@@ -211,5 +293,5 @@
     }
     scheduleTick();
   });
-  render();scheduleTick();
+  render();scheduleTick();scheduleStage();
 })();

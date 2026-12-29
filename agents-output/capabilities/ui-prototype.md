@@ -13,13 +13,15 @@ An interactive browser-only demonstration under `ui-prototype/` illustrates the 
 - A pure reducer and snapshot clock expose idle/recording/paused/sealed synthetic phases, view navigation, sample moments, clip selection and local-only draft review.
 - Consent confirmation is required for the sample; the timer starts from a fictional seeded meeting and freezes during pause.
 - The replay sample distinguishes exact fixture links, breaks and approximate newly added moments. The draft includes unresolved owner/deadline and never publishes.
+- Settings → Agents configures multiple fixed fictional choices and a default once per page session, preserved across meeting reset. At start, pin the default or the initiating configured agent. Local-only is default; automatic sample handoff requires deliberate per-meeting opt-in.
+- A sealed sample report becomes ready, then one explicit scope-confirmed **Send to agent** (ordinary) or **Send back to agent** (requester-origin), or pre-approved automatic sample handoff, advances fictional requested/accepted/reviewing/insights states. Manual recipient changes reset scope confirmation. No real routing, notification, model, or transfer; timers are local and do not poll agents.
 - Native port contract maps these presentation states and deliberate intents to future authoritative service/data snapshots.
 
 # Invariants
 
 - Clear DEMO label; no microphone, camera, external network, service calls, media upload, real audio playback, or external actions. No persistence across reload.
-- User-entered fictional text is escaped and never sent; no linked audio is asserted for break or newly added approximate evidence.
-- Node synthetic state-machine test and eight narrow/landscape/large-font/reduced-motion Chromium journeys passed; standalone HTML smoke passed. Actual native Android, physical-device and TalkBack/RTL qualification remain pending; not a native/production implementation.
+- User-entered fictional text is escaped and never sent or used to create the seeded insight fixture; no linked audio is asserted for break or newly added approximate evidence.
+- Node synthetic state-machine test and eight narrow/landscape/large-font/reduced-motion Chromium journeys (including manual agent handoff) passed; requester-origin manual and standalone HTML automatic agent handoff smoke passed. Actual native Android, physical-device and TalkBack/RTL qualification remain pending; not a native/production implementation.
 
 # Open these files
 

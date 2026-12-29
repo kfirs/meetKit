@@ -22,6 +22,9 @@ step("ADD_MOMENT",7100,{kind:"note",label:"Sample note"});
 assert.equal(s.items.at(-1).timing,"approximate");
 step("FINISH",8100);assert.equal(s.phase,"sealed");assert.equal(s.view,"replay");
 assert.equal(S.snapshot(s,100000).activeMs,s.activeMs);same("ADD_MOMENT",10000,{kind:"note",label:"after"});
+assert.equal(s.destination,"local");assert.equal(s.autoHandoff,false);assert.equal(s.reportStatus,"preparing");
+same("OPEN_HANDOFF",8200);same("ADVANCE_DEMO",8200);
+step("ADVANCE_DEMO",s.nextStageAtMs);assert.equal(s.reportStatus,"ready");assert.equal(s.handoffStatus,"idle");assert.equal(s.requestCount,0);
 assert.deepEqual(S.selectedClip(s),{startMs:1127000,endMs:1157000});
 step("SEEK_EXAMPLE",0,{offsetMs:0});assert.equal(s.replayOffsetMs,1127000);
 step("SELECT_MOMENT",0,{id:"demo-1"});assert.equal(S.selectedClip(s),null);same("TOGGLE_EXAMPLE",0);
@@ -35,4 +38,38 @@ step("OPEN_CONSENT",0);step("CONSENT",0,{value:true});step("START",10);step("PAU
 assert.equal(s.phase,"sealed");assert.equal(s.breaks.at(-1).endWallMs-s.breaks.at(-1).startWallMs,10);
 assert.equal(s.segments.length,2);assert.equal(s.segments.at(-1).endMs,s.activeMs);
 assert.equal(S.formatClock(3605000),"1:00:05");
-console.log("PASS synthetic reducer: consent, clocks, pause, break evidence, clip boundaries, finish, draft and reset");
+// Explicit settings default, manual scope and one-shot deduplication.
+step("RESET",100);
+step("OPEN_SETTINGS",100);same("SET_DEFAULT_AGENT",101,{agent:"dot-demo"});
+step("ADD_AGENT",102,{agent:"dot-demo"});same("ADD_AGENT",103,{agent:"dot-demo"});
+step("SET_DEFAULT_AGENT",104,{agent:"dot-demo"});
+step("NAVIGATE",105,{view:"home"});step("OPEN_CONSENT",106);
+assert.equal(s.autoHandoff,false);same("START",107);
+step("CONSENT",108,{value:true});step("START",109);assert.equal(s.meetingAgent,"dot-demo");assert.equal(s.destination,"local");
+same("OPEN_SETTINGS",110);same("SET_DEFAULT_AGENT",110,{agent:"review-demo"});
+step("FINISH",111);step("ADVANCE_DEMO",s.nextStageAtMs);
+step("OPEN_HANDOFF",1000);assert.equal(s.manualRecipient,"dot-demo");same("CONFIRM_HANDOFF",1001);
+step("CONFIRM_SCOPE",1002,{value:true});step("MANUAL_RECIPIENT",1003,{value:"review-demo"});
+assert.equal(s.scopeConfirmed,false);same("CONFIRM_HANDOFF",1004);same("MANUAL_RECIPIENT",1004,{value:"unconfigured"});
+step("CONFIRM_SCOPE",1005,{value:true});step("CANCEL_HANDOFF",1006);assert.equal(s.requestCount,0);
+step("OPEN_HANDOFF",1007);step("MANUAL_RECIPIENT",1008,{value:"review-demo"});step("CONFIRM_SCOPE",1009,{value:true});
+step("CONFIRM_HANDOFF",1010);assert.equal(s.requestCount,1);assert.equal(s.handoffRecipient,"review-demo");assert.equal(s.handoffStatus,"requested");
+same("CONFIRM_HANDOFF",1011);same("OPEN_HANDOFF",1011);same("ADVANCE_DEMO",1012);
+for(const status of ["accepted","reviewing","insights_ready"]){step("ADVANCE_DEMO",s.nextStageAtMs);assert.equal(s.handoffStatus,status);assert.equal(s.requestCount,1);}
+same("OPEN_HANDOFF",9999);same("ADVANCE_DEMO",9999);
+step("RESET",10000);assert.equal(s.defaultAgent,"dot-demo");assert.deepEqual(s.configuredAgents,["review-demo","dot-demo"]);assert.equal(s.autoHandoff,false);
+// A request from an agent distinct from the default remains pinned to that
+// initiating agent, with no automatic handoff unless opted in for this meeting.
+same("OPEN_AGENT_REQUEST",10001,{agent:"project-demo"});
+step("OPEN_AGENT_REQUEST",10002,{agent:"review-demo"});assert.equal(s.initiatingAgent,"review-demo");
+same("START",10003);step("CONSENT",10004,{value:true});step("START",10005);assert.equal(s.destination,"local");
+step("FINISH",10006);step("ADVANCE_DEMO",s.nextStageAtMs);assert.equal(s.requestCount,0);
+step("OPEN_HANDOFF",11000);assert.equal(s.manualRecipient,"review-demo");same("MANUAL_RECIPIENT",11001,{value:"dot-demo"});
+step("CONFIRM_SCOPE",11002,{value:true});step("CONFIRM_HANDOFF",11003);assert.equal(s.handoffRecipient,"review-demo");
+step("RESET",12000);step("OPEN_AGENT_REQUEST",12001,{agent:"review-demo"});step("CONSENT",12002,{value:true});
+step("AUTO_HANDOFF",12003,{value:true});step("START",12004);assert.equal(s.destination,"review-demo");
+same("SET_DEFAULT_AGENT",12005,{agent:"dot-demo"});
+step("FINISH",12006);assert.equal(s.requestCount,0);step("ADVANCE_DEMO",s.nextStageAtMs);
+assert.equal(s.handoffRecipient,"review-demo");assert.equal(s.handoffStatus,"requested");assert.equal(s.requestCount,1);
+for(const status of ["accepted","reviewing","insights_ready"]){step("ADVANCE_DEMO",s.nextStageAtMs);assert.equal(s.handoffStatus,status);assert.equal(s.requestCount,1);}
+console.log("PASS synthetic reducer: consent, clocks, pause, break evidence, clip, settings, manual/auto/agent-origin handoff, scope, dedupe, drafts and reset");

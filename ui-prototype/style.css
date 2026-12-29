@@ -105,3 +105,11 @@ footer{margin-top:25px;font-size:.73rem;color:#b7a0c1;text-align:center}
 @media (max-width:320px){.grid3{grid-template-columns:1fr}.capture-tool{grid-template-columns:auto 1fr;align-items:center;justify-items:start}.grid2{grid-template-columns:1fr}.ring-wrap{max-width:248px}}
 .wave-bar.phase-1{animation-delay:-.17s}.wave-bar.phase-2{animation-delay:-.34s}.wave-bar.phase-3{animation-delay:-.51s}.wave-bar.phase-4{animation-delay:-.68s}.wave-bar.phase-5{animation-delay:-.85s}.wave-bar.phase-6{animation-delay:-1.02s}
 .orbit-badge{min-width:48px}
+select{font:inherit;color:var(--text);background:#17131f;border:1px solid #76647c;border-radius:11px;padding:12px;width:100%;max-width:100%;min-height:48px}
+select:focus-visible{outline:3px solid var(--lilac);outline-offset:3px}
+.scope-list,.handoff-steps{padding-left:1.35em;margin:.4rem 0 .7rem;line-height:1.5}
+.scope-list li,.handoff-steps li{margin:.3rem 0}
+.handoff-panel{border-color:#805b88;background:linear-gradient(145deg,#342438,#1c1827)}
+.handoff-steps li.done{color:var(--good)}
+.handoff-steps li.current{color:var(--amber);font-weight:800}
+.handoff-steps li.pending{color:var(--muted)}
