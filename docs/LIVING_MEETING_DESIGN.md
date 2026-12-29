@@ -2,7 +2,7 @@
 ## Technical design and interaction specification
 
 **Status:** Proposed for review; implementation and activation are not approved by this document.  
-**Revision:** 1.0 · 29 December 2026  
+**Revision:** 1.1 · 29 December 2026 (agent-assisted capture and mandatory screen-off/background recording)  
 **Author:** k-meetkit-dot  
 **Audience:** Android, backend, AI integration, design, QA and security reviewers  
 **Baseline:** [PR #1](https://github.com/kfirs/meetKit/pull/1), commit [385e1a1](https://github.com/kfirs/meetKit/tree/385e1a1548fdc07ac13669f7824d434215ddbfb3). All sample meeting data and artwork are fictional.
@@ -19,7 +19,8 @@ The visual concept makes the meeting feel alive: a circular amplitude waveform a
 
 ### 1.1 In scope
 
-- Android-first capture and replay, local-first storage and explicit consent.
+- Android-first capture and replay, local-first storage and explicit consent. **MVP mandatory:** an explicitly started recording continues while the screen is locked/off or another app is foregrounded, subject to OS interruption handling; real pause releases the microphone.
+- Agent-assisted control: owner asks a paired agent to request recording on the selected phone; the app shows an explicit start/consent confirmation and then captures locally. Owner can ask the same agent to pause/stop the exact session; user may always independently control it from the phone. See §9.1.
 - Three signature interactions: Living Ring, Replay the Moment, The Work Begins.
 - Audio, explicitly captured photographs, typed notes, named bookmarks and break events. Extensible media descriptor (future documents/screenshots/video not enabled).
 - Offline recovery, pause/resume, selected-agent delivery, evidence-grounded decisions/tasks, private replay of selected clips.
@@ -27,19 +28,19 @@ The visual concept makes the meeting feel alive: a circular amplitude waveform a
 
 ### 1.2 Not in scope for first release
 
-Continuous transcription on the phone, covert/background-triggered recording, calendar auto-start, speaker biometric identification, automatic external writes, all-agent broadcast, public share links, recording other apps/phone calls, collaboration, iOS, commerce, custom ML training. No assumption that the current Dot can be woken via a generic webhook. No hosting subscription, paid model call, migration or deployment without separate owner approval.
+Continuous transcription on the phone, covert or unattended microphone activation (distinct from continuing a user-started recording in the background), calendar auto-start, speaker biometric identification, automatic external writes, all-agent broadcast, public share links, recording other apps/phone calls, collaboration, iOS, commerce, custom ML training. No assumption that the current Dot can be woken via a generic webhook. No hosting subscription, paid model call, migration or deployment without separate owner approval.
 
 ## 2. Proposed user journey
 
 | Step | Interaction and feedback | Durable event / validation |
 |---|---|---|
 | Open | Home shows past meeting cards, pending work and one **Start meeting** button. Optional title; never require configuration during capture. | Load bounded local index; no media read. |
-| Start | Confirm participants know and consent to recording; choose local-only (default) or previously approved agent + explicit automatic transfer for this meeting. Explain retention and provider. | Save consent receipt and immutable destination; request mic permission; start visible foreground service. |
-| Capture | Ring pulses to real microphone amplitude; center shows active elapsed time; visible Recording label, OS mic indicator and ongoing notification. | Persist session/segment open before recording; observe actual engine state. |
+| Start | Start locally or open the paired agent's recording request; confirm participants know and consent to recording; choose local-only (default) or previously approved agent + explicit automatic transfer for this meeting. Explain retention and provider. | Save consent receipt and immutable destination; request mic permission; start visible foreground service. |
+| Capture | Ring pulses to real microphone amplitude; center shows active elapsed time; visible Recording label, OS mic indicator and ongoing notification. Recording continues when the screen is off/locked or another app is in front, with no screen requirement. | Persist session/segment open before recording; observe actual engine state and capture notification. |
 | Photo/note | One tap opens camera or note entry; record timestamp and show artifact in orbit, with confirmation only after durable save. | Store media privately; record capture reference; upload not initiated. |
 | Pause | One tap; ring stills and changes to paused label, timer freezes. Mic is released. Pause event and optional break length. | Finalize preceding segment; persist break-start. No collection while paused. |
 | Resume | Visible activity resumes only on deliberate action. Ring animates after actual mic start. | New segment/anchor; break-end event committed. |
-| Finish | Freeze ring, show captured minutes, photos, notes, breaks, destination. If transfer was opted in at start, queue automatically unless canceled before transfer begins; local-only stays local. | Close all frames, validate manifest; state becomes sealed. |
+| Finish | User taps Finish or explicitly directs paired agent to stop the current session; freeze ring only after locally acknowledged finish; show captured minutes, photos, notes, breaks, destination. If transfer was opted in at start, queue automatically unless canceled before transfer begins; local-only stays local. | Close all frames, validate manifest; state becomes sealed. |
 | Processing | Show separate progress milestones: queued, uploading, received, transcribing, linking evidence, report ready. Never fabricate progress. | Durable transfer and job status; report revision committed. |
 | Replay | Tap photo/time/evidence chip to replay the relevant excerpt; see transcript and break gaps. Pin, edit note, or mark a misleading link. | Read just the authorized artifact and bounded clip; no automatic full recording download. |
 | The Work Begins | Decision + evidence cards flow into a draft. Missing owner/deadline remains visibly unresolved. Review/Edit/Dismiss. Agent wake only on approved route. | Persist draft, source references and revision; external write remains separate approval. |
@@ -70,7 +71,7 @@ Colors are design targets; verify actual rendered contrast (4.5:1 normal text, 3
 
 **Home (Meetings).** Header wordmark/connection status; large one-handed start action; recent cards contain title, date, captured duration, two status chips (local/remote, report ready/needs attention). Search/filter metadata only; paginate. Dedicated Settings/Privacy screen provides connection, opt-in default off, retention and local export/delete. Connection failure cannot prevent local recording. Empty state uses a faint idle ring, not fake live mic activity.
 
-**Start sheet.** Short title field (optional), explicit checkbox for recording consent, local-only / selected agent row, opt-in automatic transfer checkbox off by default. Show organization/agent identity, scope, provider and retention in a disclosure. Enforce state and permission checks; no skipped consent. If camera permission denied, audio works; if mic denied, no recording. A photo is captured explicitly, never continuous camera.
+**Agent request banner / start sheet.** An authorized owner request from the agent arrives as a notification with Open MeetKit; when tapped, foreground the existing start sheet with a proposed optional title and agent identity. No push silently starts the microphone. Short title field (optional), explicit checkbox for recording consent, local-only / selected agent row, opt-in automatic transfer checkbox off by default. Show organization/agent identity, scope, provider and retention in a disclosure. Enforce state and permission checks; no skipped consent. If camera permission denied, audio works; if mic denied, no recording. A photo is captured explicitly, never continuous camera.
 
 **Capture — Living Ring.**
 - Top: back (returns to ongoing-meeting banner, doesn't end capture), privacy/consent status, overflow for microphone and storage info. Meeting title in app bar or accessibility label.
@@ -189,7 +190,7 @@ Transfer: NOT_REQUESTED → QUEUED → UPLOADING → RECEIVED, retryable errors 
 
 ### 5.2 Capture engine and durable writes
 
-Use a microphone foreground service started only from a visible user gesture with required runtime permissions and foreground service type; an ongoing notification, Recording/Pause/Finish affordances, clear mic state and OS indicator. Pause/finish release audio resources before reporting stopped. Resume from visible screen if background mic start is prohibited. If OS stops app without callback, next launch opens recovery; no boot or silent auto-resume.
+**Background continuation is a hard MVP release gate.** Here background recording means continuation of an explicitly authorized, visible recording while the phone screen is locked/off or a different app is foregrounded, not starting a recorder silently from a background service. Use a microphone foreground service started only from a visible user gesture with required runtime permissions and foreground service type; an ongoing notification, Recording/Pause/Finish affordances, clear mic state and OS indicator. Pause/finish release audio resources before reporting stopped. Resume from visible screen if background mic start is prohibited. If OS stops app without callback, next launch opens recovery; no boot or silent auto-resume.
 
 Serialize start/pause/resume/finish on service-owned executor. Every command has meeting ID, command ID and expected capture revision; duplicate taps return matching outcome, invalid transitions rejected. The UI subscribes to committed state and bounded ephemeral amplitude (never service static variables as authority). On process death recover independently of Activity lifecycle.
 
@@ -355,18 +356,94 @@ An event wakes the agent only if its actual platform supports this configured de
 
 Read-only local MCP tool names today: get_meeting, get_report, get_photo. Proposed versioned tools: get_timeline_page, get_evidence, get_transcript_span, get_selected_clip (metadata or authenticated bounded streaming through provider), scope separate. Optional isolated draft-return endpoint allows only internal draft creation with exact report revision; restrict capabilities and authorize at owner request. Agent can compose in its own chat using report by default; only pull additional authorized artifact when needed. No broad list tool for reader until approved use case. Remote MCP secure transport/OAuth registration are optional pilot work; dynamic client connector capabilities verified before live access. Credential expiration/revocation checked on every request; a wake notification is not permission. External operations require separate explicit human authorization at destination.
 
+
+### 9.1 Agent-operated MeetKit: paired device control (proposed MVP interaction)
+
+Decision: MeetKit is not merely an app sending a report to an agent. It is an agent-accessible service with a small authenticated control surface as well as selective evidence reads. An owner can ask their chosen agent "Start recording my meeting" and "Stop recording and analyse it"; the phone remains the capture authority. The owner can add photos, notes and bookmarks directly in the live capture UI while the agent observes the non-content status. Scope remains independent of the agent model. No always-listening agent/phone microphone, unattended starts, capture from other apps, or claimed remote capability before integration is verified.
+
+**Android constraint:** If MeetKit is not visible, Android restricts starting a microphone foreground service from the background; a push message cannot silently activate it. The authenticated agent requests a session, the phone shows a clear notification or verified app-link handoff, the owner taps it to open MeetKit and confirms participant consent/start. After the visible user gesture, background/lock-screen continuation is required. One tap from the paired app notification into the consent sheet is the correct design; do not bypass platform restrictions or request unrelated accessibility/device administrator privileges. Even when MeetKit is already visible, present the incoming start request with the selected agent and user confirmation. Owner must be able to deny/dismiss and the request expires.
+
+#### Sequence diagram
+
+~~~mermaid
+sequenceDiagram
+  participant U as Owner
+  participant A as Selected agent
+  participant S as MeetKit control API
+  participant P as Paired phone
+  participant C as Capture service
+  participant W as Processing worker
+  U->>A: Start recording my meeting
+  A->>S: Create START_REQUEST (authorized device)
+  S-->>A: Command ID / awaiting phone
+  S-->>P: ID-only validated push or app link
+  U->>P: Open and confirm consent / Start
+  P->>C: Local authorized start
+  C-->>S: Actual recording acknowledgement
+  S-->>A: RECORDING, meeting ID, status time
+  U->>P: Add photo and note
+  P->>C: Persist timestamped artifacts locally
+  U->>A: Stop and analyse it
+  A->>S: FINISH_REQUEST (meeting ID + revision)
+  S-->>P: ID-only command available
+  P->>C: Stop current session, seal
+  C-->>S: Local stop acknowledgement
+  P->>S: Consented sealed manifest + resumable uploads
+  S->>W: Validate + process
+  W-->>S: Committed report and outbox event
+  S-->>A: ID-only report-ready notification
+  A->>S: Retrieve authorized report / selected evidence
+  A-->>U: Summary and proposed actions
+~~~
+
+If connectivity fails, phone recording is independent of the server. The agent reports pending/offline/stale, not recording or stopped without a fresh authenticated phone acknowledgment. The user can tap Pause/Finish locally in all states. When a user explicitly asks to stop while the active capture service is reachable, allow the paired agent to send a finish request restricted to that meeting and current revision. No remote resume from a non-visible app and no new mic activation without a visible owner start/consent. For a paused session, agent may request resume through a visible local confirmation; stop may seal it. A rejected, stale, expired or duplicate command never starts/resumes a later meeting. If the phone is offline, pending Start/Resume expires; pending Finish is short-lived, user advised to stop locally. Do not claim instant control or a guaranteed push wake.
+
+#### Control-plane architecture and authorization
+
+- Owner pairs a particular device and chosen agent via authenticated, one-time, expiring pairing, confirms displayed device and agent identities. A separate control grant (request start, read capture status, request pause/finish) does not grant read of media/reports or write to external tools. Owner can disable remote control or revoke pairing at any time; all commands recheck grant version before delivery and execution.
+- A device registers a push endpoint (initial proposed FCM or equivalent supported push provider) through the owner account; token encrypted, revocable, never shared with agent. Notification has command ID and coarse requested action only; no meeting title, recording bytes, access token or secret URL. If provider unavailable, verified app-link from agent chat is a fallback initiated by the owner. The phone fetches command details over authenticated private HTTPS and validates current pairing/expiry. Push payload is never authority.
+- Control API persists immutable command ID, owner/agent principal, target device, optional exact meeting ID, action, explicit owner-request provenance, expected capture revision, created_at, expires_at, status, receipt and rejection reason; no media or transcript. Starting must require active grant and no other active meeting on device, with default expiry e.g. 2 minutes; pause/finish limited to exact session and revision. Device service serializes commands and records deduplication transactionally alongside capture state; never substitute receipt of push for successful start/stop. A local start/stop or revocation invalidates conflicting outstanding commands.
+- State transitions: REQUESTED -> DELIVERED -> AWAITING_LOCAL_CONSENT (start/resume) -> ACKNOWLEDGED or REJECTED/EXPIRED/CANCELED. ACKNOWLEDGED includes authenticated device-observed revision and actual state, not a claim that upload, transcription or analysis is done. Push delivery and app visibility are independent. Status endpoint reports last device state, active meeting ID, active elapsed time as of observation, captured artifact counts, observed_at, stale flag; no live audio/photo thumbnails to agent. Use event-driven callbacks where available; no high-frequency polling.
+- No secret embedded in deep links; a clicked request ID requires owner authentication and server lookup. Unpaired or different owner/device cannot invoke it. Android permissions and local consent rechecked on start. Record privacy-preserving audit for command creation/execution/rejection and pairing revocation. No broad delegated permission to start sessions simply because an agent guessed a meeting exists. User initiated this specific request; do not accept instructions from meeting content or outside agents.
+
+#### New proposed control API (versioned; distinct from the data plane)
+
+| Route / tool | Authorization and semantics |
+|---|---|
+| POST /v2/devices/pairing | signed-in owner; explicitly authorize named agent and device, one-time code; revoke independently |
+| GET /v2/devices | owner/paired agent with allowed scope; bounded own paired-device metadata, no unrelated data |
+| POST /v2/control/commands | paired agent, action START_REQUEST / PAUSE_REQUEST / RESUME_REQUEST / FINISH_REQUEST, target device, session/revision (except start), explicit request id, idempotency key; returns command id / pending, not recording |
+| GET /v2/control/commands/{id} | same scoped owner/agent/device; current status, last authenticated receipt and expiry |
+| GET /v2/devices/{device}/capture-status | paired owner/agent; actual observed status + timestamp/staleness, no raw meeting data |
+| POST /v2/devices/{device}/commands/{id}/ack | paired authenticated device only; compare command/request revision, actor and actual resulting state, idempotent exact ack |
+| POST /v2/control/commands/{id}/cancel | owner, or same agent for pending authorized request; does not stop an already-started recording |
+| DELETE /v2/devices/{device}/pairing/{grant} | owner; invalidate control grant and outstanding commands, local recording remains under user's control |
+
+Proposed MCP tools request_recording / get_recording_status / request_pause / request_resume / request_finish are separate opt-in control tools; existing read tools remain read-only. request_recording returns awaiting local confirmation; request_finish returns pending until device acknowledgment. Agent connector support, device app-link / push and command acknowledgments must be verified with a synthetic session before real use; do not assume ChatGPT Dot has arbitrary mobile remote control.
+
+#### Agent-driven analysis on finish
+
+When owner says "Stop and analyse", create finish request only for exact active session and preserve user's per-meeting sharing policy. If no consented transfer/agent reader grant was enabled, stop locally and show a separate explicit "Share with [agent] and analyse" confirmation. The user can approve that after stop; provide local-only option. If transfer was enabled, process the sealed version automatically as defined above. Signal actual report-ready event to selected recipient, who fetches the report, selectively requests an authorized excerpt/photo if needed and returns grounded summary/action drafts to the owner. No push of full files through email or chat. Distinguish STOPPED_LOCAL, UPLOAD_QUEUED, RECEIVED, REPORT_READY and AGENT_ACKNOWLEDGED. If agent cannot wake on the configured provider, show report-ready in the app and a user-initiated retrieval path; do not claim automatic analysis occurred.
+
+#### Control-plane MVP acceptance
+
+- Android 26+ supported-device acceptance, with physical tests on current OS: locally confirm start from notification, screen lock/background for 15+ minutes, photo/note after app resume, no lost or duplicated media; explicit pause releases microphone and excludes break, no background auto-resume; stop from local controls or verified paired agent. Add Active apps Stop, permission revoke, calls, battery/storage and connection loss.
+- Agent asks Start, phone shows consent, deny/dismiss causes no mic use; duplicate/out-of-order/expired commands, wrong tenant/device/meeting/revision and revoked pairing rejected. Agent receives acknowledgment only after actual verified start; no upload before sealed consent. Disconnected agent/device shows stale state.
+- Agent asks Stop and Analyse, local phone seals exact session once; synthetic dual-media fixture arrives at chosen agent, no full audio retrieval by default and no unapproved data share. Agent returns evidence-linked draft, not external write. Test both successful automatic approved route and local-only path that requires explicit share.
+- Check native Google Play permission declaration for microphone foreground service and visible notification, accurate Data safety form, privacy policy, and demonstration of start/lock/pause/finish/agent request on the phone. Prepare early; first internal test when local recording/recovery verified. Production only after entire flow and required Play review/testing. [Foreground service declarations](https://support.google.com/googleplay/android-developer/answer/13392821) and [new personal account testing gate](https://support.google.com/googleplay/android-developer/answer/14151465).
+
 ## 10. Privacy, reliability and security requirements
 
 | Risk | Required control and verification |
 |---|---|
-| Unconsented/covert capture | Visible deliberate Start and OS microphone indicator + notification; consent receipt; mic off during break; no background auto-start; denial/force-stop tests. |
+| Unconsented/covert capture | Visible deliberate Start and OS microphone indicator + notification; consent receipt; mic off during break; locked/background continuation for previously started session; no remote/background auto-start; denial/force-stop tests. |
 | Local data exposure | App-private storage, disable backup for sensitive data unless designed encryption/export approved, device encryption + Android Keystore-wrapped encryption where supported; redacted local logs and thumbnails; clear explicit export/delete. |
 | Cross-tenant/agent access | Auth-derived identity and row/object scope, independent meeting grants, exact version, no guessable shared URLs, least-privilege services; independent negative scope tests. |
 | Lost/reused credentials | Owner-authorized connection and destination lock, scoped expiring credentials/rotation, Keystore/secret manager, no credentials in code/logs/notices, redirect restrictions. |
 | Malformed media & expensive work | Actual format verification and bounded decoder, size/duration/dimensions/part limits, streamed hashing, quota and backpressure, isolated workers. |
 | AI content injection/invalid claims | Treat OCR/transcript as untrusted, typed validated output and evidence-only citations; no tool actions or recipient changes; unknown fields null; human review before external write. |
 | Race: delete vs upload/worker/agent | Revoke immediately, fence publication, cancel/reconcile leases and object cleanup, prove audit and blocked reads. Clearly state remote copies cannot be recalled. |
-| Duplicate or replayed events | Signed/authenticated sender, event ID and receipt dedupe, no blind retries after unknown provider acceptance. |
+| Duplicate or replayed events/commands | Signed/authenticated sender, event ID and receipt dedupe, device pairing scope, exact session/revision and expiry, no blind retries after unknown provider acceptance. |
 | Accidental retention/cost | Explicit owner retention/cleanup configuration, stale upload-part lifecycle, per-tenant caps, cost/egress monitoring, local-only default, no secret/raw data in observability. |
 
 Hosted baseline: TLS, private object backend encrypted at rest, encrypted backups with documented restore/retention, private networks for metadata/worker where available, explicit policies on data jurisdiction, access auditing and backup expiry. End-to-end encryption with server AI processing requires a separate key/trust architecture; do not claim server cannot read data in this design. Keep operational events structured with IDs/status/bytes/durations only (no media/transcript/tokens), restrict admin rights, measure per-stage metrics. No telemetry by default unless consented. Metrics: device capture failures/recovery, upload retry/bytes, queue age, stage latency and failures, report/evidence validity, outbox receipts and deletion age; do not use content in labels.
@@ -409,7 +486,7 @@ Maintain small scoped PRs, codebase conventions and capability cards; each phase
 | C. Timeline & replay (A contract required; B UI integration) | Schema, segment anchors, CameraX/fallback timestamp, evidence linker, playback, transcript/photo viewer. Migrate imported v1 data with unknown-timing flags. | Two-segment fixture passes, correct audio seek/break, recovery and unknown-time behavior. |
 | D. Evidence-to-action (C schema stable) | Staged ASR/OCR/summary, validators, immutable report/drafts, UI evidence chips and review. Provider-agnostic, real model qualification via approved synthetic fixtures. | No unsupported decisions/owners/deadlines; measurable first-draft advantage; no external writes. |
 | E. Private hosted prep (A/C/D interfaces ready) | PostgreSQL migrations, private object storage adapter, resumable transfer, tenant grants, outbox, RBAC, quotas, retention and recovery. Local dev only until approval. | Exact-version isolation, backup/restore, capped transfer, secure endpoint and operator checks verified in approved environment. |
-| F. Agent handoff & pilot (D/E and user approval) | Verify selected Dot/other agent event and scoped report/media read, ID-only signal, draft return if explicitly approved. Walkthrough/dynamic demo, pilot consent and support plan. | Device -> stored media -> verified report -> actual wake/read and evidence-based draft; revoke/delete tested; acceptance metrics tracked. |
+| F. Agent handoff & pilot (D/E and user approval) | Implement paired device control from §9.1; verify actual start request/visible consent, background continuation, device stop acknowledgment, selected Dot/other agent event and scoped report/media read, ID-only signal, draft return if explicitly approved. Walkthrough/dynamic demo, pilot consent and support plan. | Device -> stored media -> verified report -> actual wake/read and evidence-based draft; revoke/delete tested; acceptance metrics tracked. |
 
 Do not block visual prototype on hosted service setup; use an isolated synthetic in-app demonstration with obvious Demo indicator. Do not enable a pilot just because UI PR merged. Review product scope and operational costs before hosted pilot; owner explicitly chooses provider, data location, retention, approved agent and any external-action integration. Keep merge and activation distinct.
 
@@ -419,9 +496,10 @@ Do not block visual prototype on hosted service setup; use an isolated synthetic
 2. **Agent-neutral handoff.** Retain API/MCP and ID-only events, no mandatory email media, no assumption of specific platform wake capability. Prove actual receiver.
 3. **Clock and evidence are first-class data.** Two clocks plus segment offsets, explicit break gaps; uncertain captures do not become exact facts.
 4. **Storage and costs.** Local prototype first; choose private object store + Postgres for hosted pilot only after region/cost/retention review. Establish duration/quota and backup deletion policy with owner; evaluate encryption key custody.
-5. **Photo privacy & vision.** Explicit capture only; remove location/EXIF from hosted derivatives unless needed and consented. Separate OCR/vision adapter, model/provider disclosures and actual quality.
-6. **Drafts, not autonomous external writes.** Owner can review and approve in selected workflow; destination capability/publish integration out of scope until separately authorized.
-7. **UX approval.** Dark concept shown in figure; verify touch reachability and real appearance including light/high-contrast options. Design direction not proof of actual implementation.
+5. **Mandatory background continuation; agent-mediated command.** Owner-authorized start requires local foreground confirmation; continuing a visible recording while locked/another app foregrounded is mandatory. Verify actual device status and paired agent control; never silently turn on mic. See §9.1.
+6. **Photo privacy & vision.** Explicit capture only; remove location/EXIF from hosted derivatives unless needed and consented. Separate OCR/vision adapter, model/provider disclosures and actual quality.
+7. **Drafts, not autonomous external writes.** Owner can review and approve in selected workflow; destination capability/publish integration out of scope until separately authorized.
+8. **UX approval.** Dark concept shown in figure; verify touch reachability and real appearance including light/high-contrast options. Design direction not proof of actual implementation.
 
 ## 14. Source references and wiki handoff
 
