@@ -1,0 +1,84 @@
+{
+  "model_revision": "6c07526ebfdfc71d12ed4ce6aaebe32774a2613a",
+  "model_bytes": 72316960,
+  "models": {
+    "encoder.int8.onnx": {
+      "sha256": "6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd",
+      "bytes": 70478964
+    },
+    "decoder.int8.onnx": {
+      "sha256": "feb03e7c8aa761593a9284a6fa1e91259be3702de75f630062256c1a59c5a906",
+      "bytes": 1049105
+    },
+    "joiner.int8.onnx": {
+      "sha256": "1d2c6d8e6dabc5eb52de52e95718e9bdfbffbfe7ead3808fb5ffd74e83bd9cae",
+      "bytes": 771805
+    },
+    "tokens.txt": {
+      "sha256": "e4ebb5e72a6aeef47437a55fa2308ebbedb7c51c557de7a89bf965c23ea9af4a",
+      "bytes": 17086
+    }
+  },
+  "fixtures": [
+    {
+      "name": "hebrew",
+      "path": "fixtures/hebrew.wav",
+      "sha256": "b92abc43cd82afbb9bb8a876690cfcfc0c1ddd1e3123ac3cf6b7876d1715a838",
+      "duration_s": 15.924375,
+      "reference": "דנה תבדוק את המסמך ביום שישי. לא לפרסם את השירות לפני יום שלישי. התקציב הוא ארבעים ושניים שקלים. מאיה תבדוק את הגיבוי ואת מסד הנתונים."
+    }
+  ],
+  "source_prior_apk": "825bbebe28cd1b07c3c2eb96533121afd19dfef881eb50aaa23e78521c4d5ba3",
+  "runtime_aar": {
+    "size": 58117176,
+    "sha256": "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc"
+  },
+  "x86_64": {
+    "libonnxruntime.so": {
+      "bytes": 25581120,
+      "sha256": "087e84297cad64acb823c3d901d6e0cc934e91add7cdb20da802cd1c0bea5c3e"
+    },
+    "libsherpa-onnx-jni.so": {
+      "bytes": 7548728,
+      "sha256": "cb12a3815a347ab7b2f36a9d2fcbd5f328ee2726af841903a699e3f855368b85"
+    }
+  },
+  "source_assets": {
+    "NOTICES.txt": {
+      "bytes": 2112,
+      "sha256": "e55c61f9697645c6ef94a1d78899a22fe392a9d1514a45ba0537b6c66b7a017d"
+    },
+    "fixtures/hebrew.wav": {
+      "bytes": 509624,
+      "sha256": "b92abc43cd82afbb9bb8a876690cfcfc0c1ddd1e3123ac3cf6b7876d1715a838"
+    },
+    "licenses/onnxruntime-MIT.txt": {
+      "bytes": 1073,
+      "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+    },
+    "licenses/onnxruntime-third-party.txt": {
+      "bytes": 325054,
+      "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2"
+    },
+    "licenses/zipformer-model-card.md": {
+      "bytes": 5003,
+      "sha256": "22682db4469f60a4da510fc6ee552696890f8dc8ef11c8b408df6f2813a8a9fa"
+    },
+    "licenses/sherpa-Apache-2.0.txt": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "licenses/CC-BY-4.0.txt": {
+      "bytes": 17023,
+      "sha256": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744"
+    },
+    "licenses/kotlin-Apache-2.0.txt": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "licenses/icefall-Apache-2.0.txt": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  }
+}

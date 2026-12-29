@@ -1,0 +1,27 @@
+# Inert outside .github/workflows. Separate exact authorization required.
+name: One-shot MeetMeKit native x86 Hebrew synthetic file lab
+on:
+  push:
+    branches: [codex/meetkit-hebrew-x86-qualification]
+    paths: ['.github/workflows/meetmekit-hebrew-x86-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-hebrew-x86-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-native-x86-hebrew-file:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-hebrew-x86-qualification' && github.event.before == '2b4269f27b5d93b57b8042cb26edc4533b1d42c2'
+    env:
+      MEETKIT_APPROVED_PARENT: 2b4269f27b5d93b57b8042cb26edc4533b1d42c2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Permissionless isolated synthetic Hebrew file runtime
+        shell: bash
+        run: bash experiments/android-file-asr-lab/ci-he-x86-once.sh
