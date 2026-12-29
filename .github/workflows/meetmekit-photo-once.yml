@@ -1,0 +1,28 @@
+# INERT TEMPLATE: keep outside .github/workflows until separately authorized.
+# Replace the exact approved prior commit only after final product safety review.
+name: One-shot MeetMeKit synthetic saved photo scope
+on:
+  push:
+    branches: [codex/meetmekit-photo-qualification]
+    paths: ['.github/workflows/meetmekit-photo-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-photo-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-product-no-mic:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-photo-qualification' && github.event.before == 'a1e5c410b9b85270c251d94de96f86d922089633'
+    env:
+      MEETKIT_APPROVED_PARENT: a1e5c410b9b85270c251d94de96f86d922089633
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Actual product isolated no-mic smoke
+        shell: bash
+        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh photo-only

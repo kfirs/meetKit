@@ -29,7 +29,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","SHELL_V2","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF")
+MEDIA_STEPS=("IMPORT","DIRECTORY","MANIFEST","MANIFEST_SCOPE","EXACT_FILES","LOCAL_BYTES","SHELL_V2","CREATE_DIR","COPY_AUDIO","COPY_PHOTO6","COPY_PHOTO8","COPY_MANIFEST","READ_AUDIO","READ_PHOTO6","READ_PHOTO8","READ_MANIFEST","LIST_REFRESH","MEDIA_RANGE","PLAY_PROGRESS","PAUSED_STABLE","PHOTO6_PROOF","PHOTO8_PROOF","POST_READ_AUDIO","POST_READ_PHOTO6","POST_READ_PHOTO8","POST_READ_MANIFEST")
 MEDIA_ERRORS=("PREDICATE","COMMAND","READ","PARSE","IMPORT","CONTRACT","SHELL_V2_UNAVAILABLE","PATH_SCOPE","WRITE_RECEIPT","READ_STDERR","SIZE_FORMAT","SIZE_MISMATCH","HASH_FORMAT","HASH_MISMATCH","BYTE_MISMATCH")
 
 class MediaTransferHold(Exception):pass
@@ -920,11 +920,12 @@ def main():
     scope=parser.add_mutually_exclusive_group()
     scope.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
     scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
+    scope.add_argument("--observe-photo-only",action="store_true",help="Independent synthetic saved-photo EXIF6/8 viewing only; no playback")
     scope.add_argument("--observe-media-only",action="store_true",help="Independent actual local-media journey; notes history not re-exercised")
     scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
-    require(not (args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(not (args.observe_history or args.observe_media_only or args.observe_photo_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -971,7 +972,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history or args.observe_media_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.observe_media_only or args.observe_photo_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1108,10 +1109,11 @@ def main():
             elif state!='HIDDEN':raise FieldHold('IME_UNKNOWN')
             if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
 
-    def observe_local_history(media_only=False):
+    def observe_local_history(media_only=False,photo_only=False):
         from dataclasses import asdict
         from product_usability_observer import observed_touch,app_semantic_node,box,Hold,OBSERVED_STAGES
-        from playback_snapshot import snapshot_fresh,SnapshotHold
+        if not photo_only:
+            from playback_snapshot import snapshot_fresh,SnapshotHold
         stages=[]
         phase="BEFORE";active_stage=None
         def command_failure(kind,exc):
@@ -1144,6 +1146,7 @@ def main():
         def observe(stage,rid,label,post,desc=False,seek=False):
             nonlocal phase,active_stage
             phase="BEFORE";active_stage=stage
+            require(not photo_only or stage in {"MEETINGS","MEDIA_OPEN","PHOTO6_OPEN","PHOTO6_CLOSE","PHOTO8_OPEN","PHOTO8_CLOSE"},"Photo-only stage scope")
             non_idle=stage in {"MEDIA_PLAY","MEDIA_PAUSE"}
             # The active playback dialog is non-scrolling. Its positive
             # snapshot has exact app-owned button identity/geometry; no idle
@@ -1212,33 +1215,34 @@ def main():
         med_desc="Open meeting: "+MEDIA_TITLE
         observe("MEDIA_OPEN","history_row",med_desc,lambda t:seen(t,"history_selected_heading",MEDIA_TITLE),True)
         with media_step("MEDIA_RANGE"):reveal("Evidence 1–3 of 3","contains")
-        audio_desc="Listen to local audio, Saved local audio, 2026-12-29T10:00:00Z"
-        def state(t,text):return seen(t,"playback_status",text)
-        def player_label(t):
-            rows=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('resource-id')==PACKAGE+':id/playback_time' and n.get('visible-to-user')!='false']
-            require(len(rows)==1,"Synthetic player time unavailable");label=rows[0].get('text','');player_time(label);return label
-        def ready(t):
-            if not state(t,"Ready or paused"):return False
-            try:player_label(t);return True
-            except AssertionError:return False
-        observe("MEDIA_AUDIO","audio_play",audio_desc,ready,True)
-        observe("MEDIA_PLAY","playback_play","Play",lambda t:state(t,"Playing"))
-        with media_step("PLAY_PROGRESS"):
-            first=player_label(playback_tree());started=time.monotonic();time.sleep(2.2);second=player_label(playback_tree());progress_proof(first,second,time.monotonic()-started)
-        print("PRODUCT_UI_MEDIA_PROOF:PLAY_PROGRESS",flush=True)
-        observe("MEDIA_PAUSE","playback_pause","Pause",ready)
-        with media_step("PAUSED_STABLE"):
-            first=player_label(playback_tree());started=time.monotonic();time.sleep(2.2);second=player_label(playback_tree());paused_proof(first,second,time.monotonic()-started)
-        print("PRODUCT_UI_MEDIA_PROOF:PAUSED_STABLE",flush=True)
-        def seek_done(t):
-            try:return ready(t) and seek_proof(second,player_label(t),18)
-            except AssertionError:return False
-        observe("MEDIA_SEEK","playback_seek","Playback position",seek_done,True,seek=True)
-        print("PRODUCT_UI_MEDIA_PROOF:SEEK_POSITION",flush=True)
         def detail(t):return seen(t,"history_selected_heading",MEDIA_TITLE) or seen(t,"history_back","Back to previous meetings")
-        observe("MEDIA_STOP","playback_stop","Stop",detail)
-        observe("MEDIA_AUDIO_REOPEN","audio_play",audio_desc,ready,True)
-        observe("MEDIA_CLOSE","playback_close","Close",detail)
+        if not photo_only:
+            audio_desc="Listen to local audio, Saved local audio, 2026-12-29T10:00:00Z"
+            def state(t,text):return seen(t,"playback_status",text)
+            def player_label(t):
+                rows=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('resource-id')==PACKAGE+':id/playback_time' and n.get('visible-to-user')!='false']
+                require(len(rows)==1,"Synthetic player time unavailable");label=rows[0].get('text','');player_time(label);return label
+            def ready(t):
+                if not state(t,"Ready or paused"):return False
+                try:player_label(t);return True
+                except AssertionError:return False
+            observe("MEDIA_AUDIO","audio_play",audio_desc,ready,True)
+            observe("MEDIA_PLAY","playback_play","Play",lambda t:state(t,"Playing"))
+            with media_step("PLAY_PROGRESS"):
+                first=player_label(playback_tree());started=time.monotonic();time.sleep(2.2);second=player_label(playback_tree());progress_proof(first,second,time.monotonic()-started)
+            print("PRODUCT_UI_MEDIA_PROOF:PLAY_PROGRESS",flush=True)
+            observe("MEDIA_PAUSE","playback_pause","Pause",ready)
+            with media_step("PAUSED_STABLE"):
+                first=player_label(playback_tree());started=time.monotonic();time.sleep(2.2);second=player_label(playback_tree());paused_proof(first,second,time.monotonic()-started)
+            print("PRODUCT_UI_MEDIA_PROOF:PAUSED_STABLE",flush=True)
+            def seek_done(t):
+                try:return ready(t) and seek_proof(second,player_label(t),18)
+                except AssertionError:return False
+            observe("MEDIA_SEEK","playback_seek","Playback position",seek_done,True,seek=True)
+            print("PRODUCT_UI_MEDIA_PROOF:SEEK_POSITION",flush=True)
+            observe("MEDIA_STOP","playback_stop","Stop",detail)
+            observe("MEDIA_AUDIO_REOPEN","audio_play",audio_desc,ready,True)
+            observe("MEDIA_CLOSE","playback_close","Close",detail)
         for orientation,stamp in ((6,"2026-12-29T10:00:08Z"),(8,"2026-12-29T10:00:16Z")):
             row_desc="View local photo, Saved local photo, "+stamp
             def photo_visible(t):return seen(t,"photo_image","Saved local photo",True)
@@ -1246,14 +1250,25 @@ def main():
             with media_step("PHOTO"+str(orientation)+"_PROOF"):
                 photo=app_semantic_node(tree(),"photo_image","Saved local photo",description=True);require(photo is not None,"Synthetic photo image missing")
                 bounds=box(photo.get('bounds',''));safe=source_safe(read("dumpsys","window","displays"),width,height);require(inside(bounds,safe),"Synthetic photo clipped")
-                png=shot();screenshot_hash(png,width,height);photo_orientation_oracle(png,bounds,orientation)
+                require(own(),"Photo window changed")
+                png=shot();screenshot_hash(png,width,height)
+                current=app_semantic_node(tree(),"photo_image","Saved local photo",description=True)
+                require(current is not None and box(current.get('bounds',''))==bounds and source_safe(read("dumpsys","window","displays"),width,height)==safe and own(),"Photo geometry changed")
+                photo_orientation_oracle(png,bounds,orientation)
+                boundary()
             print("PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),flush=True)
             observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
-        observe("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        if photo_only:
+            boundary()
+            for role,name,data,digest in prepared:
+                with media_step("POST_READ_"+role):readback_fixture(args.serial,role,name,data,digest)
+            boundary()
+        if not photo_only:
+            observe("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after observed history");boundary()
-        expected=tuple(x for x in OBSERVED_STAGES if x not in {"OPEN","NEXT","PREVIOUS","BACK","REOPEN","MEDIA_LIST"}) if media_only else OBSERVED_STAGES
+        expected=("MEETINGS","MEDIA_OPEN","PHOTO6_OPEN","PHOTO6_CLOSE","PHOTO8_OPEN","PHOTO8_CLOSE") if photo_only else tuple(x for x in OBSERVED_STAGES if x not in {"OPEN","NEXT","PREVIOUS","BACK","REOPEN","MEDIA_LIST"}) if media_only else OBSERVED_STAGES
         require(tuple(stages)==expected,"Incomplete observed stages")
-        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:"+("OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS"),flush=True)
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:"+("OBSERVED_PHOTO_ONLY_PASS" if photo_only else "OBSERVED_MEDIA_ONLY_PASS" if media_only else "OBSERVED_HISTORY_MEDIA_PASS"),flush=True)
 
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
@@ -1286,8 +1301,8 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
-        if args.observe_history or args.observe_media_only:
-            observe_local_history(media_only=args.observe_media_only);return
+        if args.observe_history or args.observe_media_only or args.observe_photo_only:
+            observe_local_history(media_only=args.observe_media_only or args.observe_photo_only,photo_only=args.observe_photo_only);return
         if args.settings_only:
             print("PRODUCT_UI_SCOPE:HISTORY_NOT_TESTED",flush=True)
         else:
