@@ -3,6 +3,8 @@
 Never installs, grants permissions, checks capture consent, authorizes upload,
 launches camera or accesses real data. No recording qualification is implied.
 """
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -369,11 +371,28 @@ def history_detail_step(step):
     else:print('PRODUCT_UI_HISTORY:'+step+':PASS',flush=True)
 
 
-def fixture_note_label(number):
+def fixture_locale_and_timezone(config, locale, zone):
+    # A fresh emulator must prove its effective en-US locale; don't invent a
+    # localized expected string from observed UI text.
+    require(re.search(r"(?:^|[- ])(?:en-rUS|b\+en\+US)(?:[- ]|$)",config) is not None,
+            "Unsupported fixture locale")
+    require(locale.strip() in {"", "en-US", "en_US"}, "Unsupported fixture locale")
+    zone=zone.strip()
+    require(bool(zone) and re.fullmatch(r"[A-Za-z0-9_+./-]{1,80}",zone) is not None,"Fixture timezone unavailable")
+    try:ZoneInfo(zone)
+    except Exception:raise AssertionError("Unsupported fixture timezone")
+    return zone
+
+
+def fixture_note_label(number, zone="UTC"):
     require(number in {1,12},'Unexpected note fixture index')
-    # LegacySelectedMeeting.date() returns Instant.toString(); the native label
-    # combines exact saved-note metadata and the exact synthetic note text.
-    return 'Saved note · 2026-12-29T10:00:00Z\nSynthetic note '+str(number)
+    item=fixture()["items"][number-1]
+    require(item["kind"]=="note" and item["text"]=="Synthetic note "+str(number),"Fixture provenance mismatch")
+    value=datetime.fromisoformat(item["captured_at"].replace("Z","+00:00")).astimezone(ZoneInfo(zone))
+    # Deliberately independent of Android display text (fixed en-US pattern).
+    months=("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")
+    local=f"{months[value.month-1]} {value.day}, {value.year}, {value.hour%12 or 12}:{value.minute:02d} {'AM' if value.hour<12 else 'PM'}"
+    return "Saved note · "+local+"\n"+item["text"]
 
 
 def selected_fixture_ready(tree,width,height):
@@ -800,8 +819,12 @@ def main():
     parser.add_argument("--emulator-pid",type=int,required=True)
     parser.add_argument("--netns",required=True)
     parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
-    parser.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
+    scope=parser.add_mutually_exclusive_group()
+    scope.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
+    scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
+    parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
+    require(not args.observe_history or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
         with args.apk.open("rb") as apk_file:
@@ -815,7 +838,7 @@ def main():
     def permissions():
         return ui_denied_permissions(lambda:subprocess.check_output(["adb","-s",args.serial,"shell","dumpsys","package",PACKAGE],text=True,stderr=subprocess.PIPE,timeout=4))
 
-    def offline(stage):
+    def offline(stage,emit=True):
         try:
             classification,radio=verify_ui_external_boundary(
                 lambda:verify_ui_host_boundary(args.emulator_pid,args.netns,"MeetMeKitUI",args.serial,Path(os.environ["ANDROID_HOME"])),
@@ -823,7 +846,7 @@ def main():
                 lambda *cmd:subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,timeout=4,stderr=subprocess.PIPE).strip())
         except HostBoundaryHold as exc:
             print("HOST_BOUNDARY_HOLD:"+exc.code,flush=True);raise
-        print("OFFLINE verified:",stage,classification,radio)
+        if emit:print("OFFLINE verified:",stage,classification,radio)
 
     with ui_preflight_step("HOST_BOUNDARY"):
         require(sh("getprop","ro.kernel.qemu")=="1","Not an emulator")
@@ -847,6 +870,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
+        if args.observe_history:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -983,6 +1007,110 @@ def main():
             elif state!='HIDDEN':raise FieldHold('IME_UNKNOWN')
             if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
 
+    def observe_local_history():
+        from dataclasses import asdict
+        from product_usability_observer import observed_touch,app_semantic_node,box,Hold,OBSERVED_STAGES
+        stages=[]
+        def read(*cmd):return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=5).strip()
+        def own():return settings_window_evidence(read("dumpsys","window"))==OWN_SETTINGS_WINDOW
+        def tree():
+            require(own(),"Observed window not owned");result=raw_tree(read);require(own(),"Observed window changed");return result
+        def boundary():
+            offline("observed touch",emit=False)
+            require(permissions()==initial,"Permission state changed")
+            require("ServiceRecord{" not in read("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
+        def shot():return subprocess.check_output(["adb","-s",args.serial,"exec-out","screencap","-p"],stderr=subprocess.PIPE,timeout=5)
+        def seen(root,rid,text,desc=False):return app_semantic_node(root,rid,text,description=desc) is not None
+        def observe(stage,rid,label,post,desc=False,seek=False):
+            # Existing bounded scroll only positions the exact known label;
+            # the final actual action always uses stable resource identity.
+            reveal(label,action=True)
+            def target(root):
+                n=app_semantic_node(root,rid,label,action=True,description=desc)
+                return (box(n.get('bounds','')),(rid,label)) if n is not None else None
+            try:
+                item=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:read("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:read("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary,seek=seek)
+            except Hold as exc:
+                print("PRODUCT_UI_OBSERVED_HOLD:"+stage+":"+str(exc),flush=True);raise
+            stages.append(stage);print("PRODUCT_UI_OBSERVATION:"+json.dumps(asdict(item),separators=(',',':')),flush=True);print("PRODUCT_UI_OBSERVED:"+stage+":PASS",flush=True)
+        advance("HISTORY_EMPTY")
+        observe("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
+        advance("FIXTURE");offline("before synthetic fixture")
+        folder="files/meetings/"+FIXTURE_ID
+        sh("run-as",PACKAGE,"mkdir",folder)
+        subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/meeting.json'"],input=json.dumps(fixture()).encode(),check=True,timeout=15)
+        tap("Refresh local meetings");reveal("Synthetic prior meeting")
+        advance("HISTORY_DETAIL")
+        title="Synthetic prior meeting";description="Open meeting: "+title
+        observe("OPEN","history_row",description,lambda t:seen(t,"history_selected_heading",title),True)
+        fixture_zone=fixture_locale_and_timezone(sh("am","get-config"),sh("getprop","persist.sys.locale"),sh("getprop","persist.sys.timezone"))
+        reveal("Evidence 1–10 of 12","contains");reveal(fixture_note_label(1,fixture_zone),"normalized")
+        observe("NEXT","history_evidence_next","Next evidence page",lambda t:seen(t,"history_evidence_range","Evidence 11–12 of 12"))
+        reveal(fixture_note_label(12,fixture_zone),"normalized")
+        observe("PREVIOUS","history_evidence_prev","Previous evidence page",lambda t:seen(t,"history_evidence_range","Evidence 1–10 of 12"))
+        observe("BACK","history_back","Back to previous meetings",lambda t:seen(t,"history_row",description,True))
+        observe("REOPEN","history_row",description,lambda t:seen(t,"history_selected_heading",title),True)
+        from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID,player_time,progress_proof,paused_proof,seek_proof,photo_orientation_oracle
+        from product_usability_observer import source_safe,inside,screenshot_hash
+        # A novel, exact second finished fixture directory. Copy only fixed
+        # synthetic IDs/manifest, never inspect or overwrite existing meetings.
+        media=args.synthetic_media_fixture
+        require(media.name=="media-fixture" and media.is_dir() and not media.is_symlink(),"Synthetic fixture directory")
+        manifest_file=media/"meeting.json";require(manifest_file.is_file() and not manifest_file.is_symlink() and manifest_file.stat().st_size<=8192,"Synthetic fixture manifest")
+        media_manifest=json.loads(manifest_file.read_text());require(media_manifest.get("meeting_id")==MEETING_ID and media_manifest.get("title")==MEDIA_TITLE and media_manifest.get("state")=="finished" and media_manifest.get("automatic_upload") is False and media_manifest.get("endpoint")==media_manifest.get("token_key")=="" and media_manifest.get("delivery")=="local","Synthetic fixture scope")
+        expected_names={AUDIO_ID+".m4a",PHOTO6_ID+".jpg",PHOTO8_ID+".jpg"};items=media_manifest.get("items",[])
+        require(len(items)==3 and {i.get("filename") for i in items}==expected_names and {x.name for x in media.iterdir()}==expected_names|{"meeting.json"},"Synthetic fixture exact files")
+        folder="files/meetings/"+MEETING_ID;sh("run-as",PACKAGE,"mkdir",folder)
+        for item in items+[{'filename':'meeting.json','sha256':hashlib.sha256(manifest_file.read_bytes()).hexdigest(),'size_bytes':manifest_file.stat().st_size}]:
+            name=item['filename'];src=media/name;require(src.is_file() and not src.is_symlink() and 0<src.stat().st_size<=2*1024*1024,"Synthetic fixture file scope")
+            data=src.read_bytes();digest=hashlib.sha256(data).hexdigest();require(digest==item['sha256'] and len(data)==item['size_bytes'],"Synthetic fixture hash")
+            subprocess.run(["adb","-s",args.serial,"exec-in",f"run-as {PACKAGE} sh -c 'cat > {folder}/{name}'"],input=data,check=True,timeout=15)
+            require(sh("run-as",PACKAGE,"sha256sum",folder+"/"+name).split()[0]==digest,"Synthetic fixture copy hash")
+        # Return through real Back, then explicitly refresh the exact private list.
+        observe("MEDIA_LIST","history_back","Back to previous meetings",lambda t:seen(t,"history_row",description,True))
+        tap("Refresh local meetings");reveal(MEDIA_TITLE)
+        med_desc="Open meeting: "+MEDIA_TITLE
+        observe("MEDIA_OPEN","history_row",med_desc,lambda t:seen(t,"history_selected_heading",MEDIA_TITLE),True)
+        reveal("Evidence 1–3 of 3","contains")
+        audio_desc="Listen to local audio, Saved local audio, 2026-12-29T10:00:00Z"
+        def state(t,text):return seen(t,"playback_status",text)
+        def player_label(t):
+            rows=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('resource-id')==PACKAGE+':id/playback_time' and n.get('visible-to-user')!='false']
+            require(len(rows)==1,"Synthetic player time unavailable");label=rows[0].get('text','');player_time(label);return label
+        def ready(t):
+            if not state(t,"Ready or paused"):return False
+            try:player_label(t);return True
+            except AssertionError:return False
+        observe("MEDIA_AUDIO","audio_play",audio_desc,ready,True)
+        observe("MEDIA_PLAY","playback_play","Play",lambda t:state(t,"Playing"))
+        first=player_label(tree());started=time.monotonic();time.sleep(2.2);second=player_label(tree());progress_proof(first,second,time.monotonic()-started)
+        print("PRODUCT_UI_MEDIA_PROOF:PLAY_PROGRESS",flush=True)
+        observe("MEDIA_PAUSE","playback_pause","Pause",ready)
+        first=player_label(tree());started=time.monotonic();time.sleep(2.2);second=player_label(tree());paused_proof(first,second,time.monotonic()-started)
+        print("PRODUCT_UI_MEDIA_PROOF:PAUSED_STABLE",flush=True)
+        def seek_done(t):
+            try:return ready(t) and seek_proof(second,player_label(t),18)
+            except AssertionError:return False
+        observe("MEDIA_SEEK","playback_seek","Playback position",seek_done,True,seek=True)
+        print("PRODUCT_UI_MEDIA_PROOF:SEEK_POSITION",flush=True)
+        def detail(t):return seen(t,"history_selected_heading",MEDIA_TITLE) or seen(t,"history_back","Back to previous meetings")
+        observe("MEDIA_STOP","playback_stop","Stop",detail)
+        observe("MEDIA_AUDIO_REOPEN","audio_play",audio_desc,ready,True)
+        observe("MEDIA_CLOSE","playback_close","Close",detail)
+        for orientation,stamp in ((6,"2026-12-29T10:00:08Z"),(8,"2026-12-29T10:00:16Z")):
+            row_desc="View local photo, Saved local photo, "+stamp
+            def photo_visible(t):return seen(t,"photo_image","Saved local photo",True)
+            observe("PHOTO"+str(orientation)+"_OPEN","photo_view",row_desc,photo_visible,True)
+            photo=app_semantic_node(tree(),"photo_image","Saved local photo",description=True);require(photo is not None,"Synthetic photo image missing")
+            bounds=box(photo.get('bounds',''));safe=source_safe(read("dumpsys","window","displays"),width,height);require(inside(bounds,safe),"Synthetic photo clipped")
+            png=shot();screenshot_hash(png,width,height);photo_orientation_oracle(png,bounds,orientation)
+            print("PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),flush=True)
+            observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
+        observe("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        advance("FINAL");offline("after observed history");boundary()
+        require(tuple(stages)==OBSERVED_STAGES,"Incomplete observed stages")
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:OBSERVED_HISTORY_MEDIA_PASS",flush=True)
+
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
         require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
@@ -1000,6 +1128,8 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
+        if args.observe_history:
+            observe_local_history();return
         if args.settings_only:
             print("PRODUCT_UI_SCOPE:HISTORY_NOT_TESTED",flush=True)
         else:
@@ -1013,13 +1143,14 @@ def main():
                            input=json.dumps(fixture()).encode(),check=True,timeout=15)
             tap("Refresh local meetings");reveal("Synthetic prior meeting")
             advance("HISTORY_DETAIL")
+            fixture_zone=fixture_locale_and_timezone(sh("am","get-config"),sh("getprop","persist.sys.locale"),sh("getprop","persist.sys.timezone"))
             with history_detail_step("OPEN"):tap("Open meeting: Synthetic prior meeting")
             with history_detail_step("READY"):wait_selected_fixture()
             with history_detail_step("PAGE_ONE"):reveal("Evidence 1–10 of 12","contains")
-            with history_detail_step("NOTE_ONE"):reveal(fixture_note_label(1),"normalized")
+            with history_detail_step("NOTE_ONE"):reveal(fixture_note_label(1,fixture_zone),"normalized")
             with history_detail_step("NEXT_PAGE"):
                 tap("Next evidence page");reveal("Evidence 11–12 of 12","contains")
-            with history_detail_step("NOTE_TWELVE"):reveal(fixture_note_label(12),"normalized")
+            with history_detail_step("NOTE_TWELVE"):reveal(fixture_note_label(12,fixture_zone),"normalized")
             with history_detail_step("PREVIOUS_PAGE"):
                 tap("Previous evidence page");reveal("Evidence 1–10 of 12","contains")
             with history_detail_step("REFRESH"):

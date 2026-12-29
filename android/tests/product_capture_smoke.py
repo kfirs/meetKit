@@ -6,6 +6,7 @@ no host microphone/camera and explicit host-only egress confinement. No raw data
 The wrapper owns emulator startup/teardown; this script never starts an emulator.
 """
 import argparse
+from datetime import datetime
 import hashlib
 import importlib.util
 import json
@@ -1076,8 +1077,22 @@ def main():
         assert_offline();second_start=tap("Resume recording");wait_status("Microphone recording");assert_op(True);notice(True);second_active=time.monotonic();stage_pass()
         time.sleep(10)
         stage_begin("FINISH");assert_op(True);second_last=time.monotonic();tap("Finish meeting")
+        # A visible exact native receipt, not just backend sealing. A fast save
+        # can reach the terminal local message before the first UI dump.
+        from product_usability_observer import app_semantic_node
+        def finish_receipt(terminal=False):
+            choices=("Meeting saved locally. Open Meetings to review.",) if terminal else ("Finish requested. Saving may take a moment. Check microphone status.","Meeting saved locally. Open Meetings to review.")
+            deadline=time.monotonic()+15
+            for _ in range(5):
+                tree=dump();require(note_own_window(sh("dumpsys","window",timeout=5)),"FINISH_RECEIPT_WINDOW")
+                if any(app_semantic_node(tree,"finish_saved_receipt",text) is not None for text in choices):return
+                if time.monotonic()>deadline:break
+                time.sleep(.3)
+            raise Hold("FINISH_RECEIPT_NOT_VISIBLE")
+        finish_receipt();print("PRODUCT_CAPTURE_FINISH_UI:REQUEST_OR_SAVED_PASS",flush=True)
         second_release=wait_op(False);wait_status("Microphone not observed")
-        wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=include_notes),op,startup_notice);stage_pass()
+        wait_finished_notification(lambda:verify_manifest(manifest(meeting),meeting,"finished",2,include_notes=include_notes),op,startup_notice)
+        finish_receipt(True);print("PRODUCT_CAPTURE_FINISH_UI:SAVED_PASS",flush=True);stage_pass()
         stage_begin("SEALED")
         stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2,include_notes=include_notes)
         assert_offline();stage_pass()
@@ -1096,7 +1111,18 @@ def main():
         def history():
             tap("Meetings");tap("Open meeting: "+TITLE)
             selected=find("Finished local record",first_line=True)
-            require("Stored locally" in selected.get("text","").splitlines(),"HISTORY_LOCAL")
+            lines=selected.get("text","").splitlines()
+            require("Stored locally" in lines,"HISTORY_LOCAL")
+            started=[x for x in lines if x.startswith("Started: ")]
+            finished=[x for x in lines if x.startswith("Finished: ")]
+            require(len(started)==len(finished)==1 and all("Time not verified" not in x and not x.endswith("Z") for x in started+finished),"HISTORY_LOCAL_TIME")
+            elapsed=[x for x in lines if x.startswith("Elapsed: ")]
+            require(len(elapsed)==1,"HISTORY_ELAPSED")
+            m=re.fullmatch(r"Elapsed: (?:(\d+)h )?(?:(\d+)m )?(\d+)s \(includes breaks\)",elapsed[0])
+            require(m is not None,"HISTORY_ELAPSED")
+            expected=(datetime.fromisoformat(stored["ended_at"].replace("Z","+00:00"))-datetime.fromisoformat(stored["started_at"].replace("Z","+00:00"))).total_seconds()
+            actual=int(m.group(1) or 0)*3600+int(m.group(2) or 0)*60+int(m.group(3))
+            require(expected>=0 and abs(actual-expected)<=1.001,"HISTORY_ELAPSED")
             find("Evidence 1–4 of 4" if include_notes else "Evidence 1–2 of 2")
             # Verify original evidence labels through per-page displayed text; no playback/export.
             seen_audio=set();seen_text=set()

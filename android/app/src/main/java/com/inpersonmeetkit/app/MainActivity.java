@@ -9,6 +9,8 @@ import android.graphics.Rect;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.*;
@@ -28,13 +30,14 @@ public class MainActivity extends Activity {
     private static final ExecutorService RECONCILE=Executors.newSingleThreadExecutor();
     private static final AtomicBoolean operation=new AtomicBoolean();
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private LinearLayout layout,root,capturePanel,meetingsPanel,agentsPanel,historyRows;private TextView status,recent;
+    private LinearLayout layout,root,capturePanel,meetingsPanel,agentsPanel,historyRows,setupPanel,captureActions,navigation;private TextView status,recent,finishFeedbackView,captureIndicator;
     private final HistoryFocusEpoch historyFocus=new HistoryFocusEpoch();
     private ScrollView scroll;private Button captureNav,meetingsNav,agentsNav;private int tab=0;private String historySignature="";
     private static final int BG=0xff0f0e15, SURFACE=0xff252230, INK=0xfff8f1ea, MUTED=0xffd7cedf, AMBER=0xffffa24e;
     private EditText title,endpoint,token,note;private CheckBox consent,share;private Button start,pause,photo,mark,saveNote,finish,saveConfig,retry,history,review,resolvePhoto;
     private String pendingMeeting,pendingPhoto,exportMeeting;
     private LegacyStartGesture startGesture;private LegacyStartGesture.Tap pendingStartTap;private boolean captureForeground;
+    private String finishRequestId="",finishFeedback="";private long finishRequestAt;private boolean finishAwaiting,finishTerminal,finishFeedbackHiddenForStart;
     private boolean visible,refreshing;private String activeId="",activeState="",activePhotoId="";private long lastCommand=0;
     private LinearLayout meetingList,selectedPanel,selectedRows;private TextView selectedHeading,selectedStatus,selectedRange;
     private Button selectedPrev,selectedNext,selectedRefresh,selectedExport;
@@ -49,19 +52,35 @@ public class MainActivity extends Activity {
     private Spinner agentChoice,languageChoice;private boolean bindingPreferences;
     private static final AtomicBoolean playbackActive=new AtomicBoolean();
     private static final AtomicInteger playbackGeneration=new AtomicInteger();private static MediaPlayer player; // playback worker only
+    private LocalPlaybackSession localPlayback; // main thread only
 
     @Override public void onCreate(Bundle b){super.onCreate(b);
-        if(b!=null){pendingMeeting=b.getString("pendingMeeting");pendingPhoto=b.getString("pendingPhoto");exportMeeting=b.getString("exportMeeting");}
+        if(b!=null){pendingMeeting=b.getString("pendingMeeting");pendingPhoto=b.getString("pendingPhoto");exportMeeting=b.getString("exportMeeting");finishRequestId=b.getString("finishRequestId","");finishRequestAt=b.getLong("finishRequestAt");finishFeedback=b.getString("finishFeedback","");finishAwaiting=b.getBoolean("finishAwaiting");finishTerminal=b.getBoolean("finishTerminal");finishFeedbackHiddenForStart=b.getBoolean("finishFeedbackHiddenForStart");}
         scroll=new ScrollView(this);scroll.setFillViewport(true);
-        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(20),dp(16),dp(24));root.setBackgroundColor(BG);root.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);scroll.addView(root);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(10),dp(16),dp(16));root.setBackgroundColor(BG);root.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);scroll.addView(root);
         LinearLayout shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);shell.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);
-        layout=shell;pause=button("Pause microphone",this::toggle);pause.setVisibility(View.GONE);
-        shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));setContentView(shell);
-        layout=root;TextView header=heading("MeetMeKit");header.setTextSize(26);label("Your private meeting record");
+        layout=shell;captureIndicator=label("Mic status: checking");captureIndicator.setTextSize(14);captureIndicator.setTextColor(AMBER);captureIndicator.setGravity(android.view.Gravity.CENTER);captureIndicator.setPadding(dp(8),dp(4),dp(8),dp(4));captureIndicator.setVisibility(View.GONE);identify(captureIndicator,"capture_indicator");pause=button("Pause microphone",this::toggle);pause.setVisibility(View.GONE);
+        finish=button("Finish meeting",this::finishMeeting);primary(finish);finish.setVisibility(View.GONE);
+        finishFeedbackView=label("");finishFeedbackView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);showFinishFeedback(finishFeedback);
+        shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
+        navigation=new LinearLayout(this);navigation.setOrientation(LinearLayout.HORIZONTAL);navigation.setPadding(dp(8),dp(6),dp(8),dp(6));navigation.setBackgroundColor(SURFACE);shell.addView(navigation,new LinearLayout.LayoutParams(-1,-2));setContentView(shell);
+        // targetSDK35 edge-to-edge: keep the persistent controls and scroll viewport
+        // inside system bars/cutout, including the visible IME when editing notes.
+        if(Build.VERSION.SDK_INT>=35){
+            getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            shell.setOnApplyWindowInsetsListener((view,insets)->{
+                android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                view.setPadding(safe.left,safe.top,safe.right,safe.bottom);return insets;
+            });
+            shell.requestApplyInsets();
+        }
+        layout=root;LinearLayout brand=new LinearLayout(this);brand.setGravity(android.view.Gravity.CENTER_VERTICAL);brand.setOrientation(LinearLayout.HORIZONTAL);root.addView(brand,new LinearLayout.LayoutParams(-1,-2));
+        ImageView logo=new ImageView(this);int logoId=getResources().getIdentifier("meetmekit_launcher","drawable",getPackageName());if(logoId!=0)logo.setImageResource(logoId);logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);brand.addView(logo,new LinearLayout.LayoutParams(dp(52),dp(52)));layout=brand;TextView header=heading("MeetMeKit");header.setTextSize(26);layout=root;
+        layout=navigation;captureNav=navButton("Capture",()->showTab(0,true));meetingsNav=navButton("Meetings",()->showTab(1,true));agentsNav=navButton("Settings · Agents",()->showTab(2,true));layout=root;
+        capturePanel=panel();layout=capturePanel;
         status=label("Checking local capture…");status.setTextSize(18);status.setPadding(dp(12),dp(16),dp(12),dp(16));status.setBackground(card(SURFACE,0xff64566d));status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        captureNav=button("Capture",()->showTab(0,true));meetingsNav=button("Meetings",()->showTab(1,true));agentsNav=button("Settings · Agents",()->showTab(2,true));
-        capturePanel=panel();layout=capturePanel;heading("Living meeting");label("Start only with everyone's consent. The microphone state above is based on the recorder, not an animation.");
-        label(Build.VERSION.SDK_INT<29?"Verified recording requires Android 10 or later. Existing local records remain accessible.":"Continuous segments are limited to 60 minutes or 64 MB. Pause and resume for longer meetings. An interrupted segment stays local for review.");
+        heading("Living meeting");setupPanel=section();layout=setupPanel;label("Start only with everyone’s consent.");
+        label(Build.VERSION.SDK_INT<29?"Recording requires Android 10 or later.":"Pause for breaks. Segments are limited to 60 minutes or 64 MB.");
         preferenceSummary=label("");title=field("Meeting title (optional)",false);title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(240)});consent=new CheckBox(this);consent.setText("Everyone agrees to recording and photos");styleCheck(consent);layout.addView(consent);
         uploadDestination=label("No verified private server. This meeting stays local.");
         uploadDestination.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -70,27 +89,28 @@ public class MainActivity extends Activity {
             consentedOrigin=checked&&uploadVerified?verifiedOrigin:"";consentedKey=checked&&uploadVerified?verifiedKey:"";
             if(checked&&!uploadVerified)share.setChecked(false);
         });
-        start=button("Start meeting",this::startMeeting);start.setBackgroundTintList(android.content.res.ColorStateList.valueOf(AMBER));start.setTextColor(BG);
+        start=button("Start meeting",this::startMeeting);primary(start);
+        layout=capturePanel;captureActions=section();layout=captureActions;heading("Meeting moments");label("Capture a photo, mark a moment or add a note while recording.");
         photo=button("Take photo",this::camera);mark=button("Mark important moment",()->add("highlight","Important moment"));
         note=field("Quick note",false);note.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});saveNote=button("Save note",()->{String value=note.getText().toString().trim();if(!value.isEmpty())add("note",value);});
-        finish=button("Finish meeting",this::finishMeeting);review=button("Review interrupted local media",()->reviewMeeting(activeId,true));
+        layout=captureActions;review=button("Review interrupted local media",()->reviewMeeting(activeId,true));
         resolvePhoto=button("Resolve pending photo locally",this::resolvePendingPhoto);
-        meetingsPanel=panel();meetingList=new LinearLayout(this);meetingList.setOrientation(LinearLayout.VERTICAL);meetingsPanel.addView(meetingList);layout=meetingList;heading("Previous meetings");recent=label("Open this tab to load your local meeting records.");historyRows=new LinearLayout(this);historyRows.setOrientation(LinearLayout.VERTICAL);layout.addView(historyRows);
+        meetingsPanel=panel();meetingList=new LinearLayout(this);meetingList.setOrientation(LinearLayout.VERTICAL);meetingsPanel.addView(meetingList);layout=meetingList;heading("Previous meetings");recent=label("Loading your local meetings…");recent.setTextColor(MUTED);historyRows=new LinearLayout(this);historyRows.setOrientation(LinearLayout.VERTICAL);layout.addView(historyRows);
         previousPage=button("Previous page",()->changeHistoryPage(-1));nextPage=button("Next page",()->changeHistoryPage(1));
         previousPage.setEnabled(false);nextPage.setEnabled(false);
         history=button("Refresh local meetings",this::requestHistory);
-        label("Saved local meetings only. Connected owner history and agent insights are not available yet. No sample records are shown here.");
+        label("Saved on this device. Agent insights are not available yet.").setTextColor(MUTED);
         selectedPanel=new LinearLayout(this);selectedPanel.setOrientation(LinearLayout.VERTICAL);meetingsPanel.addView(selectedPanel);selectedPanel.setVisibility(View.GONE);layout=selectedPanel;
-        button("Back to previous meetings",this::closeSelectedMeeting);
+        identify(button("Back to previous meetings",this::closeSelectedMeeting),"history_back");
         selectedHeading=heading("Selected meeting");selectedStatus=label("");selectedStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         selectedRefresh=button("Refresh selected meeting",()->loadSelectedMeeting(selectedMeeting,false));
-        heading("Original evidence");label("Saved labels are from local metadata; media bytes are not verified by this screen.");selectedRange=label("");selectedRange.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);selectedRows=new LinearLayout(this);selectedRows.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(selectedRows);
+        heading("Original evidence");label("Saved notes, photos and audio. Labels do not verify media bytes; open an item to review it.").setTextColor(MUTED);selectedRange=label("");selectedRange.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);selectedRows=new LinearLayout(this);selectedRows.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(selectedRows);
         selectedPrev=button("Previous evidence page",()->changeEvidencePage(-1));selectedNext=button("Next evidence page",()->changeEvidencePage(1));
         selectedExport=button("Export local ZIP",()->{if(selectedDetail!=null&&currentSelection(selectedDetail.id,selectionGeneration)&&!operation.get())export(selectedMeeting);});
         heading("Transcript");label("Unavailable — no verified transcript for this legacy record.");
-        heading("Agent review");label("No verified returned insights, actions or agent conversation for this legacy record.");
-        Button send=button("Send to agent",()->{});send.setEnabled(false);
-        agentsPanel=panel();layout=agentsPanel;heading("Agents");label("No verified agent connection is available here yet. A private upload server is separate from agent delivery. Opening Settings sends nothing to an agent.");
+        heading("Agent review");label("Not connected yet. Your meeting stays local unless you explicitly approved upload.").setTextColor(MUTED);
+        Button send=button("Send to agent",()->{});identify(send,"agent_unavailable");send.setEnabled(false);
+        agentsPanel=panel();layout=agentsPanel;heading("Settings");label("No verified agent connection is available here yet. These preferences stay on this device.").setTextColor(MUTED);layout=section();heading("Agents");
         heading("Review destination preference");
         label("These are local display names only, not connected accounts. Leave No default selected for local-only meetings. Choosing a name does not authorize sharing.");
         agentName=field("Add agent display name",false);agentName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ProductPreferences.MAX_NAME)});
@@ -106,7 +126,7 @@ public class MainActivity extends Activity {
             public void onItemSelected(AdapterView<?> parent,View view,int position,long id){if(!bindingPreferences)updatePreferenceHelp();}
             public void onNothingSelected(AdapterView<?> parent){}
         };agentChoice.setOnItemSelectedListener(preferenceListener);languageChoice.setOnItemSelectedListener(preferenceListener);
-        heading("Private server (existing upload path)");
+        layout=agentsPanel;layout=section();heading("Private server (existing upload path)");label("Upload is separate from agent delivery. You choose it for each meeting.").setTextColor(MUTED);
         endpoint=field("HTTPS server origin (optional)",false);token=field("Writer token (never displayed or sent except to this server)",true);token.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
         endpoint.setText(getSharedPreferences("upload-config",0).getString("origin",""));
         android.text.TextWatcher edits=new android.text.TextWatcher(){
@@ -115,20 +135,22 @@ public class MainActivity extends Activity {
             public void afterTextChanged(android.text.Editable e){}
         };endpoint.addTextChangedListener(edits);token.addTextChangedListener(edits);
         saveConfig=button("Save private server setup",this::saveConfig);retry=button("Retry approved deliveries",this::retryDeliveries);
+        identify(pause,"capture_pause");identify(finish,"capture_finish");identify(finishFeedbackView,"finish_saved_receipt");identify(status,"capture_status");identify(start,"capture_start");identify(photo,"capture_photo");identify(mark,"capture_mark");identify(note,"capture_note");identify(saveNote,"capture_save_note");identify(title,"capture_title");identify(consent,"capture_consent");identify(share,"capture_upload_consent");identify(captureNav,"nav_capture");identify(meetingsNav,"nav_meetings");identify(agentsNav,"nav_settings");identify(history,"history_refresh");identify(recent,"history_list_state");identify(selectedRefresh,"history_selected_refresh");identify(previousPage,"history_prev");identify(nextPage,"history_next");identify(selectedHeading,"history_selected_heading");identify(selectedRange,"history_evidence_range");identify(selectedPrev,"history_evidence_prev");identify(selectedNext,"history_evidence_next");identify(agentName,"settings_agent_name");identify(languageChoice,"settings_language");identify(agentChoice,"settings_agent_choice");identify(savePreferences,"settings_save_preferences");identify(endpoint,"settings_origin");identify(token,"settings_token");identify(saveConfig,"settings_save_server");identify(selectedExport,"history_export");
         layout=root;showTab(0,false);
         controls(false,false,"",false);
     }
     @Override protected void onStart(){super.onStart();visible=true;verifiedOrigin="";verifiedKey="";invalidateUploadConsent();handler.post(tick);RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
     @Override protected void onResume(){super.onResume();captureForeground=true;}
     @Override protected void onPause(){captureForeground=false;if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();super.onPause();}
-    @Override protected void onStop(){super.onStop();visible=false;historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopPlayback();}
-    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putString("exportMeeting",exportMeeting);}
+    @Override protected void onStop(){super.onStop();visible=false;historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}
+    @Override protected void onDestroy(){stopSelectedMedia();super.onDestroy();}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putString("exportMeeting",exportMeeting);b.putString("finishRequestId",finishRequestId);b.putLong("finishRequestAt",finishRequestAt);b.putString("finishFeedback",finishFeedback);b.putBoolean("finishAwaiting",finishAwaiting);b.putBoolean("finishTerminal",finishTerminal);b.putBoolean("finishFeedbackHiddenForStart",finishFeedbackHiddenForStart);}
     private final Runnable tick=new Runnable(){public void run(){if(visible){refresh();handler.postDelayed(this,800);}}};
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable card(int fill,int border){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(16));d.setStroke(dp(1),border);return d;}
     private LinearLayout panel(){LinearLayout p=new LinearLayout(this);p.setOrientation(LinearLayout.VERTICAL);p.setPadding(0,dp(12),0,0);root.addView(p,new LinearLayout.LayoutParams(-1,-2));return p;}
     private TextView label(String s){TextView v=new TextView(this);v.setText(s);v.setTextSize(16);v.setTextColor(INK);v.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);v.setPadding(0,dp(8),0,dp(8));layout.addView(v);return v;}
-    private TextView heading(String s){TextView v=label(s);v.setTextSize(22);if(Build.VERSION.SDK_INT>=28)v.setAccessibilityHeading(true);return v;}
+    private TextView heading(String s){TextView v=label(s);v.setTextSize(22);v.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);if(Build.VERSION.SDK_INT>=28)v.setAccessibilityHeading(true);return v;}
     private void styleCheck(CheckBox box){box.setTextColor(INK);box.setTextSize(16);box.setMinHeight(dp(48));box.setButtonTintList(android.content.res.ColorStateList.valueOf(AMBER));}
     private void showTab(int requested,boolean refreshNow){
         if(requested!=0&&LivingProductState.mustShowCapture(!activeId.isEmpty(),CaptureService.running,CaptureService.launchPending))requested=0;
@@ -203,8 +225,8 @@ public class MainActivity extends Activity {
         historySignature=signature;historyRows.removeAllViews();
         LinearLayout previous=layout;layout=historyRows;
         for(int i=from;i<to;i++){JSONObject m=data.get(i);String mid=m.optString("meeting_id");
-            TextView name=label(m.optString("title","Meeting"));name.setTextSize(19);name.setTextColor(AMBER);label("Started: "+LegacySelectedMeeting.date(m.optString("started_at")));label(LivingProductState.delivery(m.optString("delivery"))+"\n"+ProductPreferences.agentEligibility(m.optString("delivery")));
-            button("Open meeting",()->loadSelectedMeeting(mid,true)).setContentDescription("Open meeting: "+m.optString("title","Meeting"));
+            layout=historyRows;layout=section();TextView name=label(m.optString("title","Meeting"));name.setTextSize(19);name.setTextColor(AMBER);label("Started: "+FinishUiOutcome.localWhen(m.optString("started_at"),java.time.ZoneId.systemDefault(),Locale.getDefault())).setTextColor(MUTED);label(LivingProductState.delivery(m.optString("delivery")));
+            Button open=button("Open meeting",()->loadSelectedMeeting(mid,true));identify(open,"history_row");open.setContentDescription("Open meeting: "+m.optString("title","Meeting"));
         }
         recent.setText(data.isEmpty()?"No finished meetings in the loaded local list.":"Showing "+(from+1)+"–"+to+" of "+data.size()+" loaded finished local meetings."+(historyTruncated?" Older records may not be included.":""));
         previousPage.setEnabled(historyPage>0);nextPage.setEnabled(to<data.size());layout=previous;
@@ -252,7 +274,8 @@ public class MainActivity extends Activity {
     private void renderSelectedMeeting(){
         LegacySelectedMeeting m=selectedDetail;if(m==null)return;
         selectedHeading.setText(m.title);
-        selectedStatus.setText("Finished local record\nStarted: "+m.started+"\nFinished: "+m.finished+"\n"+LivingProductState.delivery(m.delivery)+"\n"+m.transferExplanation()+"\n"+m.agentExplanation());
+        selectedStatus.setText("Finished local record\n"+FinishUiOutcome.localTiming(m.started,m.finished,java.time.ZoneId.systemDefault(),Locale.getDefault())+
+            "\n"+LivingProductState.delivery(m.delivery)+"\n"+m.transferExplanation()+"\n"+m.agentExplanation());
         selectedExport.setEnabled(true);renderEvidence();
     }
     private void renderEvidence(){
@@ -261,9 +284,9 @@ public class MainActivity extends Activity {
         int from=selectedPage*LegacySelectedMeeting.PAGE,to=Math.min(m.rows.size(),from+LegacySelectedMeeting.PAGE);
         selectedRows.removeAllViews();LinearLayout before=layout;layout=selectedRows;
         for(int i=from;i<to;i++){
-            LegacySelectedMeeting.Row r=m.rows.get(i);label(r.label+" · "+r.time+(r.text.isEmpty()?"":"\n"+r.text));
+            layout=selectedRows;layout=section();LegacySelectedMeeting.Row r=m.rows.get(i);label(r.label+" · "+FinishUiOutcome.localWhen(r.time,java.time.ZoneId.systemDefault(),Locale.getDefault())+(r.text.isEmpty()?"":"\n"+r.text));
             if(r.playable()){String action="audio".equals(r.kind)?"Listen to local audio":"View local photo";
-                button(action,()->openSelectedMedia(m.id,r)).setContentDescription(action+", "+r.label+", "+r.time);
+                Button open=button(action,()->openSelectedMedia(m.id,r));identify(open,"audio".equals(r.kind)?"audio_play":"photo_view");open.setContentDescription(action+", "+r.label+", "+r.time);
             }
         }
         layout=before;selectedRange.setText(m.rows.isEmpty()?"No local evidence recorded.":"Evidence "+(from+1)+"–"+to+" of "+m.rows.size()+(m.truncated?" (additional entries omitted)":""));
@@ -276,7 +299,7 @@ public class MainActivity extends Activity {
             for(LegacySelectedMeeting.Row r:current.rows)if(row.sameMedia(r)){found[0]=MeetingStore.asset(this,mid,r.filename);break;}
             if(found[0]==null)throw new IOException("Evidence changed");
         },()->{if(!currentSelection(mid,generation))return;
-            if("audio".equals(row.kind))play(found[0],mid,generation);else viewPhoto(found[0],row.label,mid,generation);
+            if("audio".equals(row.kind))play(found[0],mid,generation,row.saved);else viewPhoto(found[0],row.label,mid,generation,row.saved);
         },"Evidence changed or became unavailable. Refresh selected meeting.",()->currentSelection(mid,generation),()->{});
     }
     private void invalidateUploadConsent(){
@@ -292,13 +315,22 @@ public class MainActivity extends Activity {
         if(!message.contentEquals(uploadDestination.getText()))uploadDestination.setText(message);
         share.setEnabled(current&&ready&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending);
     }
-    private EditText field(String hint,boolean secret){EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setTextColor(INK);v.setHintTextColor(MUTED);v.setSingleLine(true);v.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT);v.setSaveEnabled(false);v.setMinimumHeight(dp(48));layout.addView(v);return v;}
-    private Button button(String text,Runnable r){Button b=new Button(this);b.setText(text);b.setTextColor(INK);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(SURFACE));b.setAllCaps(false);b.setTextSize(16);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setOnClickListener(v->r.run());layout.addView(b);return b;}
+    private void identify(View view,String name){int id=getResources().getIdentifier(name,"id",getPackageName());if(id!=0)view.setId(id);if("history_row".equals(name)||"audio_play".equals(name)||"photo_view".equals(name))view.setSaveFromParentEnabled(false);}
+    private LinearLayout section(){LinearLayout group=new LinearLayout(this);group.setOrientation(LinearLayout.VERTICAL);group.setPadding(dp(14),dp(12),dp(14),dp(12));group.setBackground(card(SURFACE,0xff4b405d));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(8),0,dp(8));layout.addView(group,lp);return group;}
+    private android.content.res.ColorStateList tint(int normal,int disabled,int selected){return new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_selected},new int[]{}},new int[]{disabled,selected,normal});}
+    private void styleButton(Button b){b.setTextColor(tint(INK,0xffa9a0b6,0xff17121e));b.setBackgroundTintList(tint(0xff3b304d,0xff272330,0xffc6b2f2));b.setAllCaps(false);b.setTextSize(16);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));}
+    private void primary(Button b){b.setBackgroundTintList(tint(AMBER,0xff392c35,AMBER));b.setTextColor(tint(BG,0xffa9a0b6,BG));}
+    private Button navButton(String text,Runnable r){Button b=new Button(this);b.setText(text);styleButton(b);b.setTextSize(13);b.setOnClickListener(v->r.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);layout.addView(b,lp);return b;}
+    private EditText field(String hint,boolean secret){EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setTextColor(INK);v.setHintTextColor(MUTED);v.setSingleLine(true);v.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT);v.setSaveEnabled(false);v.setMinimumHeight(dp(48));v.setPadding(dp(12),dp(10),dp(12),dp(10));v.setBackground(card(0xff17131f,0xff685782));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(5),0,dp(5));layout.addView(v,lp);return v;}
+    private Button button(String text,Runnable r){Button b=new Button(this);b.setText(text);styleButton(b);b.setOnClickListener(v->r.run());layout.addView(b);return b;}
     private void toast(String s){if(!isDestroyed())Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void controls(boolean active,boolean live,String state,boolean ready){
         boolean mustCapture=LivingProductState.mustShowCapture(active,live,CaptureService.launchPending);
         boolean lockNavigation=mustCapture||operation.get();
         if(mustCapture&&tab!=0)showTab(0,false);meetingsNav.setEnabled(!lockNavigation);agentsNav.setEnabled(!lockNavigation);
+        // Only presentation visibility changes; all existing action gates remain below.
+        captureIndicator.setVisibility(mustCapture?View.VISIBLE:View.GONE);navigation.setVisibility(mustCapture?View.GONE:View.VISIBLE);setupPanel.setVisibility(mustCapture?View.GONE:View.VISIBLE);captureActions.setVisibility(mustCapture?View.VISIBLE:View.GONE);
+        review.setVisibility(state.equals("interrupted")?View.VISIBLE:View.GONE);resolvePhoto.setVisibility(activePhotoId.isEmpty()&&pendingPhoto==null?View.GONE:View.VISIBLE);
         start.setEnabled(!active&&!live&&ready&&Build.VERSION.SDK_INT>=29);title.setEnabled(!active&&ready);consent.setEnabled(!active&&ready);share.setEnabled(!active&&ready&&uploadVerified);endpoint.setEnabled(!active&&ready);token.setEnabled(!active&&ready);saveConfig.setEnabled(!active&&ready);
         boolean microphoneActive=live&&MeetingStore.validId(CaptureService.microphoneMeeting);
         // Pause is a safety control, not a normal edit action: photo/UI operations
@@ -308,8 +340,11 @@ public class MainActivity extends Activity {
         String pauseLabel=microphoneActive?"Pause microphone":state.equals("paused")?"Resume recording":"Pause microphone";
         if(!pauseLabel.contentEquals(pause.getText()))pause.setText(pauseLabel);
         boolean capture=active&&live&&ready&&state.equals("recording")&&pendingPhoto==null&&activePhotoId.isEmpty();photo.setEnabled(capture);mark.setEnabled(capture);saveNote.setEnabled(capture);note.setEnabled(capture);
-        finish.setEnabled(active&&ready&&(state.equals("interrupted")||(pendingPhoto==null&&activePhotoId.isEmpty()&&(state.equals("recording")||state.equals("paused")))));
-        finish.setText(state.equals("interrupted")?"Review & keep interrupted meeting locally":"Finish meeting");
+        finish.setVisibility(active?View.VISIBLE:View.GONE);
+        boolean finishing=finishAwaiting||state.equals("finishing");
+        finish.setEnabled(!finishing&&active&&ready&&((state.equals("interrupted")&&!live)||(pendingPhoto==null&&activePhotoId.isEmpty()&&(state.equals("recording")||state.equals("paused")))));
+        String finishLabel=finishing?"Finishing — please wait":state.equals("interrupted")?"Review & keep interrupted meeting locally":"Finish meeting";
+        if(!finishLabel.contentEquals(finish.getText()))finish.setText(finishLabel);
         review.setEnabled(active&&ready&&!live&&state.equals("interrupted"));
         resolvePhoto.setEnabled(active&&ready&&live&&state.equals("paused")&&!microphoneActive&&!activePhotoId.isEmpty());
         history.setEnabled(ready&&!live);retry.setEnabled(ready);
@@ -320,10 +355,11 @@ public class MainActivity extends Activity {
     /** Never parse history or block on the metadata lock on the UI thread. At most one refresh outstanding. */
     private void refresh(){
         if(!visible||refreshing||operation.get())return;refreshing=true;
+        final String requestedFinish=finishTerminal?"":finishRequestId;final long requestedFinishAt=finishRequestAt;
         final long request=historyRequest;final boolean readHistory=tab==1&&historyLoaded!=request;
         final String previousOrigin=verifiedOrigin,previousKey=verifiedKey;final boolean previousVerified=uploadVerified;
         IO.execute(()->{
-            String id="",state="",photoId="",display="Ready",origin="",key="";List<JSONObject> latest=null;boolean ok=true,truncated=false,credentialValid=false;
+            String id="",state="",photoId="",display="Ready",origin="",key="",finishState="";List<JSONObject> latest=null;boolean ok=true,truncated=false,credentialValid=false;
             try{
                 SharedPreferences config=getSharedPreferences("upload-config",0);origin=config.getString("origin","");key=config.getString("key","");
                 if(!origin.isEmpty()&&!key.isEmpty()&&origin.equals(ServerOrigin.parse(origin))&&getSharedPreferences("secrets",0).contains(key)){
@@ -343,6 +379,7 @@ public class MainActivity extends Activity {
                     }
                 }
                 if(id.isEmpty()&&CaptureOwnership.provisionedOrRequired(this)&&CaptureOwnership.current(this).mode==CaptureOwnership.Mode.CANONICAL){ok=false;display="Another local capture requires review. New recording is blocked."; }
+                if(MeetingStore.validId(requestedFinish)){try{finishState=MeetingStore.load(this,requestedFinish).optString("state");}catch(Exception unavailable){finishState="unavailable";}}
                 if(readHistory){
                     List<JSONObject> loaded=MeetingStore.recent(this,LivingProductState.HISTORY_CAP+1);
                     truncated=loaded.size()>LivingProductState.HISTORY_CAP;latest=new ArrayList<>();
@@ -351,14 +388,31 @@ public class MainActivity extends Activity {
                     }
                 }
             }catch(Exception e){ok=false;display="Meeting data unavailable. Local files retained.";}
-            final String rid=id,rs=state,rp=photoId,rd=display;final List<JSONObject> rl=latest;final boolean good=ok,cut=truncated,checked=credentialValid;final String savedOrigin=origin,savedKey=key;
+            final String rid=id,rs=state,rp=photoId,rd=display,rf=finishState;final List<JSONObject> rl=latest;final boolean good=ok,cut=truncated,checked=credentialValid;final String savedOrigin=origin,savedKey=key;
             handler.post(()->{
                 refreshing=false;if(isDestroyed()||!visible)return;
                 activeId=rid;activeState=rs;activePhotoId=rp;
                 if(pendingPhoto!=null&&(!pendingPhoto.equals(rp)||!rid.equals(pendingMeeting))){pendingPhoto=null;pendingMeeting=null;}
+                // A new, exact, admitted recorder supersedes old Finish feedback. Dispatch alone does not.
+                if(!finishRequestId.isEmpty()&&!finishRequestId.equals(rid)&&"recording".equals(rs)&&good&&CaptureService.running&&!CaptureService.inputUnconfirmed&&rid.equals(CaptureService.microphoneMeeting)){
+                    finishRequestId="";finishRequestAt=0;finishAwaiting=false;finishTerminal=false;finishFeedbackHiddenForStart=false;showFinishFeedback("");
+                }
+                if(!requestedFinish.isEmpty()&&requestedFinish.equals(finishRequestId)&&requestedFinishAt==finishRequestAt&&!finishTerminal){
+                    String outcome=FinishUiOutcome.evaluate(rf,CaptureService.running,CaptureService.busy,CaptureService.launchPending,MeetingStore.validId(CaptureService.microphoneMeeting),SystemClock.elapsedRealtime()-requestedFinishAt);
+                    if(!outcome.isEmpty()){
+                        // Timeout/unavailable is a presentation result, NOT a terminal receipt.
+                        // Keep the exact request ticket and keep polling for late durable completion.
+                        finishAwaiting=false;
+                        finishTerminal=FinishUiOutcome.terminal(rf,CaptureService.running,CaptureService.busy,CaptureService.launchPending,MeetingStore.validId(CaptureService.microphoneMeeting));
+                        showFinishFeedback(outcome);
+                    }
+                }
                 String captureStatus=(CaptureService.inputUnconfirmed?"Microphone status unconfirmed · Pause available":LivingProductState.captureStatus(rs,MeetingStore.validId(CaptureService.microphoneMeeting),good))+"\n"+rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure)+CaptureDiagnostic.line(CaptureService.failureReason);
                 // A metadata poll with identical text must not re-announce the live region.
                 if(!captureStatus.contentEquals(status.getText()))status.setText(captureStatus);
+                // Same already-observed status, shortened only for the persistent footer/header.
+                String micBadge=ProductCaptureIndicator.fromObserved(captureStatus,!good||!CaptureService.failure.isEmpty()||CaptureService.failureReason!=CaptureDiagnostic.Code.NONE);
+                if(!micBadge.contentEquals(captureIndicator.getText()))captureIndicator.setText(micBadge);
                 boolean ready=good&&!operation.get()&&!CaptureService.busy&&!CaptureService.launchPending&&SystemClock.elapsedRealtime()-lastCommand>300;
                 controls(!rid.isEmpty(),CaptureService.running,rs,ready);
                 refreshUploadConsent(savedOrigin,savedKey,checked,ready);
@@ -444,7 +498,9 @@ public class MainActivity extends Activity {
             if(startGesture==null){CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_GESTURE_UNAVAILABLE);CaptureService.launchPending=false;toast("Recording request expired or release unavailable. Review local state before retrying.");refresh();return;}
             i.putExtra("generation",startGesture.generation);
         }
-        try{if(action.equals("start"))startForegroundService(i);else startService(i);}
+        try{if(action.equals("start")){startForegroundService(i);finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}else startService(i);
+            if("finish".equals(action)){finishRequestId=id;finishRequestAt=SystemClock.elapsedRealtime();finishAwaiting=true;finishTerminal=false;finishFeedbackHiddenForStart=false;showFinishFeedback("Finish requested. Saving may take a moment. Check microphone status.");}
+        }
         catch(Exception e){if(startGesture!=null)startGesture.revoke();if("start".equals(action)||"resume".equals(action))CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_START_REJECTED);CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
         refresh();
     }
@@ -453,7 +509,17 @@ public class MainActivity extends Activity {
         if(CaptureService.running&&!CaptureService.busy&&"paused".equals(activeState)&&activePhotoId.isEmpty()&&pendingPhoto==null)command("resume");
     }
     private void add(String kind,String text){String id=activeId;perform(()->{JSONObject m=MeetingStore.load(this,id);if(!"recording".equals(m.optString("state")))throw new IOException();MeetingStore.addText(this,id,kind,text);},()->{if(kind.equals("note")&&note.getText().toString().trim().equals(text))note.setText("");},"Could not save note.");}
-    private void finishMeeting(){if(activeId.isEmpty())return;if(!CaptureService.running){reviewMeeting(activeId,true);return;}command("finish");}
+    private void showFinishFeedback(String message){
+        finishFeedback=message;if(finishFeedbackView==null)return;
+        if(!message.contentEquals(finishFeedbackView.getText()))finishFeedbackView.setText(message);
+        finishFeedbackView.setVisibility(message.isEmpty()||finishFeedbackHiddenForStart?View.GONE:View.VISIBLE);
+    }
+    private void finishMeeting(){
+        if(activeId.isEmpty()||finishAwaiting)return;
+        if(!CaptureService.running){reviewMeeting(activeId,true);return;}
+        if("interrupted".equals(activeState)){toast("Release the microphone before reviewing this interrupted meeting.");return;}
+        command("finish");
+    }
     private void retryDeliveries(){perform(()->{for(JSONObject m:MeetingStore.list(this))if(m.optString("delivery").startsWith("blocked")&&m.optBoolean("automatic_upload")&&"finished".equals(m.optString("state"))&&!m.optBoolean("recovery_required")){String id=m.getString("meeting_id");UploadJob.retryBlocked(this,id);}UploadJob.reconcile(this);},()->toast("Retry scheduled when connected."),"Could not schedule retries.");}
     private void camera(){
         final String meeting=activeId,id=MeetingStore.id();perform(()->{
@@ -498,11 +564,11 @@ public class MainActivity extends Activity {
     }else if(r==11){final String id=exportMeeting;exportMeeting=null;if(result!=RESULT_OK||data==null||data.getData()==null||!MeetingStore.validId(id))return;final Uri uri=data.getData();perform(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException();MeetingStore.exportLocal(this,id,out);}},()->toast("Local ZIP exported. It contains private meeting media."),"Export incomplete. Original files remain private.");}}
     private void reviewMeeting(String id,boolean interrupted){
         if(!MeetingStore.validId(id)||CaptureService.running)return;
-        final ArrayList<File> files=new ArrayList<>();final ArrayList<String> fileLabels=new ArrayList<>();final ArrayList<String> notes=new ArrayList<>();final String[] selectedStatus={""},selectedTitle={""},selectedAction={""};
+        final ArrayList<File> files=new ArrayList<>();final ArrayList<String> fileLabels=new ArrayList<>();final ArrayList<Boolean> savedMedia=new ArrayList<>();final ArrayList<String> notes=new ArrayList<>();final String[] selectedStatus={""},selectedTitle={""},selectedAction={""};
         perform(()->{JSONObject m=MeetingStore.load(this,id);String state=m.optString("state");if(interrupted?!"interrupted".equals(state):!"finished".equals(state))throw new IOException();Set<String> known=MeetingStore.committedNames(m);selectedStatus[0]=LivingProductState.delivery(m.optString("delivery"));selectedAction[0]=ProductPreferences.agentEligibility(m.optString("delivery"));selectedTitle[0]=m.optString("title","Meeting");JSONArray items=m.getJSONArray("items");for(int n=0;n<items.length()&&notes.size()<50;n++){JSONObject item=items.getJSONObject(n);if("note".equals(item.optString("kind"))||"highlight".equals(item.optString("kind")))notes.add(item.optString("kind")+" • "+item.optString("text"));}
-            for(File f:MeetingStore.localMedia(this,id)){files.add(f);fileLabels.add((f.getName().endsWith(".m4a")?"Listen: ":"Photo: ")+(known.contains(f.getName())?"saved":"unverified partial")+" • "+f.length()+" bytes");}
+            for(File f:MeetingStore.localMedia(this,id)){files.add(f);savedMedia.add(known.contains(f.getName()));fileLabels.add((f.getName().endsWith(".m4a")?"Listen: ":"Photo: ")+(known.contains(f.getName())?"saved":"unverified partial")+" • "+f.length()+" bytes");}
         },()->{
-            String[] options=fileLabels.toArray(new String[0]);AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(interrupted?"Review partial recording (local only)":"Local meeting media").setItems(options,(d,index)->{File chosen=files.get(index);if(chosen.getName().endsWith(".m4a"))play(chosen);else viewPhoto(chosen,fileLabels.get(index));});
+            String[] options=fileLabels.toArray(new String[0]);AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(interrupted?"Review partial recording (local only)":"Local meeting media").setItems(options,(d,index)->{File chosen=files.get(index);if(chosen.getName().endsWith(".m4a"))play(chosen,null,0,savedMedia.get(index));else viewPhoto(chosen,fileLabels.get(index),null,0,savedMedia.get(index));});
             dialog.setNeutralButton("Notes & status",(d,w)->new AlertDialog.Builder(this).setTitle(selectedTitle[0]).setMessage(selectedStatus[0]+"\n"+selectedAction[0]+"\nAgent insights unavailable (no verified returned result).\n\n"+(notes.isEmpty()?"No saved notes.":android.text.TextUtils.join("\n\n",notes)+(notes.size()==50?"\n\nShowing first 50 notes.":""))).setPositiveButton("Back to evidence",(again,which)->reviewMeeting(id,interrupted)).show());
             dialog.setNegativeButton("Back",null);
             if(interrupted)dialog.setPositiveButton("Keep locally",(d,w)->perform(()->MeetingStore.finishInterrupted(this,id),()->toast("Retained locally. Open history to play/export."),"Could not retain meeting."));
@@ -510,51 +576,119 @@ public class MainActivity extends Activity {
             dialog.show();
         },"Unable to read local meeting; original files retained.");
     }
-    private void viewPhoto(File file,String label){viewPhoto(file,label,null,0);}
-    private void viewPhoto(File file,String label,String mid,long generation){
-        java.util.function.BooleanSupplier valid=()->!CaptureService.running&&!CaptureService.launchPending&&(mid==null||currentSelection(mid,generation));
+    private void viewPhoto(File file,String label,String mid,long generation,boolean saved){
+        java.util.function.BooleanSupplier valid=()->visible&&!isDestroyed()&&!CaptureService.running&&!CaptureService.launchPending&&(mid==null||currentSelection(mid,generation));
         if(!valid.getAsBoolean())return;
         final android.graphics.Bitmap[] selected={null};
         perform(()->{
-            if(!file.isFile()||file.length()<=0||file.length()>30L*1024*1024)throw new IOException("Photo unavailable");
-            BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;BitmapFactory.decodeFile(file.getAbsolutePath(),b);
-            if(!"image/jpeg".equals(b.outMimeType)||b.outWidth<=0||b.outHeight<=0)throw new IOException("Invalid photo");
-            int sample=1;while(Math.max(b.outWidth,b.outHeight)/sample>1024)sample*=2;
-            BitmapFactory.Options opts=new BitmapFactory.Options();opts.inSampleSize=sample;selected[0]=BitmapFactory.decodeFile(file.getAbsolutePath(),opts);
-            if(selected[0]==null)throw new IOException("Photo unavailable");
+            selected[0]=LocalMediaViewer.decodePhoto(file);
         },()->{
             if(!valid.getAsBoolean()){selected[0].recycle();selected[0]=null;return;}
-            ImageView image=new ImageView(this);image.setImageBitmap(selected[0]);image.setContentDescription(label+"; exact audio link unavailable");image.setAdjustViewBounds(true);image.setMaxHeight(dp(420));image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            ImageView image=new ImageView(this);image.setImageBitmap(selected[0]);image.setContentDescription(label);image.setAdjustViewBounds(true);image.setMaxHeight(dp(420));image.setScaleType(ImageView.ScaleType.FIT_CENTER);identify(image,"photo_image");
             ScrollView wrap=new ScrollView(this);wrap.addView(image);
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle(label).setMessage("Selected local photo. No verified audio link.").setView(wrap).setPositiveButton("Close",null).create();
-            if(mid!=null)selectedMediaDialog=dialog;
-            dialog.setOnDismissListener(d->{image.setImageDrawable(null);if(selected[0]!=null){selected[0].recycle();selected[0]=null;}if(selectedMediaDialog==dialog)selectedMediaDialog=null;});dialog.show();
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle(label).setMessage(saved?"Saved local photo":"Unverified partial photo. Original retained.").setView(wrap).setPositiveButton("Close",null).create();
+            selectedMediaDialog=dialog;
+            dialog.setOnDismissListener(d->{image.setImageDrawable(null);if(selected[0]!=null){selected[0].recycle();selected[0]=null;}if(selectedMediaDialog==dialog)selectedMediaDialog=null;});dialog.show();identify(dialog.getButton(AlertDialog.BUTTON_POSITIVE),"photo_close");
         },"Unable to view selected photo; original file retained.",valid,()->{if(selected[0]!=null){selected[0].recycle();selected[0]=null;}});
 
     }
     private void export(String id){new AlertDialog.Builder(this).setTitle("Export private meeting media?").setMessage("This ZIP includes saved audio, photos, notes and any unverified partial files. Choose a private destination; the app cannot revoke exported copies.").setNegativeButton("Cancel",null).setPositiveButton("Choose destination",(d,w)->chooseExport(id)).show();}
     private void chooseExport(String id){exportMeeting=id;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"meetkit-"+id+".zip");try{startActivityForResult(i,11);}catch(Exception e){exportMeeting=null;toast("No document picker available.");}}
-    private void play(File f){play(f,null,0);}
-    private void play(File f,String mid,long selectionTicket){
-        if(CaptureService.running||CaptureService.launchPending||(mid!=null&&!currentSelection(mid,selectionTicket))||!playbackActive.compareAndSet(false,true))return;
-        int generation=playbackGeneration.incrementAndGet();PLAYBACK.execute(()->{
-            if(generation!=playbackGeneration.get()||(mid!=null&&!selectedMediaFence.current(mid,selectionTicket))){playbackActive.set(false);return;}
-            try{MediaPlayer p=new MediaPlayer();player=p;p.setDataSource(f.getAbsolutePath());
-                p.setOnCompletionListener(done->PLAYBACK.execute(()->{if(player==done)releasePlayer();}));
-                p.setOnErrorListener((failed,w,x)->{PLAYBACK.execute(()->{if(player==failed)releasePlayer();});handler.post(()->{if(mid==null||currentSelection(mid,selectionTicket))toast("Media could not be played; raw file retained.");});return true;});
+    private void play(File f,String mid,long selectionTicket,boolean saved){
+        if(!visible||isDestroyed()||CaptureService.running||CaptureService.launchPending||
+                (mid!=null&&!currentSelection(mid,selectionTicket))||!playbackActive.compareAndSet(false,true))return;
+        int generation=playbackGeneration.incrementAndGet();
+        LocalPlaybackSession session=new LocalPlaybackSession(f,mid,selectionTicket,generation,saved);
+        localPlayback=session;
+        try{session.open();}catch(RuntimeException failure){session.close();toast("Unable to open local audio. Original retained.");}
+    }
+    /** Session owns all view callbacks on main, all player calls on serialized PLAYBACK.
+     * Reservation remains active until the actual native player was released. */
+    private final class LocalPlaybackSession {
+        final File file;final String mid;final long selection;final int generation;final boolean saved;
+        volatile boolean closed;boolean ready; // ready is worker-only
+        LocalPlaybackPanel panel;AlertDialog dialog;
+        final Runnable poll=()->pollPlayer();
+        LocalPlaybackSession(File file,String mid,long selection,int generation,boolean saved){
+            this.file=file;this.mid=mid;this.selection=selection;this.generation=generation;this.saved=saved;
+        }
+        boolean owner(){return !closed&&generation==playbackGeneration.get()&&!CaptureService.running&&!CaptureService.launchPending&&
+                (mid==null||selectedMediaFence.current(mid,selection));}
+        boolean uiOwner(){return localPlayback==this&&visible&&!isDestroyed()&&owner()&&(mid==null||currentSelection(mid,selection));}
+        void open(){
+            panel=new LocalPlaybackPanel(MainActivity.this,saved,()->command("play",0),()->command("pause",0),()->close(),p->command("seek",p));
+            dialog=new AlertDialog.Builder(MainActivity.this).setTitle("Local playback").setView(panel.view()).setNegativeButton("Close",null).create();
+            selectedMediaDialog=dialog;dialog.setOnDismissListener(d->close());dialog.show();identify(dialog.getButton(AlertDialog.BUTTON_NEGATIVE),"playback_close");
+            PLAYBACK.execute(()->prepare());
+        }
+        void prepare(){
+            if(!owner())return;
+            try{
+                if(!file.isFile()||file.length()<=0||java.nio.file.Files.isSymbolicLink(file.toPath()))throw new IOException("Audio unavailable");
+                MediaPlayer p=new MediaPlayer();player=p;p.setDataSource(file.getAbsolutePath());
+                p.setOnCompletionListener(done->PLAYBACK.execute(()->{if(owner()&&player==done&&ready)publishSnapshot();}));
+                p.setOnErrorListener((failed,w,x)->{PLAYBACK.execute(()->{if(owner()&&player==failed)failure();});return true;});
                 p.prepare();
-                if(generation!=playbackGeneration.get()){releasePlayer();return;}
-                if(mid==null)p.start();
-                else if(!selectedMediaFence.startIfCurrent(mid,selectionTicket,()->{if(generation==playbackGeneration.get())p.start();})){releasePlayer();}
-            }catch(Exception e){releasePlayer();handler.post(()->{if(mid==null||currentSelection(mid,selectionTicket))toast("Media could not be played; raw file retained.");});}
-        });
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Local playback").setMessage("Playing selected saved or unverified partial audio; invalid tails may not play.").setPositiveButton("Stop",(d,w)->stopPlayback()).setOnCancelListener(d->stopPlayback()).create();
-        if(mid!=null){selectedMediaDialog=dialog;dialog.setOnDismissListener(d->{if(selectedMediaDialog==dialog)selectedMediaDialog=null;stopPlayback();});}
-        dialog.show();
+                if(!owner())return;ready=true;publishSnapshot();
+            }catch(Exception failure){if(owner())failure();}
+        }
+        void command(String action,int position){
+            if(!uiOwner())return;
+            // Only explicit UI actions are admitted; all actual player state is
+            // checked again on the worker before any playback or seek.
+            PLAYBACK.execute(()->{
+                if(!owner()||!ready||player==null)return;
+                try{
+                    MediaPlayer p=player;
+                    if("play".equals(action)){
+                        if(!p.isPlaying()){
+                            if(mid==null){if(owner())p.start();}
+                            else if(!selectedMediaFence.startIfCurrent(mid,selection,()->{if(owner())p.start();}))return;
+                        }
+                    }else if("pause".equals(action)){if(p.isPlaying())p.pause();}
+                    else if("seek".equals(action)){
+                        int duration=p.getDuration();if(duration<=0||position<0||position>duration)return;p.seekTo(position);
+                    }else return;
+                    publishSnapshot();
+                }catch(Exception failure){if(owner())failure();}
+            });
+        }
+        void pollPlayer(){
+            if(!uiOwner()){close();return;}
+            PLAYBACK.execute(()->{if(owner()&&ready&&player!=null)publishSnapshot();});
+        }
+        void publishSnapshot(){
+            if(!owner()||!ready||player==null)return;
+            int duration=-1,position=-1;boolean playing;
+            try{playing=player.isPlaying();}catch(Exception failed){failure();return;}
+            try{duration=player.getDuration();}catch(Exception ignored){}
+            try{position=player.getCurrentPosition();}catch(Exception ignored){}
+            LocalMediaPresentation.Playback state=new LocalMediaPresentation.Playback(true,playing,position,duration,duration>0,false);
+            handler.post(()->{if(!uiOwner())return;panel.render(state);handler.removeCallbacks(poll);handler.postDelayed(poll,500);});
+        }
+        void failure(){
+            ready=false;try{if(player!=null)player.release();player=null;}catch(Exception ignored){/* retain uncertain native reservation for explicit close */}
+            // Keep reservation until dialog closes; don't allow capture with a
+            // stale player callback even if prepare/play failed.
+            handler.post(()->{if(uiOwner()){handler.removeCallbacks(poll);panel.render(new LocalMediaPresentation.Playback(false,false,-1,-1,false,true));}});
+        }
+        void close(){
+            if(closed)return;closed=true;
+            handler.removeCallbacks(poll);if(panel!=null)panel.close();
+            if(localPlayback==this)localPlayback=null;
+            if(selectedMediaDialog==dialog)selectedMediaDialog=null;
+            if(dialog!=null&&dialog.isShowing())dialog.dismiss();
+            if(playbackGeneration.compareAndSet(generation,generation+1)){
+                PLAYBACK.execute(()->{
+                    ready=false;
+                    try{if(player!=null)player.release();player=null;playbackActive.set(false);}
+                    catch(Exception uncertain){handler.post(()->{if(visible&&!isDestroyed())toast("Playback release unconfirmed. Restart the app before recording.");});}
+                });
+            }
+        }
     }
     private void stopSelectedMedia(){
         AlertDialog d=selectedMediaDialog;selectedMediaDialog=null;if(d!=null)d.dismiss();stopPlayback();
     }
-    private void stopPlayback(){int stopped=playbackGeneration.incrementAndGet();if(playbackActive.get())PLAYBACK.execute(()->{if(stopped==playbackGeneration.get())releasePlayer();});}
-    private void releasePlayer(){try{if(player!=null)player.release();}finally{player=null;playbackActive.set(false);}}
+    private void stopPlayback(){LocalPlaybackSession active=localPlayback;if(active!=null)active.close();}
 }

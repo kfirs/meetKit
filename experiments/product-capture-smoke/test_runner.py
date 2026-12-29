@@ -14,6 +14,7 @@ def passing(scope="core"):
     for stage in r.STAGES:
         if scope=="core" and stage=="NOTE":continue
         lines.append(f"PRODUCT_CAPTURE:{stage}:BEGIN")
+        if stage=="FINISH":lines.extend(r.FINISH_UI)
         if stage=="MEDIA":lines.extend(["PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:10240","PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:12288"])
         if stage=="COMPLETE":lines.append("PRODUCT_CAPTURE_CLEANUP:INACTIVE")
         lines.append(f"PRODUCT_CAPTURE:{stage}:PASS")
@@ -24,7 +25,7 @@ class CaptureRunnerTest(unittest.TestCase):
         good=passing()
         safe,bad=r.collect("\n".join(["private unrecognized content",*good,"ignored UI dump"]))
         self.assertEqual(safe,good);self.assertFalse(bad);self.assertTrue(r.verified(safe,bad))
-        for lines in (good[1:],good+[r.SCOPE],good+["PRODUCT_CAPTURE:NOTE:PASS"],good[:-1],good+["PRODUCT_CAPTURE_CLEANUP:UNKNOWN"],[x for x in good if "SEGMENT_MS:10240" not in x],
+        for lines in (good[1:],good+[r.SCOPE],good+["PRODUCT_CAPTURE:NOTE:PASS"],good[:-1],[x for x in good if x!=r.FINISH_UI[0]],good+["PRODUCT_CAPTURE_CLEANUP:UNKNOWN"],[x for x in good if "SEGMENT_MS:10240" not in x],
                       [x.replace("SEGMENT_MS:10240","SEGMENT_MS:180001") for x in good],good+["PRODUCT_CAPTURE:BAD:PASS"],
                       [x.replace("ACTIVE:PASS","ACTIVE:HOLD") for x in good],good+["PRODUCT_CAPTURE_HOLD:LOCK:UNKNOWN"]):
             with self.subTest(lines=lines[-3:]):
@@ -159,7 +160,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Nothing beyond these four placeholder substitutions is allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","663b0da98c9e6f9fc0a8ec889a957ee50e668866")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","d398dc5746dbb1f5c2533cb5a49ac768b5dc407a")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             self.assertEqual(active.read_text(),expected)

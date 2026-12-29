@@ -395,7 +395,14 @@ class SmokeTest(unittest.TestCase):
         self.assertFalse(smoke.selected_fixture_ready(tree,720,1280)) # list title alone
         add('Finished local record\nStarted: 2026-12-29T10:00:00Z','[0,80][720,230]')
         self.assertTrue(smoke.selected_fixture_ready(tree,720,1280))
-        note=smoke.fixture_note_label(1)
+        zone=smoke.fixture_locale_and_timezone("config: mcc310-mnc260-en-rUS-ldltr", "en-US", "UTC")
+        self.assertEqual(zone,"UTC")
+        self.assertEqual(smoke.fixture_note_label(1,zone),"Saved note · Dec 29, 2026, 10:00 AM\nSynthetic note 1")
+        self.assertEqual(smoke.fixture_note_label(12,"Asia/Jerusalem"),"Saved note · Dec 29, 2026, 12:00 PM\nSynthetic note 12")
+        self.assertEqual(smoke.fixture_note_label(12,"America/Los_Angeles"),"Saved note · Dec 29, 2026, 2:00 AM\nSynthetic note 12")
+        for cfg,locale,tz in (("config: de-rDE-ldltr","de-DE","UTC"),("config: en-rUS-ldltr","fr-FR","UTC"),("config: en-rUS-ldltr","en-US",""),("config: en-rUS-ldltr","en-US","Not/A_Zone")):
+            with self.assertRaises(AssertionError):smoke.fixture_locale_and_timezone(cfg,locale,tz)
+        note=smoke.fixture_note_label(1,zone)
         first=add(note.replace('\n',' '),'[0,240][720,340]') # XML attribute whitespace normalization
         add(note+'0','[0,350][720,450]')
         self.assertIs(smoke.find_control(tree,note,720,1280,match='normalized'),first)

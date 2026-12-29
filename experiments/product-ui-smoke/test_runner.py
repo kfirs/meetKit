@@ -42,7 +42,7 @@ class RunnerTest(unittest.TestCase):
             subprocess.run(["bash","-n",str(ROOT/f)],check=True)
         for text in ("GITHUB_EVENT_NAME","GITHUB_SHA","MEETKIT_APPROVED_PARENT","ip netns add","ip netns exec","verify_isolated_network","env -i","runuser","PRODUCT_UI:HOLD_TEARDOWN","build-product-package.sh","build_status=","child_status=","PIPESTATUS"):
             self.assertIn(text,outer)
-        for text in ("hw.audioInput=no","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","-no-audio","guest_rootless_setup","ui_emulator_exec -avd MeetMeKitUI","verify_ui_host_boundary","verify_ui_external_boundary","GUEST_TOPOLOGY_UNAVAILABLE","pm revoke","--fresh-disposable-emulator","--profile phone","PRODUCT_UI_CHILD:SETTINGS_ONLY_PASS","--settings-only","PRODUCT_UI_SCOPE:HISTORY_NOT_TESTED","PRODUCT_UI_SCOPE:SETTINGS_ONLY_PASS"):
+        for text in ("hw.audioInput=no","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","-no-audio","guest_rootless_setup","ui_emulator_exec -avd MeetMeKitUI","verify_ui_host_boundary","verify_ui_external_boundary","GUEST_TOPOLOGY_UNAVAILABLE","pm revoke","--fresh-disposable-emulator","--profile phone","PRODUCT_UI_CHILD:OBSERVED_HISTORY_MEDIA_PASS","--observe-history","observed_receipt.py"):
             self.assertIn(text,inner)
         self.assertNotRegex(inner,r"\bpm grant\b|\binstall -[rg]\b|\bulimit\s+-f|adb_local (?:root|unroot)|ip link set dev|ip -[46] (?:address|route) flush")
         build=(ROOT/"build-product-package.sh").read_text()
@@ -57,6 +57,15 @@ class RunnerTest(unittest.TestCase):
         lab=(REPO/"experiments/android-capture-lab/ci-emulator-once.sh").read_text()
         pins=lambda s:set(re.findall(r"^download (https://\S+).*?\b([0-9a-f]{40})\b",s,re.M))
         self.assertEqual(len(pins(outer)),6);self.assertEqual(pins(outer),pins(lab))
+
+    def test_observed_receipt_exact_sequence(self):
+        from observed_receipt import receipts,STAGES,PROOFS
+        import json
+        def row(stage):return 'PRODUCT_UI_OBSERVATION:'+json.dumps({'stage':stage,'safe':[0,48,720,1184],'target':[30,100,600,220],'point':[457 if stage=='MEDIA_SEEK' else 315,160],'before_png':'a'*64,'after_png':'b'*64})
+        good='\n'.join([row(x) for x in STAGES]+['PRODUCT_UI_MEDIA_PROOF:'+x for x in PROOFS]+['PRODUCT_UI_SCOPE:OBSERVED_HISTORY_MEDIA_PASS','PRODUCT_UI_STAGE:CLEANUP:PASS'])
+        self.assertEqual(receipts(good),STAGES)
+        for bad in (good.replace(row('BACK')+'\n',''),good+'\n'+row('BACK'),good.replace('"point": [315, 160]','"point": [1, 1]',1),good.replace('b'*64,'a'*64,1),good.replace('PRODUCT_UI_STAGE:CLEANUP:PASS','PRODUCT_UI_STAGE:CLEANUP:HOLD'),good+'\nPRODUCT_UI_OBSERVED_HOLD:OPEN:TARGET'):
+            with self.assertRaises(ValueError):receipts(bad)
 
     def test_strict_build_fails_early(self):
         # Invoke actual standalone build script only with fake tools; ensure
