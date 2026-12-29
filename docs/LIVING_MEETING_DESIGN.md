@@ -493,6 +493,10 @@ Maintain small scoped PRs, codebase conventions and capability cards; each phase
 
 Do not block visual prototype on hosted service setup; use an isolated synthetic in-app demonstration with obvious Demo indicator. Do not enable a pilot just because UI PR merged. Review product scope and operational costs before hosted pilot; owner explicitly chooses provider, data location, retention, approved agent and any external-action integration. Keep merge and activation distinct.
 
+### 12.1 Phase 0 evidence (29 December 2026)
+
+A private synthetic PWA with microphone, camera and geolocation disabled was published with a real MeetKit MCP connector. Eleven local Worker assertions passed with mocked object storage, including scoped reads and duplicate acknowledgement. The actual Dot invoked the request tool, the owner opened the link on Android, tapped Confirm and the Dot retrieved the durable receipt through the new connector. The command-to-confirmation interval was 34.4 seconds, including human interaction; the page reported **browser** display mode. This verifies the user-mediated browser launch and authenticated two-way command/receipt, not an installed standalone PWA, push notification delivery, native Android app opening, microphone start or screen-off recording. Those are separate remaining validation gates. No real audio/photo, paid model calls or production release. No private site link, command ID or owner data is in this public design.
+
 ## 13. Decisions and open questions
 
 1. **Use native Android UI, not just mock images.** Incremental Compose migration with service adapter; verify SDK/dependency choices and licensing before code.
