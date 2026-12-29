@@ -1,6 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
-from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
+from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off, screen_evidence, diagnostic_codes, HOLD_STEPS, HOLD_CAUSES, DURABLE_STATES
 class ParserTests(unittest.TestCase):
     def test_exact(self):
         self.assertFalse(exact_status(ET.fromstring('<root><node package="com.inpersonmeetkit.capturetest.recordercheck" class="android.widget.TextView" text="NOT RECORDING"/></root>'),"RECORDING"))
@@ -31,16 +31,26 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(scroll_bounds(wrong))
     def test_safe_stage_and_screen(self):
         self.assertEqual(safe_progress(["secret /some/raw/path","LAB_STAGE:PAUSED:TIMEOUT","LAB_STAGE:UNKNOWN:PASS","LAB_STAGE:SEALED:PASS plus raw","LAB_STAGE:STORAGE_PASS:BEGIN"]),["LAB_STAGE:PAUSED:TIMEOUT","LAB_STAGE:STORAGE_PASS:BEGIN"])
-        self.assertTrue(screen_off(b"Display Power: state=OFF\n"))
-        self.assertTrue(screen_off(b"mInteractive=false\n  Display Power: state=OFF\n"))
-        for unknown_or_contradicted in (
-            b"mInteractive=false\n", b"mInteractive=true\n", b"",
-            b"mInteractive=false\nDisplay Power: state=DOZE\n",
-            b"Display Power: state=OFF\nmInteractive=true\n",
-            b"Display Power: state=OFF\nDisplay Power: state=ON\n",
-            b"Other Display Power: state=OFF\n",
-        ):
-            self.assertFalse(screen_off(unknown_or_contradicted))
+        def display(state="OFF",commit="OFF",typ="INTERNAL",size="1",ready="true",change="false"):
+            return (f"Display States: size=1\n  Display Id=0\n  Display State={state}\nDisplay Devices: size={size}\n  DisplayDeviceInfo{{private id, type {typ}, state {state}, committedState {commit}, other}}\n"
+                    f"Display Power State:\n  mScreenState={state}\n  mScreenReady={ready}\n"
+                    f"Photonic Modulator State:\n  mActualState={commit}\n  mPendingState={state}\n  mStateChangeInProgress={change}\n").encode()
+        self.assertEqual(screen_evidence(b"Display Power: callback@secret\n",display()),"OFF")
+        self.assertEqual(screen_evidence(b"",display("ON","ON")),"ON")
+        self.assertEqual(screen_evidence(b"",display("DOZE","DOZE")),"DOZE")
+        self.assertEqual(screen_evidence(b"",display("OFF","ON")),"TRANSITION")
+        self.assertEqual(screen_evidence(b"",display(ready="false")),"TRANSITION")
+        self.assertEqual(screen_evidence(b"",display(change="true")),"TRANSITION")
+        self.assertEqual(screen_evidence(b"",display(typ="EXTERNAL")),"UNKNOWN")
+        self.assertEqual(screen_evidence(b"",display(size="2")),"MULTIPLE_DISPLAYS")
+        self.assertEqual(screen_evidence(b"",display().replace(b"Display Id=0",b"Display Id=1")),"UNKNOWN")
+        self.assertEqual(screen_evidence(b"",display()+b"DisplayDeviceInfo{cached other state}\n"),"OFF")
+        self.assertEqual(screen_evidence(b"mInteractive=true\n",display()),"CONFLICT")
+        self.assertEqual(screen_evidence(b"Display Power: state=ON\n",display()),"CONFLICT")
+        self.assertEqual(screen_evidence(b"",display()+b"mActualState=ON\n"),"CONFLICT")
+        self.assertFalse(screen_off(b"mInteractive=false\n"))
+        self.assertFalse(screen_off(b"Display Power: state=OFF\n"))
+        self.assertEqual(safe_progress(["LAB_SCREEN:OFF","LAB_SCREEN:private-id","LAB_SCREEN:TRANSITION raw"]),["LAB_SCREEN:OFF"])
     def test_hold_diagnostic_privacy(self):
         def tree(text,package=PACKAGE,cls="android.widget.TextView"):
             root=ET.Element("root")

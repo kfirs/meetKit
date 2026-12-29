@@ -114,27 +114,42 @@ done
 [[ "$(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r')" == 1 && "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" == 35 ]] || { echo "HOLD: unexpected Android runtime"; exit 1; }
 adb -s emulator-5554 shell wm dismiss-keyguard >/dev/null 2>&1 || true
 echo "Official isolated API35 emulator booted; starting consented virtual silence journey."
-# Stream only fixed allowlisted markers, including during job timeout.
-# Keep full local output private and ensure pipe failures never become PASS.
-set +e
-python "$lab/tests/emulator_journey.py" --serial emulator-5554 --apk "$apk" --expected-apk-sha256 "$digest" --aapt "$aapt" --out "$base/evidence" --virtual-silence-host-mic-disabled 2>&1 \
- | tee "$base/journey.log" \
- | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import safe_progress,STAGES; n=0
+# Each journey owns a fresh install and independent evidence. A lock
+# failure must not erase the prior affirmative foreground seal.
+run_journey(){
+  local mode=$1
+  echo "LAB_JOURNEY:$mode:BEGIN"
+  set +e
+  timeout 360 python "$lab/tests/emulator_journey.py" --serial emulator-5554 --journey "$mode" --apk "$apk" --expected-apk-sha256 "$digest" --aapt "$aapt" --out "$base/evidence-$mode" --virtual-silence-host-mic-disabled 2>&1 \
+   | tee "$base/journey-$mode.log" \
+   | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import safe_progress,STAGES; n=0
 for line in sys.stdin:
     for marker in safe_progress([line]):
-        if n<len(STAGES)*2+4: print(marker,flush=True); n+=1'
-journey_statuses=("${PIPESTATUS[@]}")
-set -e
-journey_status=1
-if [[ "${journey_statuses[*]}" == "0 0 0" ]]; then journey_status=0; fi
-if (( journey_status == 0 )); then
-  echo "PASS: exact UI/journal SEALED, two nonempty verified segments, active duration bounds and app-specific microphone AppOps running/inactive checks."
-  printf 'Synthetic emulator journey PASS. Source: %s. APK SHA256: %s. Two verified nonempty segments and affirmative AppOps checks. No physical-device claim.\n' "$(git rev-parse HEAD)" "$digest" >>"${GITHUB_STEP_SUMMARY:?}"
-else
-  # Only fixed classifications, never publish raw media, XML/screen or logs.
-  if grep -q 'Lab reported HOLD' "$base/journey.log"; then echo "HOLD: app reported interrupted/review/unknown state."
-  elif grep -q 'RECORD_AUDIO operation evidence' "$base/journey.log"; then echo "HOLD: AppOps evidence unavailable or unexpected."
-  elif grep -q 'Timed out waiting' "$base/journey.log"; then echo "HOLD: exact UI/receipt timed out."
+        if n<len(STAGES)*2+8: print(marker,flush=True); n+=1'
+  local journey_statuses=("${PIPESTATUS[@]}")
+  set -e
+  if [[ "${journey_statuses[*]}" == "0 0 0" ]]; then
+    echo "LAB_JOURNEY:$mode:PASS"
+    printf 'Synthetic emulator %s journey PASS. Source: %s. APK SHA256: %s. Two verified nonempty segments and affirmative AppOps; no physical-device claim.\n' "$mode" "$(git rev-parse HEAD)" "$digest" >>"${GITHUB_STEP_SUMMARY:?}"
+    return 0
+  fi
+  echo "LAB_JOURNEY:$mode:HOLD"
+  printf 'Synthetic emulator %s journey HOLD. See fixed stage markers; not qualified.\n' "$mode" >>"${GITHUB_STEP_SUMMARY:?}"
+  if grep -q 'Lab reported HOLD' "$base/journey-$mode.log"; then echo "HOLD: app reported interrupted/review/unknown state."
+  elif grep -q 'RECORD_AUDIO operation evidence' "$base/journey-$mode.log"; then echo "HOLD: AppOps evidence unavailable or unexpected."
+  elif grep -q 'Screen-off evidence\|Screen-on control\|Screen-off dwell' "$base/journey-$mode.log"; then echo "HOLD: exact internal display proof unavailable."
+  elif grep -q 'Timed out waiting' "$base/journey-$mode.log"; then echo "HOLD: exact UI/receipt timed out."
   else echo "HOLD: synthetic emulator journey did not establish all gates."; fi
-  exit 1
-fi
+  return 1
+}
+# First harness refuses any pre-existing install. Only its newly-created
+# synthetic package may be removed after full foreground success.
+run_journey foreground || exit 1
+[[ "$(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || exit 1
+[[ "$(adb devices | awk 'NR>1 && NF {print $1}')" == emulator-5554 ]] || exit 1
+pkg=com.inpersonmeetkit.capturetest.recordercheck
+[[ "$(adb -s emulator-5554 uninstall "$pkg" | tr -d '\r')" == Success ]] || exit 1
+[[ -z "$(adb -s emulator-5554 shell pm list packages "$pkg" | tr -d '\r')" ]] || exit 1
+echo "LAB_JOURNEY:fresh_synthetic_install:PASS"
+run_journey lock || exit 1
+echo "PASS: independent foreground and screen-off synthetic qualification; no physical-device claim."

@@ -88,6 +88,9 @@ def safe_progress(lines):
         durable=re.fullmatch(r"LAB_JOURNAL:([A-Z_]+)",line.strip())
         if durable and durable[1] in DURABLE_STATES and len(seen)<len(STAGES)*2+4:
             seen.append("LAB_JOURNAL:"+durable[1])
+        screen=re.fullmatch(r"LAB_SCREEN:([A-Z_]+)",line.strip())
+        if screen and screen[1] in SCREEN_STATES and len(seen)<len(STAGES)*2+8:
+            seen.append("LAB_SCREEN:"+screen[1])
     return seen
 
 def diagnostic_codes(tree,*,receipt_only=False):
@@ -107,18 +110,46 @@ def diagnostic_codes(tree,*,receipt_only=False):
     return (next(iter(holds)) if len(holds)==1 else None,
             next(iter(journals)) if len(journals)==1 else None)
 
-def screen_off(raw):
-    text=raw.decode("utf-8","replace")
-    # Noninteractive alone is not proof: Android can be noninteractive while dozing.
-    # Require an explicit Display Power state and reject contradictory observed states.
-    display_states=re.findall(r"(?mi)^\s*Display Power: state=([A-Z_]+)\s*$",text)
-    interactive_states=re.findall(r"(?mi)^\s*mInteractive=(true|false)\s*$",text)
-    return bool(display_states and all(state.upper()=="OFF" for state in display_states)
-                and all(state.lower()=="false" for state in interactive_states))
+SCREEN_STATES=frozenset(("OFF","ON","DOZE","TRANSITION","UNKNOWN","CONFLICT","MULTIPLE_DISPLAYS","QUERY_FAILED"))
+def screen_evidence(power,display):
+    # Android 15's Display Power callback string no longer contains an actual
+    # state. Use the installed single internal emulator display's committed
+    # state, not merely global wakefulness or desired policy.
+    p=power.decode("utf-8","replace");d=display.decode("utf-8","replace")
+    sizes=re.findall(r"(?m)^\s*Display Devices: size=([0-9]+)\s*$",d)
+    if sizes!=["1"]:return "MULTIPLE_DISPLAYS" if sizes else "UNKNOWN"
+    # DMS prints the authoritative repository device immediately following
+    # the size line. Do not match cached copies elsewhere in the dump.
+    devices=re.findall(r'(?m)^ *Display Devices: size=1 *\r?\n *(DisplayDeviceInfo\{[^\r\n]+\}) *\r?$',d)
+    if len(devices)!=1:return "UNKNOWN"
+    default_state=re.findall(r"(?m)^ *Display States: size=1 *\r?\n *Display Id=0 *\r?\n *Display State=([A-Z_]+) *\r?$",d)
+    if len(default_state)!=1:return "UNKNOWN"
+    device=devices[0]
+    if not re.search(r", type INTERNAL(?:,|\s*\})",device):return "UNKNOWN"
+    requested=re.findall(r", state ([A-Z_]+)(?=,|\s*\})",device)
+    committed=re.findall(r", committedState ([A-Z_]+)(?=,|\s*\})",device)
+    if len(requested)!=1 or len(committed)!=1:return "UNKNOWN"
+    if requested!=committed or committed!=default_state:return "TRANSITION"
+    status=committed[0]
+    explicit=re.findall(r"(?mi)^\s*Display Power: state=([A-Z_]+)\s*$",p)
+    controller=re.findall(r"(?m)^\s*m(?:Actual|Pending|Screen)State=([A-Z_]+)\s*$",d)
+    interactive=re.findall(r"(?mi)^\s*mInteractive=(true|false)\s*$",p)
+    ready=re.findall(r"(?mi)^\s*mScreenReady=(true|false)\s*$",d)
+    changing=re.findall(r"(?mi)^\s*mStateChangeInProgress=(true|false)\s*$",d)
+    if any(v.lower()=="false" for v in ready) or any(v.lower()=="true" for v in changing):return "TRANSITION"
+    if any(v.upper()!=status for v in explicit+controller):return "CONFLICT"
+    if status=="OFF" and any(v.lower()=="true" for v in interactive):return "CONFLICT"
+    if status=="ON" and any(v.lower()=="false" for v in interactive):return "CONFLICT"
+    if status in ("DOZE","DOZE_SUSPEND","ON_SUSPEND"):return "DOZE"
+    return status if status in ("OFF","ON") else "UNKNOWN"
+
+def screen_off(power,display=b""):
+    return screen_evidence(power,display)=="OFF"
 
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--serial",required=True)
+    p.add_argument("--journey",choices=("foreground","lock"),default="lock")
     p.add_argument("--apk",type=pathlib.Path,required=True)
     p.add_argument("--out",type=pathlib.Path,required=True)
     p.add_argument("--expected-apk-sha256",default=EXPECTED_APK_HASH)
@@ -235,6 +266,20 @@ def main():
                 if swipe(tree,scrolls>=4):scrolls+=1
             time.sleep(.5)
         stage(current_stage,"TIMEOUT");raise RuntimeError("Timed out waiting for exact stage evidence")
+    def observe_screen():
+        try:
+            power=adb("shell","dumpsys","power",timeout=3)
+            display=adb("shell","dumpsys","display",timeout=3)
+            return screen_evidence(power,display)
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError):return "QUERY_FAILED"
+    def require_screen_off(seconds=20):
+        deadline=time.monotonic()+seconds;observed="UNKNOWN"
+        while time.monotonic()<deadline:
+            observed=observe_screen()
+            if observed=="OFF":break
+            time.sleep(.5)
+        print("LAB_SCREEN:"+observed,flush=True)
+        if observed!="OFF":raise RuntimeError("Screen-off evidence not established")
     def operation(expected,name,seconds=12):
         end=time.monotonic()+seconds
         while time.monotonic()<end:
@@ -244,7 +289,11 @@ def main():
             time.sleep(.25)
         (a.out/(name+"-record-audio-unconfirmed.txt")).write_bytes(raw)
         raise RuntimeError("RECORD_AUDIO operation evidence unavailable or unexpected: "+name)
-    stage("INSTALL");adb("install",str(a.apk),timeout=120);stage("INSTALL","PASS")
+    stage("INSTALL")
+    # Fresh synthetic package only; do not overwrite any existing lab install.
+    packages=adb("shell","pm","list","packages",PACKAGE).decode("utf-8","replace").splitlines()
+    if "package:"+PACKAGE in packages:raise RuntimeError("Synthetic package already installed")
+    adb("install",str(a.apk),timeout=120);stage("INSTALL","PASS")
     # Deterministic emulator-only permission fixture. Manual permission dialog
     # UX remains separate; the explicit consent checkbox is still exercised.
     stage("PERMISSIONS");adb("shell","pm","grant",PACKAGE,"android.permission.RECORD_AUDIO")
@@ -258,14 +307,24 @@ def main():
         stage("START_TAP");start1=time.monotonic();tap("Start recording");stage("START_TAP","PASS")
         stage("RECORDING");wait("RECORDING","recording",exact=True);stage("RECORDING","PASS")
         stage("APP_OP_ACTIVE");operation(True,"recording");stage("APP_OP_ACTIVE","PASS")
-        time.sleep(5)
-        stage("LOCK");adb("shell","input","keyevent","223");time.sleep(5)
-        power=adb("shell","dumpsys","power");(a.out/"locked-power.txt").write_bytes(power)
-        if not screen_off(power):raise RuntimeError("Screen-off evidence not established")
-        stage("LOCK","PASS")
-        adb("shell","input","keyevent","224");adb("shell","wm","dismiss-keyguard")
-        stage("WAKE_RECORDING");wait("RECORDING","after-lock",exact=True);stage("WAKE_RECORDING","PASS")
-        stage("LOCK_APP_OP_ACTIVE");operation(True,"after-lock");stage("LOCK_APP_OP_ACTIVE","PASS")
+        if a.journey=="lock":
+            time.sleep(5)
+            stage("LOCK")
+            before=observe_screen();print("LAB_SCREEN:"+before,flush=True)
+            if before!="ON":raise RuntimeError("Screen-on control not established")
+            adb("shell","input","keyevent","223",timeout=5)
+            require_screen_off()
+            operation(True,"while-locked")
+            time.sleep(5)
+            after=observe_screen();print("LAB_SCREEN:"+after,flush=True)
+            if after!="OFF":raise RuntimeError("Screen-off dwell not established")
+            operation(True,"still-locked")
+            stage("LOCK","PASS")
+            adb("shell","input","keyevent","224",timeout=5);adb("shell","wm","dismiss-keyguard",timeout=5)
+            stage("WAKE_RECORDING");wait("RECORDING","after-lock",exact=True);stage("WAKE_RECORDING","PASS")
+            stage("LOCK_APP_OP_ACTIVE");operation(True,"after-lock");stage("LOCK_APP_OP_ACTIVE","PASS")
+        else:
+            time.sleep(10)
         stage("PAUSE_TAP");tap("Pause / release microphone");stop1=time.monotonic();stage("PAUSE_TAP","PASS")
         stage("PAUSED");paused=wait("PAUSED","paused",seconds=120,exact=True);stage("PAUSED","PASS")
         stage("PAUSE_APP_OP_INACTIVE");operation(False,"paused");stage("PAUSE_APP_OP_INACTIVE","PASS")
@@ -287,7 +346,7 @@ def main():
         if not (result["VERIFIED_TOTAL_MS"]>=first_ms+4000 and result["VERIFIED_TOTAL_MS"]<=int((stop1-start1+stop2-start2+3)*1000)):
             raise RuntimeError("Decoded duration did not match active-segment bounds.")
         stage("DURATION_BOUND","PASS");stage("COMPLETE","PASS")
-        (a.out/"result.txt").write_text("PASS: exact UI and journal SEALED; two nonempty segments; positive decoded durations within measured active interval; RECORD_AUDIO AppOps running during capture and inactive after stops; lock/wake exercised. No claim about physical device mic indicator.\n")
+        (a.out/"result.txt").write_text("PASS: exact UI and journal SEALED; two nonempty segments; positive decoded durations within measured active interval; RECORD_AUDIO AppOps running during capture and inactive after stops; "+("lock/wake exercised." if a.journey=="lock" else "foreground only.")+" No claim about physical device mic indicator.\n")
         print((a.out/"result.txt").read_text().strip())
     except BaseException:
         stage(current_stage,"FAILED")

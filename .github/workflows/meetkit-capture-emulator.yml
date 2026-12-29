@@ -14,12 +14,12 @@ concurrency:
 jobs:
   synthetic-capture:
     # The approved exact base limits this to one branch push, not recurring CI.
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == 'd839e11118201cdcc5b2c4e6c2a03ff9b3b51e1d'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == 'a87655de579217f83798b7d8e1402659e706f51b'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout exact candidate source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 1
