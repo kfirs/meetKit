@@ -309,6 +309,24 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             with smoke.history_detail_step('PRIVATE_UI'):pass
 
+    def test_history_back_list_is_not_selected_title(self):
+        tree=ET.Element('hierarchy')
+        def add(text,desc='',bounds='[0,0][720,100]',enabled='true',clickable='false'):
+            return ET.SubElement(tree,'node',{'package':P,'text':text,'content-desc':desc,'bounds':bounds,'visible-to-user':'true','enabled':enabled,'clickable':clickable})
+        add('Synthetic prior meeting')
+        detail=add('Finished local record','',bounds='[0,100][720,220]')
+        self.assertFalse(smoke.history_list_fixture_ready(tree,720,1280,320))
+        tree.remove(detail);add('Previous meetings','',bounds='[0,100][720,220]')
+        self.assertFalse(smoke.history_list_fixture_ready(tree,720,1280,320))
+        button=add('Open meeting','Open meeting: Synthetic prior meeting',bounds='[0,240][720,340]',clickable='true',enabled='false')
+        self.assertFalse(smoke.history_list_fixture_ready(tree,720,1280,320))
+        button.set('enabled','true');button.set('bounds','[0,240][720,300]')
+        self.assertFalse(smoke.history_list_fixture_ready(tree,720,1280,320))
+        button.set('bounds','[0,240][720,340]')
+        self.assertTrue(smoke.history_list_fixture_ready(tree,720,1280,320))
+        button.set('content-desc','Open meeting: other fixture')
+        self.assertFalse(smoke.history_list_fixture_ready(tree,720,1280,320))
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>

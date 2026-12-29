@@ -9,7 +9,7 @@ class ProductSafetySource(unittest.TestCase):
         self.assertIn("r.getActiveRecordingConfiguration()",r)
         self.assertIn("configs.get(0)",r)
         self.assertIn("own.isClientSilenced()",r)
-        self.assertLess(r.index("visiblePermit.getAsBoolean()"),r.index("r.start()"))
+        self.assertLess(r.index("visiblePermit.check()"),r.index("r.start()"))
         s=source("CaptureService.java");self.assertIn("getActiveNotifications()",s);self.assertIn("current.visibilityLost()",s)
         self.assertNotIn("getActiveRecordingConfigurations()",r)
         f=source("LegacyStopFence.java")
@@ -57,7 +57,8 @@ class ProductSafetySource(unittest.TestCase):
         self.assertIn("PROCESS.ownedBy(current,this)",s)
         self.assertIn("if(recoveryOnly){LegacyRecorder retained=recorder;retained.requestStop()",s)
         self.assertIn("onPause(){captureForeground=false;if(pendingStartTap!=null)pendingStartTap.revoke()",a)
-        self.assertIn("!visiblePermit.getAsBoolean()||stopRequested||signals.faulted()",r)
+        self.assertIn("if(admission!=Code.NONE)throw new Hold(admission)",r)
+        self.assertIn("if(stopRequested||signals.faulted())throw new Hold",r)
     def test_no_permission_or_capture_surface_expansion(self):
         s=source("MainActivity.java");r=source("LegacyRecorder.java")
         self.assertIn('if(!consent.isChecked())',s);self.assertIn('Build.VERSION.SDK_INT<29',s)

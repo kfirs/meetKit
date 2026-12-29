@@ -147,7 +147,7 @@ def scroll_region(tree,width,height,dpi):
     if len(nodes)!=1:return None
     return visible_rect(nodes[0],width,height,round(dpi*100/160))
 
-HISTORY_DETAIL_STEPS=('OPEN','READY','PAGE_ONE','NOTE_ONE','NEXT_PAGE','NOTE_TWELVE','PREVIOUS_PAGE','REFRESH','TRANSCRIPT','AGENT_DISABLED','BACK','REOPEN','LIST_RETURN')
+HISTORY_DETAIL_STEPS=('OPEN','READY','PAGE_ONE','NOTE_ONE','NEXT_PAGE','NOTE_TWELVE','PREVIOUS_PAGE','REFRESH','TRANSCRIPT','AGENT_DISABLED','BACK_TAP','BACK_LIST','REOPEN_TAP','REOPEN_READY','LIST_RETURN','DETAIL_ANCHOR','DETAIL_TITLE','DETAIL_STATUS')
 
 
 @contextmanager
@@ -171,6 +171,13 @@ def selected_fixture_ready(tree,width,height):
     if find_control(tree,'Selected meeting unavailable',width,height) is not None:raise AssertionError('Selected local record unavailable')
     return (find_control(tree,'Synthetic prior meeting',width,height) is not None and
             find_control(tree,'Finished local record',width,height,match='contains') is not None)
+
+
+
+def history_list_fixture_ready(tree,width,height,dpi):
+    """The same fixture title also appears in selected detail: insufficient alone."""
+    return (find_control(tree,'Previous meetings',width,height) is not None and
+            find_control(tree,'Open meeting: Synthetic prior meeting',width,height,action=True,min_height=round(dpi*48/160)) is not None)
 
 
 PREFLIGHT_STEPS=('APK','HOST_BOUNDARY','PACKAGE_PATH','PACKAGE_SHA','LAUNCHER','FRESHNESS','PERMISSIONS','VIEWPORT')
@@ -676,17 +683,44 @@ def main():
             sh("input","tap",str((x1+x2)//2),str((y1+y2)//2));time.sleep(.5);return
         raise AssertionError("Visible control changed before action")
 
+    def wait_list_fixture():
+        # The selected detail and list row deliberately share a title. Verify
+        # actual list heading + enabled 48dp Open action, never title alone.
+        deadline=time.monotonic()+12
+        for _ in range(4):
+            if time.monotonic()>deadline:break
+            if history_list_fixture_ready(xml(),width,height,dpi):return
+            time.sleep(.3)
+        reveal("Previous meetings")
+        reveal("Open meeting: Synthetic prior meeting",action=True)
+
     def wait_selected_fixture():
-        # loadSelectedMeeting/refresh is asynchronous and temporarily hides
-        # detail text. Poll the actual visible selected record, without blindly
-        # scrolling or retrying the action. Exact source status distinguishes it
-        # from the title in the previous-meetings list.
-        deadline=time.monotonic()+20
-        for _ in range(6):
+        # Async selected detail may finish with a different scroll offset
+        # after Back/reopen. First try the same-snapshot check; if necessary
+        # navigate the actual pane rather than requiring two labels to fit in
+        # one viewport. No second Open tap, no relaxed action target.
+        deadline=time.monotonic()+12
+        for _ in range(4):
             if time.monotonic()>deadline:break
             if selected_fixture_ready(xml(),width,height):return
             time.sleep(.4)
-        raise AssertionError("Selected fixture did not become visible")
+        with history_detail_step("DETAIL_ANCHOR"):
+            reveal("Back to previous meetings",action=True)
+        with history_detail_step("DETAIL_TITLE"):
+            # Worker first displays Loading selected meeting… then exactly the
+            # fixture title. Poll with no gesture while the heading is loading.
+            deadline=time.monotonic()+15
+            for _ in range(4):
+                if time.monotonic()>deadline:break
+                tree=xml()
+                if find_control(tree,"Selected meeting unavailable",width,height) is not None:raise AssertionError("Selected local record unavailable")
+                if find_control(tree,"Synthetic prior meeting",width,height) is not None:break
+                time.sleep(.4)
+            reveal("Synthetic prior meeting")
+        with history_detail_step("DETAIL_STATUS"):
+            reveal("Finished local record","contains")
+            # A final detail-only anchor prevents list-title false positives.
+            reveal("Back to previous meetings",action=True)
 
     def type_text(field,value):
         require((field,value) in {('Add agent display name','FixtureAgent'),('HTTPS server origin (optional)',FIXTURE_ORIGIN),('Writer token (never displayed or sent except to this server)','synthetic-fixture-only')},"Unexpected fixture field")
@@ -739,12 +773,16 @@ def main():
             tap("Refresh selected meeting");wait_selected_fixture();reveal("Evidence 1–10 of 12","contains")
         with history_detail_step("TRANSCRIPT"):reveal("Unavailable — no verified transcript for this legacy record.","contains")
         with history_detail_step("AGENT_DISABLED"):require(reveal("Send to agent").get("enabled")=="false","Unverified send enabled")
-        with history_detail_step("BACK"):
-            tap("Back to previous meetings");reveal("Synthetic prior meeting")
-        with history_detail_step("REOPEN"):
-            tap("Open meeting: Synthetic prior meeting");wait_selected_fixture()
+        with history_detail_step("BACK_TAP"):
+            tap("Back to previous meetings")
+        with history_detail_step("BACK_LIST"):
+            wait_list_fixture()
+        with history_detail_step("REOPEN_TAP"):
+            tap("Open meeting: Synthetic prior meeting")
+        with history_detail_step("REOPEN_READY"):
+            wait_selected_fixture()
         with history_detail_step("LIST_RETURN"):
-            tap("Meetings");reveal("Synthetic prior meeting")
+            tap("Meetings");wait_list_fixture()
         offline("after selected history")
         advance("SETTINGS_AGENT");tap("Settings · Agents");type_text("Add agent display name","FixtureAgent")
         tap("Add named agent");tap("Preferred agent");tap("FixtureAgent")

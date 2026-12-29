@@ -63,3 +63,5 @@ Actual product navigation organizes existing explicit-consent capture, previous 
 # Related
 
 [Private transport](transport.md), [separate-layer decision](../decisions/0001-capture-processing-delivery.md).
+
+- Optional API31+ immediate private foreground-service notice request preserves exact own-notice and gesture gates. Finite process-local first failure reason is displayed on capture status for diagnosis only; no raw exceptions or journal schema change. See `android/app/src/main/java/com/inpersonmeetkit/app/CaptureDiagnostic.java` and [legacy capture safety](../../android/LEGACY_CAPTURE_SAFETY.md). Actual device compatibility remains unqualified.

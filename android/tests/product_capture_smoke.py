@@ -181,6 +181,8 @@ PERMISSION_READ_ATTEMPTS=8
 # Own product UI strings only; never expose actual XML or arbitrary details.
 CAPTURE_UI_CODES={
     "Microphone recording":"RECORDING",
+    "Paused · microphone off":"PAUSED",
+    "Microphone not observed":"NOT_OBSERVED",
     "Microphone status unconfirmed · Pause available":"UNCONFIRMED",
     "Interrupted · review local evidence":"INTERRUPTED",
     "Capture status unavailable":"UNAVAILABLE",
@@ -195,17 +197,53 @@ CAPTURE_FAILURE_CODES={
     "Microphone release unconfirmed. Pause again; local files retained.":"RELEASE_UNCONFIRMED",
     "Microphone release unconfirmed. Pause to retry; new recording blocked.":"RELEASE_UNCONFIRMED",
 }
+# Finite product first-hold diagnosis contract. No journal schema change, no
+# arbitrary string/exception/log forwarding. Legacy builds omit the line.
+CAPTURE_DIAGNOSTIC_CODES=frozenset({
+    "FOREGROUND_GESTURE_UNAVAILABLE","FOREGROUND_START_REJECTED","MIC_OR_NOTIFICATION_PERMISSION_UNAVAILABLE",
+    "NOTIFICATION_NOT_POSTED","GESTURE_EXPIRED_BEFORE_RECORD","OWNER_OR_JOURNAL_UNAVAILABLE","SEGMENT_OPEN_FAILED",
+    "RECORDER_CREATE_FAILED","RECORDER_CONFIG_FAILED","RECORDER_PREPARE_FAILED",
+    "GESTURE_EXPIRED_AT_NATIVE_ADMISSION","NOTICE_UNAVAILABLE_AT_NATIVE_ADMISSION","NATIVE_START_FAILED",
+    "OWN_INPUT_UNCONFIRMED","OWN_INPUT_SILENCED","OWN_INPUT_ABSENT","INPUT_CONFIG_INVALID","INPUT_CALLBACK_ERROR",
+    "NATIVE_ERROR","NATIVE_LIMIT","NOTICE_LOST","START_CANCELED","RELEASE_UNCONFIRMED","STOP_OR_INPUT_DRAIN_FAILED",
+    "AAC_VALIDATION_FAILED","SEGMENT_COMMIT_FAILED","SEAL_FAILED","SERVICE_STOPPED","UNKNOWN",
+})
 def capture_ui_evidence(tree):
     nodes=[]
     for n in tree.iter("node"):
         if n.get("package")!=PACKAGE or n.get("class")!="android.widget.TextView" or n.get("visible-to-user")=="false":continue
         lines=n.get("text","").splitlines()
         if lines and lines[0] in CAPTURE_UI_CODES:nodes.append(lines)
-    if len(nodes)!=1:return ("AMBIGUOUS" if nodes else "UNKNOWN","UNKNOWN",False)
+    if len(nodes)!=1:return ("AMBIGUOUS" if nodes else "UNKNOWN","UNKNOWN",False,"UNAVAILABLE")
     lines=nodes[0];kind=CAPTURE_UI_CODES[lines[0]]
-    failure="NONE" if len(lines)==2 else CAPTURE_FAILURE_CODES.get(lines[-1],"UNKNOWN") if len(lines)>2 else "UNKNOWN"
-    preparing=kind=="UNCONFIRMED" and lines==["Microphone status unconfirmed · Pause available","STARTING • "+TITLE+" • 0 saved items"]
-    return kind,failure,preparing
+    prefix="Capture diagnostic: "
+    diagnostic_lines=[line for line in lines[1:] if line.startswith("Capture diagnostic:")]
+    reason="UNAVAILABLE"
+    details=lines
+    if diagnostic_lines:
+        candidate=diagnostic_lines[0]
+        if len(diagnostic_lines)!=1:
+            reason="AMBIGUOUS"
+        elif candidate!=lines[-1] or not candidate.startswith(prefix) or candidate[len(prefix):] not in CAPTURE_DIAGNOSTIC_CODES:
+            reason="UNKNOWN"
+        else:
+            reason=candidate[len(prefix):]
+            details=lines[:-1]
+    failure="NONE" if len(details)==2 and not diagnostic_lines else "DIAGNOSTIC_PRESENT" if len(details)==2 else CAPTURE_FAILURE_CODES.get(details[-1],"UNKNOWN") if len(details)>2 else "UNKNOWN"
+    preparing=kind=="UNCONFIRMED" and not diagnostic_lines and lines==["Microphone status unconfirmed · Pause available","STARTING • "+TITLE+" • 0 saved items"]
+    return kind,failure,preparing,reason
+
+CAPTURE_TARGETS={
+    "Microphone recording":"RECORDING",
+    "Paused · microphone off":"PAUSED",
+    "Microphone not observed":"NOT_OBSERVED",
+}
+def accepted_capture_ui(evidence,label):
+    require(label in CAPTURE_TARGETS,"UI_TARGET_UNKNOWN")
+    kind,failure,_,reason=evidence
+    if kind not in CAPTURE_TARGETS.values():return False
+    require(failure=="NONE" and reason=="UNAVAILABLE","UI_"+kind+"_FAILURE")
+    return kind==CAPTURE_TARGETS[label]
 
 def startup_journal_evidence(meeting,data):
     if not valid_id(meeting) or not isinstance(data,bytes) or not 0<len(data)<=MAX_MANIFEST:return "INVALID"
@@ -213,13 +251,12 @@ def startup_journal_evidence(meeting,data):
     except (ValueError,UnicodeError):return "INVALID"
     if not isinstance(j,dict) or j.get("meeting_id")!=meeting or j.get("title")!=TITLE or j.get("consent") is not True or j.get("automatic_upload") is not False or j.get("endpoint") or j.get("token_key") or j.get("open_photo") or j.get("recovery_required"):return "INVALID"
     state=j.get("state")
-    if state=="interrupted":return "INTERRUPTED"
-    if state not in {"starting","recording"}:return "OTHER"
+    if state not in {"starting","recording","interrupted"}:return "OTHER"
     if j.get("items")!=[]:return "OTHER"
-    if "open_segment" not in j:return "STARTING_NO_SEGMENT" if state=="starting" else "INVALID"
+    if "open_segment" not in j:return {"starting":"STARTING_NO_SEGMENT","interrupted":"INTERRUPTED_NO_SEGMENT","recording":"INVALID"}[state]
     segment=j.get("open_segment")
     if not isinstance(segment,dict) or not valid_id(segment.get("id")) or segment.get("filename")!=segment["id"]+".m4a" or not isinstance(segment.get("captured_at"),str) or not segment["captured_at"]:return "INVALID"
-    return "STARTING_OPEN" if state=="starting" else "RECORDING_OPEN"
+    return {"starting":"STARTING_OPEN","recording":"RECORDING_OPEN","interrupted":"INTERRUPTED_OPEN"}[state]
 
 def wait_preparing_ui(initial,read_ui,read_journal,read_notice,clock=time.monotonic,sleep=time.sleep):
     """No actions during the documented exact preparatory state; <=10s target."""
@@ -227,10 +264,10 @@ def wait_preparing_ui(initial,read_ui,read_journal,read_notice,clock=time.monoto
     evidence=initial
     for attempt in range(5):
         require(clock()<deadline,"UI_UNCONFIRMED_TIMEOUT")
-        kind,failure,preparing=evidence
-        if kind=="RECORDING" and failure=="NONE":return
+        kind,failure,preparing,reason=evidence
+        if kind=="RECORDING" and failure=="NONE" and reason=="UNAVAILABLE":return
         require(kind=="UNCONFIRMED","UI_"+kind)
-        require(preparing and failure=="NONE","UI_UNCONFIRMED_TERMINAL")
+        require(preparing and failure=="NONE" and reason=="UNAVAILABLE","UI_UNCONFIRMED_TERMINAL")
         require(read_journal()=="STARTING_OPEN","UI_UNCONFIRMED_JOURNAL")
         require(read_notice() is True,"UI_UNCONFIRMED_NOTIFICATION")
         require(clock()<deadline and attempt<4,"UI_UNCONFIRMED_TIMEOUT")
@@ -603,9 +640,9 @@ def main():
         try:return notification_present(sh("cmd","notification","list",timeout=2))
         except Hold:return None
     def diagnose_status(evidence):
-        kind,failure,_=evidence
+        kind,failure,_,reason=evidence
         def marker(name,value):print("PRODUCT_CAPTURE_HOLD:"+stage+":DIAG_"+name+"_"+value,flush=True)
-        marker("UI",kind);marker("FAILURE",failure)
+        marker("UI",kind);marker("FAILURE",failure);marker("REASON",reason)
         try:activity=op();marker("APPOPS","ACTIVE" if activity is True else "INACTIVE" if activity is False else "UNKNOWN")
         except Hold:marker("APPOPS","UNKNOWN")
         visible=startup_notice()
@@ -636,10 +673,9 @@ def main():
                     except Hold:
                         diagnose_status(latest[0]);raise
                 diagnose_status(evidence);raise Hold("UI_"+evidence[0])
-            if label=="Microphone recording" and evidence[0]=="RECORDING":
-                if evidence[1]!="NONE":diagnose_status(evidence);raise Hold("UI_RECORDING_FAILURE")
-                return True
-            return status(tree,label)
+            try:return accepted_capture_ui(evidence,label)
+            except Hold:
+                diagnose_status(evidence);raise
         tree=get_tree()
         if inspect(tree):return
         top()

@@ -143,10 +143,10 @@ class ProductCaptureHostTests(unittest.TestCase):
    root=ET.Element("root");ET.SubElement(root,"node",{"package":pkg,"class":"android.widget.TextView","text":text});return root
   line="Microphone status unconfirmed · Pause available"
   starting=capture_ui_evidence(ui(line+"\nSTARTING • "+TITLE+" • 0 saved items"))
-  self.assertEqual(starting,("UNCONFIRMED","NONE",True))
+  self.assertEqual(starting,("UNCONFIRMED","NONE",True,"UNAVAILABLE"))
   active=capture_ui_evidence(ui("Microphone recording\nRECORDING • "+TITLE+" • 0 saved items"))
-  self.assertEqual(active,("RECORDING","NONE",False))
-  self.assertEqual(capture_ui_evidence(ui(line+"\nSTARTING • "+TITLE+" • 0 saved items\nRecorder input interrupted. Local evidence will be retained for review.")),("UNCONFIRMED","INPUT_INTERRUPTED",False))
+  self.assertEqual(active,("RECORDING","NONE",False,"UNAVAILABLE"))
+  self.assertEqual(capture_ui_evidence(ui(line+"\nSTARTING • "+TITLE+" • 0 saved items\nRecorder input interrupted. Local evidence will be retained for review.")),("UNCONFIRMED","INPUT_INTERRUPTED",False,"UNAVAILABLE"))
   self.assertEqual(capture_ui_evidence(ui("Interrupted · review local evidence\nINTERRUPTED • "+TITLE+" • 0 saved items"))[0],"INTERRUPTED")
   self.assertEqual(capture_ui_evidence(ui("Capture status unavailable\nMeeting data unavailable."))[0],"UNAVAILABLE")
   self.assertEqual(capture_ui_evidence(ui(line+"\nSTARTING • "+TITLE+" • 0 saved items","other.app"))[0],"UNKNOWN")
@@ -154,13 +154,16 @@ class ProductCaptureHostTests(unittest.TestCase):
   j={"meeting_id":mid,"title":TITLE,"state":"starting","items":[],"consent":True,"automatic_upload":False,"endpoint":"","token_key":"","open_segment":{"id":seg,"filename":seg+".m4a","captured_at":"fixture"}}
   self.assertEqual(startup_journal_evidence(mid,manifest(j)),"STARTING_OPEN")
   self.assertEqual(startup_journal_evidence(mid,manifest(dict(j,state="recording"))),"RECORDING_OPEN")
-  self.assertEqual(startup_journal_evidence(mid,manifest(dict(j,state="interrupted"))),"INTERRUPTED")
+  self.assertEqual(startup_journal_evidence(mid,manifest(dict(j,state="interrupted"))),"INTERRUPTED_OPEN")
+  no_seg=dict(j,state="interrupted");no_seg.pop("open_segment")
+  self.assertEqual(startup_journal_evidence(mid,manifest(no_seg)),"INTERRUPTED_NO_SEGMENT")
+  self.assertEqual(startup_journal_evidence(mid,manifest(dict(j,state="interrupted",open_segment={"id":seg,"filename":"../other"}))),"INVALID")
   for bad in (dict(j,automatic_upload=True),dict(j,title="foreign"),dict(j,consent=False),dict(j,open_segment={"id":seg,"filename":"../other"})):
    self.assertEqual(startup_journal_evidence(mid,manifest(bad)),"INVALID")
   wait_preparing_ui(starting,lambda:active,lambda:"STARTING_OPEN",lambda:True,clock=lambda:0,sleep=lambda _:None)
-  for state in (("UNCONFIRMED","INPUT_INTERRUPTED",False),("UNAVAILABLE","NONE",False),("INTERRUPTED","NONE",False),("UNKNOWN","UNKNOWN",False)):
+  for state in (("UNCONFIRMED","INPUT_INTERRUPTED",False,"UNAVAILABLE"),("UNAVAILABLE","NONE",False,"UNAVAILABLE"),("INTERRUPTED","NONE",False,"UNAVAILABLE"),("UNKNOWN","UNKNOWN",False,"UNAVAILABLE")):
    with self.assertRaises(Hold):wait_preparing_ui(state,lambda:active,lambda:"STARTING_OPEN",lambda:True,clock=lambda:0,sleep=lambda _:None)
-  for journal in ("UNAVAILABLE","INVALID","INTERRUPTED","RECORDING_OPEN","STARTING_NO_SEGMENT"):
+  for journal in ("UNAVAILABLE","INVALID","INTERRUPTED_OPEN","INTERRUPTED_NO_SEGMENT","RECORDING_OPEN","STARTING_NO_SEGMENT"):
    with self.assertRaisesRegex(Hold,"UI_UNCONFIRMED_JOURNAL"):wait_preparing_ui(starting,lambda:active,lambda:journal,lambda:True,clock=lambda:0,sleep=lambda _:None)
   for notice in (False,None):
    with self.assertRaisesRegex(Hold,"UI_UNCONFIRMED_NOTIFICATION"):wait_preparing_ui(starting,lambda:active,lambda:"STARTING_OPEN",lambda:notice,clock=lambda:0,sleep=lambda _:None)
@@ -173,6 +176,38 @@ class ProductCaptureHostTests(unittest.TestCase):
   notices=iter((True,False));wait_finished_notification(lambda:True,lambda:False,lambda:next(notices),clock=lambda:0,sleep=lambda _:None)
   for op,notice in ((True,False),(None,False),(False,None),(False,True)):
    with self.assertRaises(Hold):wait_finished_notification(lambda:True,lambda:op,lambda:notice,clock=lambda:0,sleep=lambda _:None)
+ def test_finite_native_failure_diagnostic_only(self):
+  from product_capture_smoke import capture_ui_evidence,CAPTURE_DIAGNOSTIC_CODES,wait_preparing_ui
+  line="Interrupted · review local evidence\nINTERRUPTED • "+TITLE+" • 0 saved items\nCapture interrupted. Review the retained local files; no automatic upload."
+  def ui(value,pkg=PACKAGE):
+   root=ET.Element("root");ET.SubElement(root,"node",{"package":pkg,"class":"android.widget.TextView","text":value});return root
+  self.assertEqual(capture_ui_evidence(ui(line)),("INTERRUPTED","INTERRUPTED",False,"UNAVAILABLE"))
+  for code in CAPTURE_DIAGNOSTIC_CODES:
+   self.assertEqual(capture_ui_evidence(ui(line+"\nCapture diagnostic: "+code)),("INTERRUPTED","INTERRUPTED",False,code))
+  for raw in ("private filename","NATIVE_START_FAILED extra","OWN_INPUT_SILENCED/secret","NONE"):
+   result=capture_ui_evidence(ui(line+"\nCapture diagnostic: "+raw))
+   self.assertEqual(result[3],"UNKNOWN");self.assertNotIn(raw,result)
+  self.assertEqual(capture_ui_evidence(ui(line+"\nCapture diagnostic: NATIVE_ERROR\nCapture diagnostic: NOTICE_LOST"))[3],"AMBIGUOUS")
+  self.assertEqual(capture_ui_evidence(ui(line+"\nCapture diagnostic: NATIVE_ERROR","foreign.app"))[3],"UNAVAILABLE")
+  starting="Microphone status unconfirmed · Pause available\nSTARTING • "+TITLE+" • 0 saved items"
+  for suffix in ("NATIVE_ERROR","/private/path"):
+   evidence=capture_ui_evidence(ui(starting+"\nCapture diagnostic: "+suffix))
+   self.assertFalse(evidence[2])
+   with self.assertRaises(Hold):wait_preparing_ui(evidence,lambda:("RECORDING","NONE",False,"UNAVAILABLE"),lambda:"STARTING_OPEN",lambda:True,clock=lambda:0,sleep=lambda _:None)
+ def test_all_accepted_capture_statuses_reject_any_failure_diagnostic(self):
+  from product_capture_smoke import capture_ui_evidence,accepted_capture_ui
+  from pathlib import Path
+  for label,kind,detail in [("Microphone recording","RECORDING","RECORDING • "+TITLE+" • 0 saved items"),("Paused · microphone off","PAUSED","PAUSED • "+TITLE+" • 1 saved items"),("Microphone not observed","NOT_OBSERVED","Ready")]:
+   def ui(value,pkg=PACKAGE):
+    root=ET.Element("root");ET.SubElement(root,"node",{"package":pkg,"class":"android.widget.TextView","text":value});return root
+   clean=label+"\n"+detail
+   self.assertTrue(accepted_capture_ui(capture_ui_evidence(ui(clean)),label))
+   for suffix in ("\nCapture diagnostic: NATIVE_ERROR","\nCapture diagnostic: unknown/path","\nCapture diagnostic:NATIVE_ERROR","\nCapture diagnostic: NATIVE_ERROR\nCapture diagnostic: NOTICE_LOST","\nCapture interrupted. Review the retained local files; no automatic upload."):
+    with self.assertRaisesRegex(Hold,"UI_"+kind+"_FAILURE"):accepted_capture_ui(capture_ui_evidence(ui(clean+suffix)),label)
+   self.assertFalse(accepted_capture_ui(capture_ui_evidence(ui(clean,"other.app")),label))
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  self.assertIn("try:return accepted_capture_ui(evidence,label)",source)
+  self.assertNotIn("return status(tree,label)",source)
  def test_appops_and_notification(self):
   self.assertIs(appops("RECORD_AUDIO: allow; time=+1s ago; running"),True)
   self.assertIs(appops("RECORD_AUDIO: allow; duration=+10s"),False)

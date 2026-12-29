@@ -332,7 +332,7 @@ public class MainActivity extends Activity {
                 refreshing=false;if(isDestroyed()||!visible)return;
                 activeId=rid;activeState=rs;activePhotoId=rp;
                 if(pendingPhoto!=null&&(!pendingPhoto.equals(rp)||!rid.equals(pendingMeeting))){pendingPhoto=null;pendingMeeting=null;}
-                status.setText((CaptureService.inputUnconfirmed?"Microphone status unconfirmed · Pause available":LivingProductState.captureStatus(rs,MeetingStore.validId(CaptureService.microphoneMeeting),good))+"\n"+rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure));
+                status.setText((CaptureService.inputUnconfirmed?"Microphone status unconfirmed · Pause available":LivingProductState.captureStatus(rs,MeetingStore.validId(CaptureService.microphoneMeeting),good))+"\n"+rd+(CaptureService.failure.isEmpty()?"":"\n"+CaptureService.failure)+CaptureDiagnostic.line(CaptureService.failureReason));
                 boolean ready=good&&!operation.get()&&!CaptureService.busy&&!CaptureService.launchPending&&SystemClock.elapsedRealtime()-lastCommand>300;
                 controls(!rid.isEmpty(),CaptureService.running,rs,ready);
                 refreshUploadConsent(savedOrigin,savedKey,checked,ready);
@@ -389,7 +389,7 @@ public class MainActivity extends Activity {
             handler.post(()->{
                 operation.set(false);
                 if(id[0].isEmpty()||!visible||!captureForeground||isDestroyed()||pendingStartTap!=originalTap||!originalTap.fresh(SystemClock.elapsedRealtime())){
-                    originalTap.revoke();
+                    originalTap.revoke();CaptureService.preDispatchFailure(id[0].isEmpty()?CaptureDiagnostic.Code.OWNER_OR_JOURNAL_UNAVAILABLE:CaptureDiagnostic.Code.GESTURE_EXPIRED_BEFORE_RECORD);
                     CaptureService.launchPending=false;if(!id[0].isEmpty())IO.execute(()->{try{MeetingStore.interrupt(this,id[0]);}catch(Exception ignored){}});
                     if(visible){if(auto)invalidateUploadConsent();toast("Could not start; check server setup, permissions and storage.");}refresh();return;
                 }
@@ -415,11 +415,11 @@ public class MainActivity extends Activity {
         if("start".equals(action)||"resume".equals(action)){
             if(!captureForeground){CaptureService.launchPending=false;refresh();return;}
             if(startGesture!=null)startGesture.revoke();LegacyStartGesture.Tap tap="start".equals(action)?originalTap:new LegacyStartGesture.Tap(SystemClock.elapsedRealtime());startGesture=CaptureService.stageGesture(id,action,tap);
-            if(startGesture==null){CaptureService.launchPending=false;toast("Recording request expired or release unavailable. Review local state before retrying.");refresh();return;}
+            if(startGesture==null){CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_GESTURE_UNAVAILABLE);CaptureService.launchPending=false;toast("Recording request expired or release unavailable. Review local state before retrying.");refresh();return;}
             i.putExtra("generation",startGesture.generation);
         }
         try{if(action.equals("start"))startForegroundService(i);else startService(i);}
-        catch(Exception e){if(startGesture!=null)startGesture.revoke();CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
+        catch(Exception e){if(startGesture!=null)startGesture.revoke();if("start".equals(action)||"resume".equals(action))CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_START_REJECTED);CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
         refresh();
     }
     private void toggle(){
