@@ -1,0 +1,8 @@
+<!-- Separate installable fictional UI only. Not the production Gradle manifest. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.inpersonmeetkit.demo">
+    <application android:theme="@style/LivingMeetingDemoTheme" android:allowBackup="false" android:label="MeetKit Living Demo" android:supportsRtl="true">
+        <activity android:name="com.inpersonmeetkit.app.LivingMeetingDemoActivity" android:exported="true" android:theme="@style/LivingMeetingDemoTheme" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="false">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+    </application>
+</manifest>
