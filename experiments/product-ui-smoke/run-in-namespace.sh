@@ -102,8 +102,8 @@ except HostBoundaryHold as exc:
     print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr);raise SystemExit(1)
 PYHOST
 guest_rootless_setup
-# Host and guest identity/radio proof is mandatory before and after the
-# optional unprivileged topology read. No route data is assumed on denial.
+# Host and exact guest identity proof is mandatory before and after the
+# optional virtual radio/topology diagnostics. No radio/route state assumed.
 classification=$(setup_receipt PROOF_NETWORK env PYTHONPATH="$repo/android/tests" "$python" - "$epid" "$ns" <<'PY'
 import os,sys,pathlib,subprocess
 from product_settings_smoke import verify_ui_external_boundary,verify_ui_host_boundary,HostBoundaryHold
@@ -113,11 +113,13 @@ try:
     result=verify_ui_external_boundary(lambda:verify_ui_host_boundary(int(sys.argv[1]),sys.argv[2],"MeetMeKitUI","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"])),lambda:subprocess.check_output(["adb","devices"],text=True,timeout=5).strip(),sh,probe)
 except HostBoundaryHold as exc:
     print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr);raise SystemExit(1)
-print(result)
+print(*result)
 PY
 )
-[[ "$classification" == GUEST_LOOPBACK_ONLY_HOST_BOUNDARY || "$classification" == GUEST_VIRTUAL_ROUTES_RETAINED || "$classification" == GUEST_TOPOLOGY_UNAVAILABLE ]] || { setup_hold PROOF_NETWORK;exit 1; }
-echo "PRODUCT_UI_CHILD:$classification"
+[[ "$classification" =~ ^(GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE)\ (RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$ ]] || { setup_hold PROOF_NETWORK;exit 1; }
+read -r topology radio <<<"$classification"
+echo "PRODUCT_UI_CHILD:$topology"
+echo "PRODUCT_UI_CHILD:$radio"
 pkg=com.inpersonmeetkit.app
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_UI_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
 [[ -z "$packages" ]] || { echo "PRODUCT_UI_CHILD:HOLD_PREEXISTING_PACKAGE";exit 1; }
@@ -140,7 +142,10 @@ set -e
 if [[ "${smoke_status[*]}" == "0 0" ]]; then
   [[ $(grep -c '^OFFLINE verified:' "$base/smoke.log") == 11 ]] || { echo "PRODUCT_UI_CHILD:HOLD_ISOLATION_RECEIPT";exit 1; }
   grep -q '^PASS: exact product label/icon/launcher,' "$base/smoke.log" || { echo "PRODUCT_UI_CHILD:HOLD_SMOKE_RECEIPT";exit 1; }
-  if grep -q '^OFFLINE verified: .* GUEST_TOPOLOGY_UNAVAILABLE$' "$base/smoke.log"; then echo "PRODUCT_UI_CHILD:GUEST_TOPOLOGY_UNAVAILABLE";fi
+  if grep -Eq '^OFFLINE verified: .* GUEST_TOPOLOGY_UNAVAILABLE (RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/smoke.log"; then echo "PRODUCT_UI_CHILD:GUEST_TOPOLOGY_UNAVAILABLE";fi
+  for radio in RADIO_UNAVAILABLE RADIO_OTHER; do
+    if grep -Eq "^OFFLINE verified: .* (GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE) $radio$" "$base/smoke.log"; then echo "PRODUCT_UI_CHILD:$radio";fi
+  done
   setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
   setup_step SHELL_UID guest_shell_identity
   echo "PRODUCT_UI_CHILD:PASS"

@@ -113,16 +113,11 @@ PYHOST
 # newly created named loopback-only namespace, not guest NIC removal, prevents
 # external egress for this synthetic fixture. Never invoke adb root/unroot.
 guest_rootless_setup
-airplane=$(setup_receipt PROOF_AIRPLANE adb_local shell settings get global airplane_mode_on) || exit 1
-wifi=$(setup_receipt PROOF_WIFI adb_local shell settings get global wifi_on) || exit 1
-mobile=$(setup_receipt PROOF_MOBILE adb_local shell settings get global mobile_data) || exit 1
-guest_uid=$(read_receipt adb_probe shell id -u) || exit 1
-[[ "$guest_uid" == 2000 && "$airplane" == 1 && "$wifi" == 0 && "$mobile" == 0 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_GUEST_SETTINGS";exit 1; }
-# Host external-egress and exact guest UID/radio are mandatory before AND after
-# bounded read-only topology diagnostic. No guest privilege or network mutation.
+# Host external-egress and guest UID/identity are mandatory before AND after
+# optional bounded radio and topology diagnostics. No guest privilege change.
 setup_capture PROOF_NETWORK "$base/guest-boundary.txt" env PYTHONPATH="$repo/android/tests" "$python" - "$epid" "$netns" <<'PYNET'
 import pathlib,sys,os,subprocess
-from product_settings_smoke import verify_host_emulator,HostBoundaryHold,observe_guest_topology
+from product_settings_smoke import verify_host_emulator,HostBoundaryHold,observe_guest_topology,observe_guest_radios
 from product_capture_smoke import verify_capture_boundary,Hold
 def sh(*args):
     return subprocess.check_output(["adb","-s","emulator-5554","shell",*args],text=True,timeout=4,stderr=subprocess.PIPE).strip()
@@ -135,18 +130,21 @@ def host_and_sole():
         raise Hold("EMULATOR_IDENTITY")
     return True
 try:
-    print(verify_capture_boundary(host_and_sole,lambda:sh("id","-u"),
-        lambda:sh("settings","get","global","airplane_mode_on"),
-        lambda:sh("settings","get","global","wifi_on"),
-        lambda:sh("settings","get","global","mobile_data"),
-        lambda:observe_guest_topology(sh)))
+    radio,topology=verify_capture_boundary(host_and_sole,lambda:sh("id","-u"),
+        lambda:observe_guest_radios(sh),lambda:observe_guest_topology(sh))
+    print(radio)
+    print(topology)
 except HostBoundaryHold as exc:
     print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr)
     raise SystemExit(1)
 except (Hold,subprocess.SubprocessError,OSError,UnicodeError):
     raise SystemExit(1)
 PYNET
-guest_boundary=$(cat "$base/guest-boundary.txt")
+mapfile -t guest_diagnostics <"$base/guest-boundary.txt"
+[[ "${#guest_diagnostics[@]}" == 2 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PROOF_NETWORK";exit 1; }
+guest_radio=${guest_diagnostics[0]}
+guest_boundary=${guest_diagnostics[1]}
+case "$guest_radio" in RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:$guest_radio";; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PROOF_NETWORK";exit 1;;esac
 case "$guest_boundary" in GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:$guest_boundary";; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PROOF_NETWORK";exit 1;;esac
 pkg=com.inpersonmeetkit.app
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
@@ -164,6 +162,7 @@ capture_status=("${PIPESTATUS[@]}")
 set -e
 # Exact fixed optional diagnostic only; never raw guest data.
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/capture.log" | head -1 || true
+grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/capture.log" | sort -u || true
 if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass; then
   echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS"
 else

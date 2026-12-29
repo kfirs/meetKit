@@ -163,18 +163,18 @@ class SmokeTest(unittest.TestCase):
             calls.append(args);raise subprocess.CalledProcessError(1,'ip')
         host_calls=[]
         def host():host_calls.append(True);return True
-        self.assertEqual(smoke.verify_ui_external_boundary(host,inventory,lambda *cmd:good[cmd],denied),'GUEST_TOPOLOGY_UNAVAILABLE')
-        self.assertEqual(len(host_calls),2);self.assertEqual(len(calls),1)
-        for key,value in ((('id','-u'),'0'),(('getprop','ro.build.version.sdk'),'34'),(('getprop','ro.kernel.qemu'),'0'),(('settings','get','global','airplane_mode_on'),'0'),(('settings','get','global','wifi_on'),'1'),(('settings','get','global','mobile_data'),'1')):
+        self.assertEqual(smoke.verify_ui_external_boundary(host,inventory,lambda *cmd:good[cmd],denied),('GUEST_TOPOLOGY_UNAVAILABLE','RADIO_UNAVAILABLE'))
+        self.assertEqual(len(host_calls),2);self.assertEqual(len(calls),2)
+        for key,value in ((('id','-u'),'0'),(('getprop','ro.build.version.sdk'),'34'),(('getprop','ro.kernel.qemu'),'0')):
             bad=dict(good);bad[key]=value
             with self.subTest(key=key),self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(host,inventory,lambda *cmd:bad[cmd],denied)
         for before_after in ((False,True),(True,False)):
             states=iter(before_after)
             with self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(lambda:next(states),inventory,lambda *cmd:good[cmd],denied)
-        # A radio state change during the optional command denies final gate.
+        # A UID change during an optional command denies final gate.
         current=dict(good)
         def denied_change(*args):
-            current[('settings','get','global','wifi_on')]='1';return denied(*args)
+            current[('id','-u')]='0';return denied(*args)
         with self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(host,inventory,lambda *cmd:current[cmd],denied_change)
         with self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(host,lambda:'List of devices attached',lambda *cmd:good[cmd],denied)
         with self.assertRaises(smoke.HostBoundaryHold):smoke.verify_ui_external_boundary(lambda:(_ for _ in ()).throw(smoke.HostBoundaryHold('HOST_NETWORK')),inventory,lambda *cmd:good[cmd],denied)
@@ -184,6 +184,22 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(TypeError):smoke.observe_guest_topology(lambda *cmd:(_ for _ in ()).throw(TypeError()))
         rows=iter(('1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN','1: lo inet 127.0.0.1/8 scope host lo','1: lo inet6 ::1/128 scope host','local 127.0.0.1 dev lo table local proto kernel scope host','local ::1 dev lo table local proto kernel metric 0 pref medium'))
         self.assertEqual(smoke.observe_guest_topology(lambda *cmd:next(rows)),'GUEST_LOOPBACK_ONLY_HOST_BOUNDARY')
+
+    def test_optional_radio_observations_do_not_make_guest_or_host_pass(self):
+        import subprocess
+        identity={('id','-u'):'2000',('getprop','ro.build.version.sdk'):'35',('getprop','ro.kernel.qemu'):'1'}
+        inventory=lambda:'List of devices attached\nemulator-5554\tdevice'
+        for values,expected in ((('1','0','0'),'RADIO_OFF_VERIFIED'),(('0','0','1'),'RADIO_OTHER'),(('1','null','0'),'RADIO_UNAVAILABLE'),(('1','','0'),'RADIO_UNAVAILABLE'),(('1','unknown','0'),'RADIO_UNAVAILABLE')):
+            radio=dict(zip(('airplane_mode_on','wifi_on','mobile_data'),values))
+            def probe(*cmd):
+                if cmd[0]=='ip':raise subprocess.CalledProcessError(1,'ip')
+                return radio[cmd[-1]]
+            self.assertEqual(smoke.verify_ui_external_boundary(lambda:True,inventory,lambda *cmd:identity[cmd],probe),('GUEST_TOPOLOGY_UNAVAILABLE',expected))
+            with self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(lambda:False,inventory,lambda *cmd:identity[cmd],probe)
+            with self.assertRaises(AssertionError):smoke.verify_ui_external_boundary(lambda:True,inventory,lambda *cmd:'0',probe)
+        with self.assertRaises(TypeError):smoke.observe_guest_radios(lambda *cmd:(_ for _ in ()).throw(TypeError()))
+        class ExpectedHold(Exception):pass
+        self.assertEqual(smoke.observe_guest_radios(lambda *cmd:(_ for _ in ()).throw(ExpectedHold()),failure_types=(ExpectedHold,)),'RADIO_UNAVAILABLE')
 
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">

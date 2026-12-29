@@ -266,23 +266,33 @@ def observe_guest_topology(sh,*,failure_types=()):
     except AssertionError:return 'GUEST_TOPOLOGY_UNAVAILABLE'
 
 
+GUEST_RADIO_STATES=frozenset({'RADIO_OFF_VERIFIED','RADIO_UNAVAILABLE','RADIO_OTHER'})
+
+
+def observe_guest_radios(sh,*,failure_types=()):
+    """Optional virtual guest radio diagnostic, never host egress proof."""
+    names=('airplane_mode_on','wifi_on','mobile_data')
+    try:values=tuple(sh('settings','get','global',name).strip() for name in names)
+    except (OSError,subprocess.SubprocessError,UnicodeError)+failure_types:return 'RADIO_UNAVAILABLE'
+    if any(value not in {'0','1'} for value in values):return 'RADIO_UNAVAILABLE'
+    return 'RADIO_OFF_VERIFIED' if values==('1','0','0') else 'RADIO_OTHER'
+
+
 def verify_ui_external_boundary(host,inventory,sh,probe):
-    """Host kernel boundary and exact unprivileged guest/radio gates mandatory.
-    Repeat positive evidence after optional topology (including read failure).
+    """Host kernel boundary and exact unprivileged guest identity mandatory.
+    Repeat positive evidence after optional virtual radio/topology diagnostics.
     """
     def required():
         require(host() is True,"Host boundary not confirmed")
         require(inventory()=="List of devices attached\nemulator-5554\tdevice","Sole emulator required")
         require(sh('id','-u')=='2000',"Guest shell must be unprivileged")
         require(sh('getprop','ro.build.version.sdk')=='35' and sh('getprop','ro.kernel.qemu')=='1',"Guest identity mismatch")
-        require(sh('settings','get','global','airplane_mode_on')=='1',"Airplane mode required")
-        require(sh('settings','get','global','wifi_on')=='0',"Wi-Fi must be off")
-        require(sh('settings','get','global','mobile_data')=='0',"Mobile data must be off")
     required()
+    radio=observe_guest_radios(probe)
     classification=observe_guest_topology(probe)
     required()
-    require(classification in GUEST_TOPOLOGY_STATES,"Unknown topology classification")
-    return classification
+    require(classification in GUEST_TOPOLOGY_STATES and radio in GUEST_RADIO_STATES,"Unknown diagnostic classification")
+    return classification,radio
 
 HOST_BOUNDARY_CODES=frozenset({'IDENTITY','NAMESPACE','PRIVILEGE','EXECUTABLE','ARGV','MEDIA','ENVIRONMENT','ENV_FORMAT','ENV_PATHS','ENV_AUDIO','ENV_OVERRIDE','ENV_LIBRARY','ENV_ENGINE','ADB_OVERRIDE','HOST_NETWORK'})
 
@@ -438,13 +448,13 @@ def main():
 
     def offline(stage):
         try:
-            classification=verify_ui_external_boundary(
+            classification,radio=verify_ui_external_boundary(
                 lambda:verify_ui_host_boundary(args.emulator_pid,args.netns,"MeetMeKitUI",args.serial,Path(os.environ["ANDROID_HOME"])),
                 lambda:subprocess.check_output(["adb","devices"],text=True,timeout=5).strip(),sh,
                 lambda *cmd:subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,timeout=4,stderr=subprocess.PIPE).strip())
         except HostBoundaryHold as exc:
             print("HOST_BOUNDARY_HOLD:"+exc.code,flush=True);raise
-        print("OFFLINE verified:",stage,classification)
+        print("OFFLINE verified:",stage,classification,radio)
 
     require(sh("getprop","ro.kernel.qemu")=="1","Not an emulator")
     offline("before launch")

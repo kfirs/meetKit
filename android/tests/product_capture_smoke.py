@@ -199,23 +199,23 @@ def verify_unconsented(tree,package_focus,grants,operation,service_dump,notifica
     require(package_focus==PACKAGE and grants=={RECORD:False,NOTIFY:False} and operation is not True and no_service(service_dump) and notification is False,"NEGATIVE_CONSENT")
 
 GUEST_TOPOLOGY_STATES={"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_VIRTUAL_ROUTES_RETAINED","GUEST_TOPOLOGY_UNAVAILABLE"}
+GUEST_RADIO_STATES={"RADIO_OFF_VERIFIED","RADIO_UNAVAILABLE","RADIO_OTHER"}
 
 def verify_virtual_audio_environment(environ):
     """Actual harness entry preflight: capture mode must use virtual audio."""
     require(environ.get("QEMU_AUDIO_DRV")=="none" and environ.get("PULSE_SERVER")==VIRTUAL_AUDIO,"HOST_AUDIO")
 
-def verify_capture_boundary(host_check,guest_uid,airplane,wifi,mobile,observe_topology):
-    """Host external-egress + ordinary guest control proof, topology diagnostic only."""
+def verify_capture_boundary(host_check,guest_uid,observe_radios,observe_topology):
+    """Host external-egress + ordinary guest identity mandatory; guest diagnostics only."""
     require(host_check() is True,"HOST_NAMESPACE")
     require(guest_uid()=="2000","GUEST_UID")
-    require((airplane(),wifi(),mobile())==("1","0","0"),"GUEST_RADIO")
+    radio=observe_radios()
     state=observe_topology()
-    require(state in GUEST_TOPOLOGY_STATES,"GUEST_NETWORK_UNKNOWN")
-    # Mandatory host process/netns + UID/radio again, independent of diagnostic.
+    require(radio in GUEST_RADIO_STATES and state in GUEST_TOPOLOGY_STATES,"GUEST_DIAGNOSTIC_UNKNOWN")
+    # Mandatory host process/netns + exact UID again, independent of diagnostics.
     require(host_check() is True,"HOST_NAMESPACE")
     require(guest_uid()=="2000","GUEST_UID")
-    require((airplane(),wifi(),mobile())==("1","0","0"),"GUEST_RADIO")
-    return state
+    return radio,state
 
 def verify_host_process(pid,netns,avd,serial,sdk):
     """Shared exact host process proof, capture mode only."""
@@ -255,7 +255,7 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--virtual-silence-host-mic-disabled",action="store_true",required=True)
     a=parser.parse_args()
-    stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False
+    stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set()
     def adb(*args,timeout=8):return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
     def dump():
@@ -271,22 +271,23 @@ def main():
     def assert_op(expected):
         require(op() is expected,"APPOPS_UNCONFIRMED")
     def assert_offline():
-        # Topology is diagnostic; exact host kernel confinement and ordinary
-        # guest UID/radio readback remain mandatory before and after observation.
+        # Radio and topology are diagnostic; exact host kernel confinement and
+        # ordinary guest UID/identity remain mandatory before and after observation.
         nonlocal topology_unavailable_reported
-        from product_settings_smoke import observe_guest_topology
+        from product_settings_smoke import observe_guest_topology,observe_guest_radios
         def host_and_sole():
             require(verify_host_process(a.emulator_pid,a.netns,a.avd,a.serial,Path(os.environ["ANDROID_HOME"])) is True,"HOST_NAMESPACE")
             require(run_cmd(["adb","devices"]).decode().split()==["List","of","devices","attached",a.serial,"device"],"EMULATOR_SOLE")
             require(sh("getprop","ro.kernel.qemu",timeout=4).strip()=="1" and sh("getprop","ro.build.version.sdk",timeout=4).strip()=="35","EMULATOR_IDENTITY")
             return True
-        state=verify_capture_boundary(
+        radio,state=verify_capture_boundary(
             host_and_sole,
             lambda:sh("id","-u").strip(),
-            lambda:sh("settings","get","global","airplane_mode_on").strip(),
-            lambda:sh("settings","get","global","wifi_on").strip(),
-            lambda:sh("settings","get","global","mobile_data").strip(),
+            lambda:observe_guest_radios(lambda *args:sh(*args,timeout=3).strip(),failure_types=(Hold,)),
             lambda:observe_guest_topology(lambda *args:sh(*args,timeout=3),failure_types=(Hold,)))
+        if radio not in radio_reported:
+            print("PRODUCT_CAPTURE_GUEST_RADIO:"+radio,flush=True)
+            radio_reported.add(radio)
         if state=="GUEST_TOPOLOGY_UNAVAILABLE" and not topology_unavailable_reported:
             print("PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE",flush=True)
             topology_unavailable_reported=True
