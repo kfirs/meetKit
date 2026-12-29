@@ -101,8 +101,13 @@ echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:BOOT"
 # Exact host process/netns proof before any guest radio command.
 setup_step HOST_BOUNDARY env PYTHONPATH="$repo/android/tests" "$python" - "$epid" "$netns" <<'PYHOST'
 import pathlib,sys,os
-from product_capture_smoke import verify_host_process
-assert verify_host_process(int(sys.argv[1]),sys.argv[2],"MeetMeKitVirtualCapture","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"])) is True
+from product_settings_smoke import verify_host_emulator,HostBoundaryHold
+try:
+    if verify_host_emulator(int(sys.argv[1]),sys.argv[2],"MeetMeKitVirtualCapture","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]),audio_capture=True) is not True:
+        raise HostBoundaryHold("IDENTITY")
+except HostBoundaryHold as exc:
+    print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr)
+    raise SystemExit(1)
 PYHOST
 # Rootless guest: exact ordinary shell UID plus radio controls. The host's
 # newly created named loopback-only namespace, not guest NIC removal, prevents
@@ -122,10 +127,14 @@ guest_uid=$(read_receipt adb_probe shell id -u) || exit 1
 # Product harness checks it again before/during/after every stage and cleanup.
 setup_capture PROOF_NETWORK "$base/guest-boundary.txt" env PYTHONPATH="$repo/android/tests" "$python" - "$base" "$epid" "$netns" <<'PYNET'
 import pathlib,sys,os
-from product_capture_smoke import verify_host_process
-from product_settings_smoke import classify_guest_network
+from product_settings_smoke import verify_host_emulator,HostBoundaryHold,classify_guest_network
 root=pathlib.Path(sys.argv[1])
-verify_host_process(int(sys.argv[2]),sys.argv[3],"MeetMeKitVirtualCapture","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]))
+try:
+    if verify_host_emulator(int(sys.argv[2]),sys.argv[3],"MeetMeKitVirtualCapture","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]),audio_capture=True) is not True:
+        raise HostBoundaryHold("IDENTITY")
+except HostBoundaryHold as exc:
+    print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr)
+    raise SystemExit(1)
 print(classify_guest_network(*[(root/(n+".txt")).read_text() for n in ("link","addr4","addr6","route4","route6")]))
 PYNET
 guest_boundary=$(cat "$base/guest-boundary.txt")

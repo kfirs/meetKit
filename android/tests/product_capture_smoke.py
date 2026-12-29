@@ -8,7 +8,6 @@ The wrapper owns emulator startup/teardown; this script never starts an emulator
 import argparse
 import hashlib
 import importlib.util
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -97,66 +96,13 @@ def notification_present(raw):
     require(len(own)<=1 and all(key[2]=="50" for key in own),"NOTIFICATION_SCOPE")
     return len(own)==1
 
-def loopback_network(token,version):
-    try:
-        address=ipaddress.ip_network(token,strict=False)
-        return address.version==version and address.subnet_of(ipaddress.ip_network("127.0.0.0/8" if version==4 else "::1/128"))
-    except ValueError:return False
-
 def verify_offline(links,addr4,addr6,route4,route6):
-    """Only explicit loopback state; reject missing evidence or routable non-loopback."""
-    seen=set();indices={}
-    for line in links.splitlines():
-        m=re.match(r"^(\d+):[ \t]+([^:\s]+):[ \t]+<([^>]*)>.*\bstate[ \t]+([A-Z_]+)(?:[ \t]|$)",line.strip())
-        require(m is not None,"NETWORK_LINK_UNKNOWN")
-        index=int(m[1]);raw_name=m[2];name=raw_name.split("@",1)[0];flags=set(m[3].split(","))
-        require(index>0 and index not in indices and name not in seen,"NETWORK_LINK_DUPLICATE")
-        seen.add(name);indices[index]=name
-        require((raw_name=="lo" and "LOOPBACK" in flags and "UP" in flags) if name=="lo" else ("UP" not in flags and "LOWER_UP" not in flags and m[4]=="DOWN"),"NETWORK_LINK_ACTIVE")
-    require("lo" in seen,"NETWORK_LOOPBACK_MISSING")
-    for ver,addresses,routes in ((4,addr4,route4),(6,addr6,route6)):
-        found=False
-        for line in addresses.splitlines():
-            # iproute2 -o aligns columns with horizontal whitespace (e.g.
-            # "1: lo    inet ..."). Match the full line and separately
-            # validate exact loopback link index, name, family and address.
-            m=re.fullmatch(r"(\d+):[ \t]+([^\s]+)[ \t]+(inet6?)[ \t]+([^\s]+)(?:[ \t]+([^\r\n]*))?",line.strip())
-            require(m is not None,"NETWORK_ADDRESS_UNKNOWN")
-            require(indices.get(int(m[1]))=="lo" and m[2]=="lo" and m[3]==("inet" if ver==4 else "inet6") and "/" in m[4] and loopback_network(m[4],ver),"NETWORK_ADDRESS_ACTIVE")
-            # Complete stock loopback suffix grammar. The oneline backslash
-            # is allowed only before the optional complete lifetime pair.
-            # Unknown labels, flags, peer/anycast, duplicate metadata and
-            # malformed lifetimes must never become positive evidence.
-            suffix=re.fullmatch(
-                r"(?:brd[ \t]+([^\s]+)[ \t]+)?scope[ \t]+host"
-                r"(?:[ \t]+nodad)?(?:[ \t]+permanent)?(?:[ \t]+noprefixroute)?"
-                r"(?:[ \t]+proto[ \t]+kernel_lo)?(?:[ \t]+lo)?"
-                r"(?:(?:[ \t]*\\[ \t]+|[ \t]+)valid_lft[ \t]+(forever|[0-9]+sec)"
-                r"[ \t]+preferred_lft[ \t]+(forever|[0-9]+sec))?",
-                m[5] or "")
-            require(suffix is not None,"NETWORK_ADDRESS_UNKNOWN")
-            if suffix[1] is not None:
-                # Broadcast is one IPv4 host address, never a prefix.
-                try:broadcast=ipaddress.ip_address(suffix[1])
-                except ValueError:raise Hold("NETWORK_ADDRESS_ACTIVE")
-                require(ver==4 and broadcast.version==4 and broadcast.is_loopback,"NETWORK_ADDRESS_ACTIVE")
-            if suffix[2] is not None and suffix[2]!="forever":
-                require(suffix[3]!="forever" and int(suffix[3][:-3])<=int(suffix[2][:-3]),"NETWORK_ADDRESS_UNKNOWN")
-            found=True
-        require(found,"NETWORK_ADDRESS_UNKNOWN")
-        found=False
-        for line in routes.splitlines():
-            fields=line.split();require(bool(fields),"NETWORK_ROUTE_UNKNOWN")
-            require(not {"via","nexthop","encap","nhid"}.intersection(fields),"NETWORK_NEXT_HOP")
-            devices=[fields[i+1] for i,v in enumerate(fields[:-1]) if v=="dev"]
-            require(fields.count("dev")==len(devices) and all(d=="lo" for d in devices),"NETWORK_ROUTE_ACTIVE")
-            if fields[0] in {"unreachable","prohibit","blackhole","throw"}:
-                require(len(fields)>1,"NETWORK_ROUTE_UNKNOWN")
-                # blocked routes aren't a forwarding path; any next hop/device already rejected
-                continue
-            target=fields[1] if fields[0] in {"local","broadcast","unicast"} and len(fields)>1 else fields[0]
-            require(devices==["lo"] and loopback_network(target,ver),"NETWORK_ROUTE_ACTIVE");found=True
-        require(found,"NETWORK_ROUTE_UNKNOWN")
+    """Regression adapter to the shared strict host network parser."""
+    from product_settings_smoke import verify_isolated_network
+    try:
+        verify_isolated_network(links,addr4,addr6,route4,route6)
+    except (AssertionError,ValueError,TypeError):
+        raise Hold("HOST_BOUNDARY_HOST_NETWORK") from None
 
 def verify_manifest(data,meeting,state,expected_audio):
     """Canonical legacy selected local synthetic journal only, no paths returned."""
@@ -254,12 +200,9 @@ def verify_unconsented(tree,package_focus,grants,operation,service_dump,notifica
 
 GUEST_BOUNDARY_STATES={"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_VIRTUAL_ROUTES_RETAINED"}
 
-def same_host_namespace(current,actual,named):
-    require((current.st_dev,current.st_ino)==(actual.st_dev,actual.st_ino)==(named.st_dev,named.st_ino),"HOST_NAMESPACE")
-
-def verify_host_links_only(links):
-    rows=links.splitlines()
-    require(len(rows)==1 and re.match(r"^\d+:[ \t]+lo:[ \t]+<",rows[0].strip()) is not None,"HOST_LINKS")
+def verify_virtual_audio_environment(environ):
+    """Actual harness entry preflight: capture mode must use virtual audio."""
+    require(environ.get("QEMU_AUDIO_DRV")=="none" and environ.get("PULSE_SERVER")==VIRTUAL_AUDIO,"HOST_AUDIO")
 
 def verify_capture_boundary(host_check,guest_uid,airplane,wifi,mobile,read_guest,classify):
     """The host namespace is the actual synthetic egress boundary. Never infer guest loopback."""
@@ -278,35 +221,15 @@ def verify_capture_boundary(host_check,guest_uid,airplane,wifi,mobile,read_guest
     return state
 
 def verify_host_process(pid,netns,avd,serial,sdk):
-    """Actual selected emulator process and named loopback-only host namespace, not flag-only proof."""
-    require(type(pid) is int and pid>1 and re.fullmatch(r"[A-Za-z0-9_-]+",netns),"HOST_NAMESPACE")
-    proc=Path("/proc")/str(pid)
+    """Shared exact host process proof, capture mode only."""
+    from product_settings_smoke import verify_host_emulator,HostBoundaryHold
     try:
-        current=Path("/proc/self/ns/net").stat();actual=(proc/"ns/net").stat();named=(Path("/run/netns")/netns).stat()
-        same_host_namespace(current,actual,named)
-        require(not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA")
-        executable=(proc/"exe").resolve(strict=True)
-        require(executable.is_relative_to(sdk.resolve()/"emulator") and executable.name in {"emulator","qemu-system-x86_64","qemu-system-x86_64-headless"},"HOST_EMULATOR_EXECUTABLE")
-        args=(proc/"cmdline").read_bytes().decode().rstrip("\0").split("\0")
-        for flag,value in (("-avd",avd),("-port",serial.split("-")[-1]),("-camera-back","none"),("-camera-front","none")):
-            require(args.count(flag)==1 and args.index(flag)+1<len(args) and args[args.index(flag)+1]==value,"HOST_EMULATOR_ARGS")
-        require(not set(args).intersection({"-qemu","-audio","-audio-in","-audio-out","-audiodev","-allow-host-audio","-webcam"}),"HOST_MEDIA_OVERRIDE")
-        # The selected synthetic process must be launched with scrubbed env.
-        # Read only bounded proc data; never log other values.
-        with (proc/"environ").open("rb") as f:raw=f.read(65537)
-        require(len(raw)<=65536,"HOST_EMULATOR_ENV")
-        keys={};allowed={"HOME","PATH","ANDROID_HOME","ANDROID_SDK_ROOT","ANDROID_USER_HOME","ANDROID_AVD_HOME","QEMU_AUDIO_DRV","PULSE_SERVER","LANG","LC_ALL","TMPDIR","LD_LIBRARY_PATH","QT_QPA_PLATFORM"}
-        for field in raw.rstrip(b"\0").split(b"\0"):
-            k,sep,v=field.partition(b"=");key=k.decode()
-            require(sep==b"=" and key in allowed and key not in keys,"HOST_EMULATOR_ENV")
-            keys[key]=v
-        require(keys.get("QEMU_AUDIO_DRV")==b"none" and keys.get("PULSE_SERVER")==VIRTUAL_AUDIO.encode(),"HOST_AUDIO")
-        require(not any(os.environ.get(k) for k in ("ADB_SERVER_SOCKET","ANDROID_ADB_SERVER_ADDRESS","ANDROID_ADB_SERVER_PORT","ADB_SERVER_HOST","ADB_SERVER_PORT")),"HOST_ADB_OVERRIDE")
-        output=lambda *args:run_cmd(["ip",*args],timeout=5).decode()
-        host_links=output("-o","link","show");verify_host_links_only(host_links)
-        verify_offline(host_links,output("-o","-4","addr","show"),output("-o","-6","addr","show"),output("-4","route","show","table","all"),output("-6","route","show","table","all"))
-        return True
-    except (OSError,UnicodeError,ValueError):raise Hold("HOST_NAMESPACE")
+        result=verify_host_emulator(pid,netns,avd,serial,sdk,audio_capture=True)
+    except HostBoundaryHold as exc:
+        # Only finite shared reason codes can enter the public receipt.
+        raise Hold("HOST_BOUNDARY_"+exc.code) from None
+    require(result is True,"HOST_BOUNDARY_IDENTITY")
+    return True
 
 def parse_screen(power,display):
     lab=Path(__file__).resolve().parents[2]/"experiments/android-capture-lab/tests/emulator_journey.py"
@@ -442,7 +365,7 @@ def main():
         emit(stage,"BEGIN")
         require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-wave2-3-adapters","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
-        require(os.environ.get("QEMU_AUDIO_DRV")=="none" and os.environ.get("PULSE_SERVER")==VIRTUAL_AUDIO,"HOST_AUDIO")
+        verify_virtual_audio_environment(os.environ)
         require(re.fullmatch(r"emulator-[0-9]+",a.serial) is not None and re.fullmatch(r"[A-Za-z0-9_-]+",a.avd) is not None,"EMULATOR_SCOPE")
         require(run_cmd(["adb","devices"]).decode().split()==["List","of","devices","attached",a.serial,"device"],"EMULATOR_SOLE")
         require(sh("getprop","ro.kernel.qemu").strip()=="1" and sh("getprop","ro.build.version.sdk").strip()=="35","EMULATOR_IDENTITY")
@@ -594,6 +517,14 @@ def main():
                 if op() is False:
                     time.sleep(1);clean=op() is False and not notification_present(sh("cmd","notification","list",timeout=5))
                     if clean:assert_offline()
+            except Hold as exc:
+                # Cleanup boundary errors must remain visible as a fixed enum,
+                # never the underlying kernel/tool exception or raw metadata.
+                from product_settings_smoke import HOST_BOUNDARY_CODES
+                code=str(exc)
+                if code in {"HOST_BOUNDARY_"+x for x in HOST_BOUNDARY_CODES}:
+                    print("PRODUCT_CAPTURE_HOLD:COMPLETE:"+code,flush=True)
+                clean=False
             except Exception:clean=False
             print("PRODUCT_CAPTURE_CLEANUP:"+("INACTIVE" if clean else "UNKNOWN"),flush=True)
             if not clean:

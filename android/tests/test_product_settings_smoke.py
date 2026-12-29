@@ -114,6 +114,36 @@ class SmokeTest(unittest.TestCase):
             bad=list(virtual);bad[i]=""
             with self.subTest(missing=i),self.assertRaises(AssertionError):smoke.classify_guest_network(*bad)
 
+    def test_host_launch_env_aosp_exec(self):
+        sdk=Path('/tmp/synthetic-sdk')
+        base={'ANDROID_HOME':str(sdk),'ANDROID_SDK_ROOT':str(sdk),'QEMU_AUDIO_DRV':'none','PULSE_SERVER':'unix:/nonexistent-meetmekit-ui-audio','HOME':'/tmp/synthetic-home'}
+        engine=dict(base,ANDROID_EMULATOR_WRAPPER_PID='73',ANDROID_EMULATOR_LAUNCHER_DIR=str(sdk/'emulator'),MESA_RGB_VISUAL='TrueColor 24',LC_ALL='C',LD_LIBRARY_PATH=str(sdk/'emulator/lib64'),QT_QPA_PLATFORM_PLUGIN_PATH=str(sdk/'emulator/lib64/qt/plugins'),ANDROID_EMU_ENABLE_CRASH_REPORTING='0')
+        raw=lambda v:b'\0'.join((k+'='+x).encode() for k,x in v.items())+b'\0'
+        self.assertTrue(smoke._host_env(raw(base),73,sdk,False));self.assertTrue(smoke._host_env(raw(engine),73,sdk,False))
+        self.assertTrue(smoke._host_env(raw(dict(engine,PULSE_SERVER='unix:/nonexistent-meetkit-ci-audio')),73,sdk,True))
+        for key,value in [('ANDROID_EMULATOR_WRAPPER_PID','74'),('ANDROID_EMULATOR_LAUNCHER_DIR','/tmp/alien'),('LD_LIBRARY_PATH','/tmp/alien'),('LD_LIBRARY_PATH',str(sdk/'emulator/lib64')+':'),('ADB_SERVER_SOCKET','tcp:bad'),('ADB_SERVER_HOST','bad'),('ADB_SERVER_PORT','1234'),('QEMU_AUDIO_DRV','pulse'),('ANDROID_HOME','/tmp/alien'),('QT_QPA_PLATFORM_PLUGIN_PATH','/tmp/alien'),('MESA_RGB_VISUAL','unknown'),('PWD','/tmp/alien'),('UNRECOGNIZED_FIELD','value')]:
+            with self.subTest(key=key,value=value),self.assertRaises(AssertionError):smoke._host_env(raw(dict(engine,**{key:value})),73,sdk,False)
+        with self.assertRaises(AssertionError):smoke._host_env(raw(engine)+b'QEMU_AUDIO_DRV=none\0',73,sdk,False)
+
+    def test_host_identity_privilege_and_fixed_holds(self):
+        sdk=Path('/tmp/synthetic-sdk');uid=1000
+        good='Uid: 1000 1000 1000 1000\nCapEff: 0000000000000000\nCapPrm: 0000000000000000\nCapAmb: 0000000000000000\n'
+        self.assertTrue(smoke._host_privilege(good,uid))
+        for bad in (good.replace('1000 1000 1000 1000','1000 0 1000 1000'),good.replace('CapEff: 0000000000000000','CapEff: 0000000000200000'),good.replace('CapPrm: 0000000000000000','CapPrm: 0000000000200000'),good.replace('CapAmb: 0000000000000000','CapAmb: 0000000000200000'),good.replace('CapAmb: 0000000000000000',''),good+'Uid: 1000 1000 1000 1000\n'):
+            with self.assertRaises(AssertionError):smoke._host_privilege(bad,uid)
+        with self.assertRaises(AssertionError):smoke._host_privilege(good,0)
+        for relative in ('emulator/emulator','emulator/qemu/linux-x86_64/qemu-system-x86_64','emulator/qemu/linux-x86_64/qemu-system-x86_64-headless'):
+            self.assertTrue(smoke._host_executable(sdk/relative,sdk))
+        for relative in ('emulator/other/qemu-system-x86_64','emulator/qemu/linux-x86_64/qemu-system-aarch64','other/emulator'):
+            self.assertFalse(smoke._host_executable(sdk/relative,sdk))
+        self.assertTrue(smoke._same_host_namespace((1,2),(1,2),(1,2)))
+        self.assertFalse(smoke._same_host_namespace((1,2),(1,3),(1,2)))
+        self.assertFalse(smoke._same_host_namespace((1,2),(1,2),(2,2)))
+        for pid,netns,avd,serial in ((0,'fake','MeetMeKitUI','emulator-5554'),(73,'../fake','MeetMeKitUI','emulator-5554'),(73,'fake','Other','emulator-5554'),(73,'fake','MeetMeKitUI','device')):
+            with self.assertRaises(smoke.HostBoundaryHold) as cm:smoke.verify_host_emulator(pid,netns,avd,serial,sdk)
+            self.assertEqual(cm.exception.code,'IDENTITY')
+        with self.assertRaises(ValueError):smoke.HostBoundaryHold('SENSITIVE_DETAIL')
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>

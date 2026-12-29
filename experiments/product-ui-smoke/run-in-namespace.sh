@@ -96,8 +96,10 @@ echo "PRODUCT_UI_CHILD:BOOT"
 # Host namespace is the egress boundary; no guest root transitions.
 setup_step HOST_BOUNDARY env PYTHONPATH="$repo/android/tests" "$python" - "$epid" "$ns" <<'PYHOST'
 import os,sys,pathlib
-from product_settings_smoke import verify_ui_host_boundary
-verify_ui_host_boundary(int(sys.argv[1]),sys.argv[2],"MeetMeKitUI","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]))
+from product_settings_smoke import verify_ui_host_boundary,HostBoundaryHold
+try:verify_ui_host_boundary(int(sys.argv[1]),sys.argv[2],"MeetMeKitUI","emulator-5554",pathlib.Path(os.environ["ANDROID_HOME"]))
+except HostBoundaryHold as exc:
+    print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr);raise SystemExit(1)
 PYHOST
 guest_rootless_setup
 # Guest network receipt plus exact radio state before installation.
@@ -145,4 +147,4 @@ if [[ "${smoke_status[*]}" == "0 0" ]]; then
   setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
   setup_step SHELL_UID guest_shell_identity
   echo "PRODUCT_UI_CHILD:PASS"
-else echo "PRODUCT_UI_CHILD:HOLD_SMOKE";exit 1;fi
+else grep -E '^HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ADB_OVERRIDE|HOST_NETWORK)$' "$base/smoke.log" | tail -2 || true; echo "PRODUCT_UI_CHILD:HOLD_SMOKE";exit 1;fi

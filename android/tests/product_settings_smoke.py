@@ -129,7 +129,7 @@ def verify_isolated_network(links, address4, address6, routes4, routes6):
     """
     found_lo=False;seen={}
     for line in network_lines(links,"links"):
-        match=re.match(r"^([0-9]+): ([^: ]+): <([^>]*)>.*\bstate ([A-Z_]+)(?:\s|$)",line)
+        match=re.match(r"^([0-9]+):[ \t]+([^:\s]+):[ \t]+<([^>]*)>.*\bstate[ \t]+([A-Z_]+)(?:\s|$)",line)
         require(match is not None,"Unrecognized interface evidence")
         index=int(match[1]);name=match[2].split("@",1)[0];flags=set(match[3].split(","));state=match[4]
         require(index>0 and name not in seen and index not in seen.values(),"Duplicate or invalid interface evidence")
@@ -250,31 +250,93 @@ def classify_guest_network(links,address4,address6,routes4,routes6):
     return "GUEST_VIRTUAL_ROUTES_RETAINED"
 
 
-def verify_ui_host_boundary(pid,netns,avd,serial,sdk):
-    """Exact external-egress boundary proof; guest can reach local test controls."""
-    require(type(pid) is int and pid>1 and re.fullmatch(r"[A-Za-z0-9_-]+",netns),"Invalid host namespace")
-    proc=Path('/proc')/str(pid)
-    def identity(p):
-        st=p.stat();return st.st_dev,st.st_ino
-    require(identity(Path('/proc/self/ns/net'))==identity(proc/'ns/net')==identity(Path('/run/netns')/netns),"Host namespace identity mismatch")
-    executable=(proc/'exe').resolve(strict=True)
-    require(executable.is_relative_to(sdk.resolve()/'emulator') and executable.name in {'emulator','qemu-system-x86_64','qemu-system-x86_64-headless'},"Unexpected emulator executable")
-    args=(proc/'cmdline').read_bytes().decode().rstrip('\0').split('\0')
-    for flag,value in (('-avd',avd),('-port',serial.split('-')[-1]),('-camera-back','none'),('-camera-front','none')):
-        require(args.count(flag)==1 and args.index(flag)+1<len(args) and args[args.index(flag)+1]==value,"Emulator argument mismatch")
-    require(args.count('-no-audio')==1 and not set(args).intersection({'-qemu','-audio','-audio-in','-audio-out','-audiodev','-allow-host-audio','-webcam'}),"Unexpected media override")
-    with (proc/'environ').open('rb') as f:raw=f.read(65537)
-    require(len(raw)<=65536,"Emulator environment too large")
-    keys={};allowed={'HOME','PATH','ANDROID_HOME','ANDROID_SDK_ROOT','ANDROID_USER_HOME','ANDROID_AVD_HOME','QEMU_AUDIO_DRV','PULSE_SERVER','LANG','LC_ALL','TMPDIR','LD_LIBRARY_PATH','QT_QPA_PLATFORM'}
+HOST_BOUNDARY_CODES=frozenset({'IDENTITY','NAMESPACE','PRIVILEGE','EXECUTABLE','ARGV','MEDIA','ENVIRONMENT','ADB_OVERRIDE','HOST_NETWORK'})
+
+
+class HostBoundaryHold(Exception):
+    def __init__(self,code):
+        if code not in HOST_BOUNDARY_CODES:raise ValueError('Unknown boundary receipt')
+        self.code=code
+        super().__init__(code)
+
+
+def _host_env(raw,pid,sdk,audio_capture):
+    """Only exact caller allowlist and AOSP launcher-generated metadata.
+    Pinned launch uses env -i; the launcher then execv()s the SDK QEMU engine.
+    """
+    require(len(raw)<=65536,"Environment length")
+    values={}
+    allowed={'HOME','PATH','ANDROID_HOME','ANDROID_SDK_ROOT','ANDROID_USER_HOME','ANDROID_AVD_HOME','QEMU_AUDIO_DRV','PULSE_SERVER','LANG','LC_ALL','TMPDIR','LD_LIBRARY_PATH','QT_QPA_PLATFORM','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','ANDROID_EMULATOR_WRAPPER_PID','ANDROID_EMULATOR_LAUNCHER_DIR','MESA_RGB_VISUAL','ANDROID_EMU_ENABLE_CRASH_REPORTING'}
     for field in raw.rstrip(b'\0').split(b'\0'):
-        k,sep,v=field.partition(b'=');key=k.decode()
-        require(sep==b'=' and key in allowed and key not in keys,"Unexpected emulator environment key");keys[key]=v
-    require(keys.get('QEMU_AUDIO_DRV')==b'none' and keys.get('PULSE_SERVER')==b'unix:/nonexistent-meetmekit-ui-audio',"Host audio not disabled")
-    require(not Path('/dev/snd').exists() and not list(Path('/dev').glob('video*')),"Unexpected host media device")
-    require(not any(os.environ.get(k) for k in ('ADB_SERVER_SOCKET','ANDROID_ADB_SERVER_ADDRESS','ANDROID_ADB_SERVER_PORT')),"ADB override forbidden")
-    output=lambda *a:subprocess.check_output(['ip',*a],text=True,timeout=5)
-    links=output('-o','link','show');require(len(network_lines(links,'host links'))==1,"Host must contain only loopback interface")
-    verify_isolated_network(links,output('-o','-4','addr','show'),output('-o','-6','addr','show'),output('-o','-4','route','show','table','all'),output('-o','-6','route','show','table','all'))
+        k,sep,v=field.partition(b'=');key=k.decode('ascii');value=v.decode('utf-8')
+        require(sep==b'=' and key in allowed and key not in values,"Unknown/duplicate environment key");values[key]=value
+    for key,expected in {'ANDROID_EMULATOR_WRAPPER_PID':str(pid),'ANDROID_EMULATOR_LAUNCHER_DIR':str(sdk/'emulator'),'MESA_RGB_VISUAL':'TrueColor 24','ANDROID_EMU_ENABLE_CRASH_REPORTING':'0','LC_ALL':'C'}.items():
+        if key in values:require(values[key]==expected,"Unexpected SDK-generated environment value")
+    for key in ('LD_LIBRARY_PATH','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH'):
+        if key in values:
+            for value in values[key].split(':'):
+                path=Path(value);require(path.is_absolute() and path.resolve().is_relative_to(sdk/'emulator'),"SDK library/plugin path mismatch")
+    if 'QT_QPA_PLATFORM' in values:require(values['QT_QPA_PLATFORM'] in {'offscreen','xcb','minimal'},"Unexpected Qt platform")
+    for key in ('ANDROID_HOME','ANDROID_SDK_ROOT'):
+        require(values.get(key)==str(sdk),"SDK environment mismatch")
+    require(values.get('QEMU_AUDIO_DRV')=='none' and values.get('PULSE_SERVER')==('unix:/nonexistent-meetkit-ci-audio' if audio_capture else 'unix:/nonexistent-meetmekit-ui-audio'),"Host audio config mismatch")
+    return True
+
+
+def _host_privilege(status,uid):
+    require(type(uid) is int and uid>0,"Host must be unprivileged")
+    for key in ('Uid','CapEff','CapPrm','CapAmb'):
+        matches=re.findall(r'^'+key+r':\s*([^\n]+)$',status,re.M)
+        require(len(matches)==1,"Missing/duplicate privilege evidence")
+        if key=='Uid':require(matches[0].split()==[str(uid)]*4,"Process UID mismatch")
+        else:require(re.fullmatch(r'[0-9a-fA-F]{16}',matches[0].strip()) and int(matches[0],16)==0,"Process has capabilities")
+    return True
+
+
+def _same_host_namespace(current,emulator,named):
+    return current==emulator==named
+
+
+def _host_executable(executable,sdk):
+    root=sdk/'emulator'
+    return executable in {root/'emulator',root/'qemu/linux-x86_64/qemu-system-x86_64',root/'qemu/linux-x86_64/qemu-system-x86_64-headless'}
+
+
+def verify_host_emulator(pid,netns,avd,serial,sdk,*,audio_capture=False):
+    """Kernel external-egress boundary proof, not complete guest isolation.
+    Fixed error codes only; no process dump or env value leaves the verifier.
+    """
+    stage='IDENTITY'
+    try:
+        expected_avd='MeetMeKitVirtualCapture' if audio_capture else 'MeetMeKitUI'
+        require(type(pid) is int and pid>1 and serial=='emulator-5554' and avd==expected_avd and re.fullmatch(r"[A-Za-z0-9_-]+",netns),"Emulator identity")
+        sdk=sdk.resolve(strict=True);proc=Path('/proc')/str(pid)
+        def identity(p):
+            st=p.stat();return st.st_dev,st.st_ino
+        stage='NAMESPACE'
+        require(_same_host_namespace(identity(Path('/proc/self/ns/net')),identity(proc/'ns/net'),identity(Path('/run/netns')/netns)),"Namespace mismatch")
+        stage='PRIVILEGE';uid=os.getuid();require(os.geteuid()==uid,"Runner effective UID")
+        _host_privilege(Path('/proc/self/status').read_text(),uid);_host_privilege((proc/'status').read_text(),uid)
+        stage='EXECUTABLE';executable=(proc/'exe').resolve(strict=True);require(_host_executable(executable,sdk),"Executable mismatch")
+        stage='ARGV';args=(proc/'cmdline').read_bytes().decode().rstrip('\0').split('\0')
+        require(Path(args[0]).resolve()==executable,"Engine argv0 mismatch")
+        for flag,value in (('-avd',avd),('-port','5554'),('-camera-back','none'),('-camera-front','none')):
+            require(args.count(flag)==1 and args.index(flag)+1<len(args) and args[args.index(flag)+1]==value,"Emulator argument mismatch")
+        stage='MEDIA';require(args.count('-no-audio')==(0 if audio_capture else 1) and not set(args).intersection({'-qemu','-audio','-audio-in','-audio-out','-audiodev','-allow-host-audio','-webcam'}),"Media override")
+        require(not Path('/dev/snd').exists() and not list(Path('/dev').glob('video*')),"Unexpected host media device")
+        stage='ENVIRONMENT'
+        with (proc/'environ').open('rb') as f:raw=f.read(65537)
+        _host_env(raw,pid,sdk,audio_capture)
+        stage='ADB_OVERRIDE';require(not any(os.environ.get(k) for k in ('ADB_SERVER_SOCKET','ANDROID_ADB_SERVER_ADDRESS','ANDROID_ADB_SERVER_PORT','ADB_SERVER_HOST','ADB_SERVER_PORT')),"ADB override")
+        stage='HOST_NETWORK';output=lambda *a:subprocess.check_output(['ip',*a],text=True,timeout=5)
+        links=output('-o','link','show');require(len(network_lines(links,'host links'))==1,"Host only loopback")
+        verify_isolated_network(links,output('-o','-4','addr','show'),output('-o','-6','addr','show'),output('-o','-4','route','show','table','all'),output('-o','-6','route','show','table','all'))
+        return True
+    except (AssertionError,OSError,UnicodeError,ValueError,subprocess.SubprocessError):raise HostBoundaryHold(stage) from None
+
+
+def verify_ui_host_boundary(pid,netns,avd,serial,sdk):
+    return verify_host_emulator(pid,netns,avd,serial,sdk,audio_capture=False)
 
 def apk_identity(badging):
     require(re.search(r"^package: name='"+re.escape(PACKAGE)+r"'(?:\s|$)",badging,re.M),"Unexpected APK package")
@@ -318,7 +380,9 @@ def main():
         require(sh("settings","get","global","airplane_mode_on")=="1","Airplane mode required")
         require(sh("settings","get","global","wifi_on")=="0","Wi-Fi must be off")
         require(sh("settings","get","global","mobile_data")=="0","Mobile data must be off")
-        verify_ui_host_boundary(args.emulator_pid,args.netns,"MeetMeKitUI",args.serial,Path(os.environ["ANDROID_HOME"]))
+        try:verify_ui_host_boundary(args.emulator_pid,args.netns,"MeetMeKitUI",args.serial,Path(os.environ["ANDROID_HOME"]))
+        except HostBoundaryHold as exc:
+            print("HOST_BOUNDARY_HOLD:"+exc.code,flush=True);raise
         require(sh("id","-u")=="2000","Guest shell must be unprivileged")
         require(sh("getprop","ro.build.version.sdk")=="35" and sh("getprop","ro.kernel.qemu")=="1","Guest identity mismatch")
         inventory=subprocess.check_output(["adb","devices"],text=True,timeout=5).strip()

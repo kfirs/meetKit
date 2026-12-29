@@ -4,7 +4,7 @@ import unittest
 import uuid
 import xml.etree.ElementTree as ET
 from product_capture_smoke import (PACKAGE,TITLE,NOTE,Hold,valid_id,exact_action,focus_package,appops,
- permissions,verify_offline,verify_manifest,media_facts,notification_present,parse_screen,verify_capture_boundary,verify_host_links_only,same_host_namespace,verify_unconsented,strict_media_command,validate_audio,no_service,RECORD,NOTIFY)
+ permissions,verify_offline,verify_manifest,media_facts,notification_present,parse_screen,verify_capture_boundary,verify_virtual_audio_environment,verify_unconsented,strict_media_command,validate_audio,no_service,RECORD,NOTIFY)
 
 def ident(n):return str(uuid.UUID(int=n))
 def audio(n):
@@ -168,13 +168,6 @@ class ProductCaptureHostTests(unittest.TestCase):
    damaged=root/"truncated.m4a";damaged.write_bytes(src.read_bytes()[:-37])
    with self.assertRaises(Hold):validate_audio(damaged,audio(3),1,3,root)
  def test_rootless_boundary_requires_positive_host_and_guest_controls(self):
-  from types import SimpleNamespace
-  a=SimpleNamespace(st_dev=1,st_ino=2);b=SimpleNamespace(st_dev=1,st_ino=3)
-  same_host_namespace(a,a,a)
-  with self.assertRaises(Hold):same_host_namespace(a,b,a)
-  verify_host_links_only("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN")
-  with self.assertRaises(Hold):verify_host_links_only("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n2: eth0: <BROADCAST> mtu 1500 state DOWN")
-  with self.assertRaises(Hold):verify_host_links_only("")
   host=lambda:True;guest=lambda:"2000";on=lambda:"1";off=lambda:"0"
   reads=lambda:("links","addr4","addr6","route4","route6")
   retained=lambda *args:"GUEST_VIRTUAL_ROUTES_RETAINED"
@@ -195,9 +188,28 @@ class ProductCaptureHostTests(unittest.TestCase):
   routes4="local 127.0.0.1 dev lo\ndefault via 10.0.2.2 dev eth0"
   routes6="local ::1 dev lo"
   self.assertEqual(verify_capture_boundary(host,guest,on,off,off,lambda:(links,a4,a6,routes4,routes6),classify_guest_network),"GUEST_VIRTUAL_ROUTES_RETAINED")
- def test_actual_host_namespace_contract_is_not_env_flag_only(self):
+ def test_actual_virtual_audio_entry_preflight(self):
   from pathlib import Path
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
-  for required in ('/proc/self/ns/net','proc/"ns/net"','Path("/run/netns")/netns','proc/"exe"','proc/"cmdline"','proc/"environ"','verify_host_process(a.emulator_pid','verify_offline(host_links'):
-   self.assertIn(required,source)
+  self.assertIn("verify_virtual_audio_environment(os.environ)",source)
+  verify_virtual_audio_environment({"QEMU_AUDIO_DRV":"none","PULSE_SERVER":"unix:/nonexistent-meetkit-ci-audio"})
+  for env in ({},{"QEMU_AUDIO_DRV":"none"},{"PULSE_SERVER":"unix:/nonexistent-meetkit-ci-audio"},{"QEMU_AUDIO_DRV":"alsa","PULSE_SERVER":"unix:/nonexistent-meetkit-ci-audio"},{"QEMU_AUDIO_DRV":"none","PULSE_SERVER":"unix:/nonexistent-meetmekit-ui-audio"}):
+   with self.assertRaisesRegex(Hold,"HOST_AUDIO"):verify_virtual_audio_environment(env)
+ def test_actual_host_namespace_contract_is_shared_capture_only(self):
+  from pathlib import Path
+  from unittest.mock import patch
+  from product_capture_smoke import verify_host_process
+  from product_settings_smoke import HostBoundaryHold
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  self.assertIn("verify_host_emulator(pid,netns,avd,serial,sdk,audio_capture=True)",source)
+  self.assertIn("verify_host_process(a.emulator_pid",source)
+  args=(42,"fixture","MeetMeKitVirtualCapture","emulator-5554",Path("/fixture/sdk"))
+  with patch("product_settings_smoke.verify_host_emulator",return_value=True) as shared:
+   self.assertIs(verify_host_process(*args),True)
+   shared.assert_called_once_with(*args,audio_capture=True)
+  with patch("product_settings_smoke.verify_host_emulator",return_value=None):
+   with self.assertRaisesRegex(Hold,"HOST_BOUNDARY_IDENTITY"):verify_host_process(*args)
+  for detail in ("IDENTITY","NAMESPACE","PRIVILEGE","EXECUTABLE","ARGV","MEDIA","ENVIRONMENT","ADB_OVERRIDE","HOST_NETWORK"):
+   with patch("product_settings_smoke.verify_host_emulator",side_effect=HostBoundaryHold(detail)):
+    with self.assertRaisesRegex(Hold,"HOST_BOUNDARY_"+detail):verify_host_process(*args)
 if __name__=="__main__":unittest.main()
