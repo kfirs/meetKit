@@ -123,9 +123,18 @@ echo "PRODUCT_UI_CHILD:$radio"
 pkg=com.inpersonmeetkit.app
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_UI_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
 [[ -z "$packages" ]] || { echo "PRODUCT_UI_CHILD:HOLD_PREEXISTING_PACKAGE";exit 1; }
-# Fresh install, never grant all permissions or replace existing package.
-install_receipt=$(read_receipt timeout -k 2 45 adb -s emulator-5554 install "$base/apk/product-debug.apk") || { echo "PRODUCT_UI_CHILD:HOLD_INSTALL";exit 1; }
-[[ "$install_receipt" == Success || "$install_receipt" == $'Performing Streamed Install\nSuccess' ]] || { echo "PRODUCT_UI_CHILD:HOLD_INSTALL";exit 1; }
+# Fresh streamed install, no incremental/replace/grant. Verify the exact
+# installed package bytes before permissions or launch; stdout only diagnostic.
+install_receipt=$(setup_receipt INSTALL_VERIFY env PYTHONPATH="$repo/android/tests" "$python" - "$base/apk/product-debug.apk" <<'PYINSTALL'
+import sys,pathlib
+from product_settings_smoke import install_exact_ui_apk,InstallHold
+try:print(install_exact_ui_apk("emulator-5554",pathlib.Path(sys.argv[1])))
+except InstallHold as exc:
+    print("PRODUCT_UI_CHILD:HOLD_"+exc.code,file=sys.stderr);raise SystemExit(1)
+PYINSTALL
+)
+[[ "$install_receipt" == INSTALL_KNOWN_RECEIPT || "$install_receipt" == INSTALL_EXACT_BYTES_RECEIPT ]] || { setup_hold INSTALL_VERIFY;exit 1; }
+echo "PRODUCT_UI_CHILD:$install_receipt"
 setup_step REVOKE_MIC adb_local shell pm revoke "$pkg" android.permission.RECORD_AUDIO
 setup_step REVOKE_NOTIFICATION adb_local shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
 app_uid=$(read_receipt adb_local shell run-as "$pkg" id -u) || { echo "PRODUCT_UI_CHILD:HOLD_RUN_AS";exit 1; }

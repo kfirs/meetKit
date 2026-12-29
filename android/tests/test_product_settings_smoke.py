@@ -201,6 +201,34 @@ class SmokeTest(unittest.TestCase):
         class ExpectedHold(Exception):pass
         self.assertEqual(smoke.observe_guest_radios(lambda *cmd:(_ for _ in ()).throw(ExpectedHold()),failure_types=(ExpectedHold,)),'RADIO_UNAVAILABLE')
 
+    def test_fresh_install_exact_bytes_not_human_stdout(self):
+        import hashlib,subprocess,tempfile
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as td:
+            apk=Path(td)/'candidate.apk';apk.write_bytes(b'synthetic exact APK fixture')
+            digest=hashlib.sha256(apk.read_bytes()).hexdigest()
+            installed='/data/app/~~test/com.inpersonmeetkit.app-test/base.apk'
+            good_path=('package:'+installed+'\n').encode()
+            good_hash=(digest+'  '+installed+'\n').encode()
+            completed=lambda code=0,stdout=b'',stderr=b'':SimpleNamespace(returncode=code,stdout=stdout,stderr=stderr)
+            known=(completed(stdout=b'Performing Streamed Install\r\nSuccess\r\n'),completed(stdout=good_path),completed(stdout=good_hash))
+            for first,label in ((known[0],'INSTALL_KNOWN_RECEIPT'),(completed(stdout=b'Other benign tool output\n'),'INSTALL_EXACT_BYTES_RECEIPT'),(completed(),'INSTALL_EXACT_BYTES_RECEIPT')):
+                events=iter((first,*known[1:]));calls=[]
+                def runner(command,**kwargs):calls.append(command);return next(events)
+                self.assertEqual(smoke.install_exact_ui_apk('emulator-5554',apk,runner),label)
+                self.assertEqual(calls[0],['adb','-s','emulator-5554','install','--streaming','--no-incremental',str(apk)])
+                self.assertEqual(calls[1],['adb','-s','emulator-5554','shell','pm','path',P]);self.assertEqual(calls[2][-2:],['sha256sum',installed])
+                self.assertEqual(len(calls),3)
+            cases=((completed(1,b'Success'),known[1],known[2],'INSTALL_EXIT'),(completed(1,stderr=b'adb: failed to install (private path): Failure [INSTALL_FAILED_INVALID_APK]'),known[1],known[2],'INSTALL_PACKAGE_REJECTED'),(completed(0,stderr=b'Failure [INSTALL_FAILED_INVALID_APK]'),known[1],known[2],'INSTALL_RECEIPT_REJECTED'),(known[0],completed(3),known[2],'INSTALL_PACKAGE_QUERY'),(known[0],completed(stdout=b'package:/elsewhere/base.apk\n'),known[2],'INSTALL_PACKAGE_PATH'),(known[0],completed(stdout=good_path+good_path),known[2],'INSTALL_PACKAGE_PATH'),(known[0],known[1],completed(1),'INSTALL_HASH_QUERY'),(completed(stdout=b'Unknown'),known[1],completed(stdout=b'0'*64+b'  '+installed.encode()),'INSTALL_HASH_MISMATCH'))
+            for first,second,third,code in cases:
+                events=iter((first,second,third))
+                with self.subTest(code=code),self.assertRaises(smoke.InstallHold) as e:smoke.install_exact_ui_apk('emulator-5554',apk,lambda *_a,**_kw:next(events))
+                self.assertEqual(e.exception.code,code)
+            with self.assertRaises(smoke.InstallHold) as e:smoke.install_exact_ui_apk('emulator-5554',apk,lambda *_a,**_kw:(_ for _ in ()).throw(subprocess.TimeoutExpired('adb',45)))
+            self.assertEqual(e.exception.code,'INSTALL_TIMEOUT')
+            with self.assertRaises(smoke.InstallHold) as e:smoke.install_exact_ui_apk('user-phone',apk,lambda *_a,**_kw:(_ for _ in ()).throw(TypeError()))
+            self.assertEqual(e.exception.code,'INSTALL_EXEC')
+
     def test_control(self):
         x=f'''<hierarchy><node package="{P}" bounds="[0,0][320,640]" clickable="true" enabled="true">
                     <node package="{P}" bounds="[0,20][320,80]" text="Preferred agent" enabled="true"/>

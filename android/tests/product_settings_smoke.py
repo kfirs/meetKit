@@ -408,6 +408,48 @@ def verify_host_emulator(pid,netns,avd,serial,sdk,*,audio_capture=False):
 def verify_ui_host_boundary(pid,netns,avd,serial,sdk):
     return verify_host_emulator(pid,netns,avd,serial,sdk,audio_capture=False)
 
+
+INSTALL_CODES=frozenset({'INSTALL_EXEC','INSTALL_TIMEOUT','INSTALL_EXIT','INSTALL_PACKAGE_REJECTED','INSTALL_RECEIPT_REJECTED','INSTALL_PACKAGE_QUERY','INSTALL_PACKAGE_PATH','INSTALL_HASH_QUERY','INSTALL_HASH_MISMATCH'})
+
+
+class InstallHold(Exception):
+    def __init__(self,code):
+        if code not in INSTALL_CODES:raise ValueError('Unknown install code')
+        self.code=code
+        super().__init__(code)
+
+
+def install_exact_ui_apk(serial,apk,runner=subprocess.run):
+    """One fresh streamed install; authority is exit status + exact bytes.
+    Call only inside the already-proven disposable rootless boundary and
+    after package absence. Never retry/replace, grant permissions, or launch.
+    Human-readable adb output is diagnostic only, not install success proof.
+    """
+    if serial!='emulator-5554':raise InstallHold('INSTALL_EXEC')
+    try:
+        with apk.open('rb') as f:expected=hashlib.file_digest(f,'sha256').hexdigest()
+        result=runner(['adb','-s',serial,'install','--streaming','--no-incremental',str(apk)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45,check=False)
+    except subprocess.TimeoutExpired:raise InstallHold('INSTALL_TIMEOUT') from None
+    except (OSError,subprocess.SubprocessError):raise InstallHold('INSTALL_EXEC') from None
+    output=result.stdout.replace(b'\r\n',b'\n').strip();error=result.stderr
+    denied=bool(re.search(rb'Failure\s*\[INSTALL_|INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z_]+|adb: failed to install',output+b'\n'+error))
+    if result.returncode!=0:raise InstallHold('INSTALL_PACKAGE_REJECTED' if denied else 'INSTALL_EXIT')
+    if denied or re.search(rb'(?m)^Failure(?:\s|$)',output+b'\n'+error):raise InstallHold('INSTALL_RECEIPT_REJECTED')
+    # No stdout variant can qualify without the package manager's exact
+    # installed base path and independently measured candidate SHA256.
+    def sh(code,*args):
+        try:
+            result=runner(['adb','-s',serial,'shell',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10,check=False)
+            if result.returncode!=0:raise InstallHold(code)
+            return result.stdout.decode('utf-8','strict').strip()
+        except (OSError,UnicodeError,subprocess.SubprocessError):raise InstallHold(code) from None
+    paths=sh('INSTALL_PACKAGE_QUERY','pm','path',PACKAGE).splitlines()
+    if len(paths)!=1 or not re.fullmatch(r'package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk',paths[0]):raise InstallHold('INSTALL_PACKAGE_PATH')
+    path=paths[0].removeprefix('package:')
+    h=sh('INSTALL_HASH_QUERY','sha256sum',path)
+    if not re.fullmatch(re.escape(expected)+r'[ \t]+'+re.escape(path),h):raise InstallHold('INSTALL_HASH_MISMATCH')
+    return 'INSTALL_KNOWN_RECEIPT' if output in {b'Success',b'Performing Streamed Install\nSuccess'} else 'INSTALL_EXACT_BYTES_RECEIPT'
+
 def apk_identity(badging):
     require(re.search(r"^package: name='"+re.escape(PACKAGE)+r"'(?:\s|$)",badging,re.M),"Unexpected APK package")
     require(re.search(r"^application-label:'MeetMeKit'$",badging,re.M),"Unexpected APK label")

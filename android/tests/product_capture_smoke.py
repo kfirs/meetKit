@@ -201,6 +201,25 @@ def verify_unconsented(tree,package_focus,grants,operation,service_dump,notifica
 GUEST_TOPOLOGY_STATES={"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_VIRTUAL_ROUTES_RETAINED","GUEST_TOPOLOGY_UNAVAILABLE"}
 GUEST_RADIO_STATES={"RADIO_OFF_VERIFIED","RADIO_UNAVAILABLE","RADIO_OTHER"}
 
+def verify_avd_media_config(config):
+    """Strict exact media settings with harmless horizontal INI padding."""
+    require(isinstance(config,str) and len(config)<=262144 and "\0" not in config,"AVD_MEDIA_SCOPE_FORMAT")
+    for key,wanted,field in (
+        ("hw.audioInput","yes","AUDIO_INPUT"),
+        ("hw.audioOutput","no","AUDIO_OUTPUT"),
+        ("hw.camera.back","none","CAMERA_BACK"),
+        ("hw.camera.front","none","CAMERA_FRONT"),
+    ):
+        candidate=re.compile(re.escape(key)+r"(?=$|[^A-Za-z0-9_.])")
+        selected=[line for line in config.splitlines() if candidate.match(line.lstrip())]
+        prefix="AVD_MEDIA_SCOPE_"+field
+        require(bool(selected),prefix+"_MISSING")
+        require(len(selected)==1,prefix+"_DUPLICATE")
+        match=re.fullmatch(r"[ \t]*"+re.escape(key)+r"[ \t]*=[ \t]*([^ \t]+)[ \t]*",selected[0])
+        require(match is not None,prefix+"_FORMAT")
+        require(match[1]==wanted,prefix+"_VALUE")
+    return True
+
 def verify_virtual_audio_environment(environ):
     """Actual harness entry preflight: capture mode must use virtual audio."""
     require(environ.get("QEMU_AUDIO_DRV")=="none" and environ.get("PULSE_SERVER")==VIRTUAL_AUDIO,"HOST_AUDIO")
@@ -216,6 +235,16 @@ def verify_capture_boundary(host_check,guest_uid,observe_radios,observe_topology
     require(host_check() is True,"HOST_NAMESPACE")
     require(guest_uid()=="2000","GUEST_UID")
     return radio,state
+
+def install_capture_apk(serial,apk):
+    """Shared one-shot streamed package install plus exact base APK bytes."""
+    from product_settings_smoke import install_exact_ui_apk,InstallHold
+    try:
+        receipt=install_exact_ui_apk(serial,apk)
+    except InstallHold as exc:
+        raise Hold(exc.code) from None
+    require(receipt in {"INSTALL_KNOWN_RECEIPT","INSTALL_EXACT_BYTES_RECEIPT"},"INSTALL_HOLD")
+    return receipt
 
 def verify_host_process(pid,netns,avd,serial,sdk):
     """Shared exact host process proof, capture mode only."""
@@ -373,10 +402,10 @@ def main():
         require(run_cmd(["adb","devices"]).decode().split()==["List","of","devices","attached",a.serial,"device"],"EMULATOR_SOLE")
         require(sh("getprop","ro.kernel.qemu").strip()=="1" and sh("getprop","ro.build.version.sdk").strip()=="35","EMULATOR_IDENTITY")
         require(adb("emu","avd","name").decode().splitlines()==[a.avd,"OK"],"AVD_IDENTITY")
-        avd_home=Path(os.environ["ANDROID_AVD_HOME"]);config=(avd_home/(a.avd+".avd")/"config.ini").read_text()
-        config_lines=config.splitlines()
-        for item in ("hw.audioInput=yes","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none"):
-            key=item.split("=")[0];require([line for line in config_lines if line.startswith(key+"=")]==[item],"AVD_MEDIA_SCOPE")
+        avd_home=Path(os.environ["ANDROID_AVD_HOME"])
+        with (avd_home/(a.avd+".avd")/"config.ini").open("rb") as f:config=f.read(262145)
+        require(len(config)<=262144,"AVD_MEDIA_SCOPE_FORMAT")
+        verify_avd_media_config(config.decode("utf-8","strict"))
         assert_offline()
         require(sh("wm","size").strip()=="Physical size: 720x1280" and sh("wm","density").strip()=="Physical density: 320","VIEWPORT")
         require(SHA_RE.fullmatch(a.sha256) and SHA_RE.fullmatch(a.signer_sha256) and hashlib.sha256(a.apk.read_bytes()).hexdigest()==a.sha256,"APK_IDENTITY")
@@ -387,7 +416,7 @@ def main():
         require(not sh("pm","list","packages",PACKAGE).strip(),"PACKAGE_EXISTS")
         stage_pass()
         stage_begin("INSTALL")
-        require(adb("install",str(a.apk),timeout=30).strip() in {b"Success",b"Performing Streamed Install\nSuccess"},"INSTALL_HOLD");installed=True
+        install_capture_apk(a.serial,a.apk);installed=True
         require(perm()=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
         require(re.fullmatch(r"[0-9]+",sh("run-as",PACKAGE,"id","-u").strip()) is not None,"DEBUG_ONLY")
         require("files" not in sh("run-as",PACKAGE,"ls","-1",".").splitlines(),"FRESH_DATA")

@@ -4,7 +4,7 @@ import unittest
 import uuid
 import xml.etree.ElementTree as ET
 from product_capture_smoke import (PACKAGE,TITLE,NOTE,Hold,valid_id,exact_action,focus_package,appops,
- permissions,verify_offline,verify_manifest,media_facts,notification_present,parse_screen,verify_capture_boundary,verify_virtual_audio_environment,verify_unconsented,strict_media_command,validate_audio,no_service,RECORD,NOTIFY)
+ permissions,verify_offline,verify_manifest,media_facts,notification_present,parse_screen,verify_capture_boundary,verify_avd_media_config,verify_virtual_audio_environment,verify_unconsented,strict_media_command,validate_audio,no_service,RECORD,NOTIFY)
 
 def ident(n):return str(uuid.UUID(int=n))
 def audio(n):
@@ -207,6 +207,48 @@ class ProductCaptureHostTests(unittest.TestCase):
    self.assertEqual(result,(expected,"GUEST_TOPOLOGY_UNAVAILABLE"))
   def denied(*args):raise Hold("COMMAND_HOLD")
   self.assertEqual(observe_guest_radios(denied,failure_types=(Hold,)),"RADIO_UNAVAILABLE")
+ def test_actual_avd_ini_media_scope(self):
+  fields={"hw.audioInput":"yes","hw.audioOutput":"no","hw.camera.back":"none","hw.camera.front":"none"}
+  simple="\n".join(k+"="+v for k,v in fields.items())
+  padded="\r\n".join(" \t"+k+" \t= \t"+v+" \t" for k,v in fields.items())
+  self.assertIs(verify_avd_media_config(simple),True)
+  self.assertIs(verify_avd_media_config("# comment\n"+padded+"\r\nhw.audioInput.extra=no"),True)
+  labels=("AUDIO_INPUT","AUDIO_OUTPUT","CAMERA_BACK","CAMERA_FRONT")
+  for i,(key,val) in enumerate(fields.items()):
+   field=labels[i]
+   for modified,reason in [
+    (simple.replace(key+"="+val,"# omitted"),"MISSING"),
+    (simple+"\n "+key+" = "+val,"DUPLICATE"),
+    (simple+"\n"+key+" : "+val,"DUPLICATE"),
+    (simple.replace(key+"="+val,key+"="+("no" if val!="no" else "yes")),"VALUE"),
+    (simple.replace(key+"="+val,key+"="+val+" # comment"),"FORMAT"),
+    (simple.replace(key+"="+val,key+" : "+val),"FORMAT"),
+    (simple.replace(key+"="+val,"\u00a0"+key+"="+val),"FORMAT"),
+    (simple.replace(key+"="+val,key+"="),"FORMAT")]:
+    with self.assertRaisesRegex(Hold,"AVD_MEDIA_SCOPE_"+field+"_"+reason):
+     verify_avd_media_config(modified)
+  for invalid in (None,simple+"\0",simple+"x"*262144):
+   with self.assertRaisesRegex(Hold,"AVD_MEDIA_SCOPE_FORMAT"):verify_avd_media_config(invalid)
+  from pathlib import Path
+  self.assertIn("verify_avd_media_config(config.decode",Path(__file__).with_name("product_capture_smoke.py").read_text())
+ def test_capture_installs_through_shared_exact_package_proof(self):
+  from pathlib import Path
+  from unittest.mock import patch
+  from product_capture_smoke import install_capture_apk
+  from product_settings_smoke import InstallHold,INSTALL_CODES
+  args=("emulator-5554",Path("/fixture/exact.apk"))
+  for receipt in ("INSTALL_KNOWN_RECEIPT","INSTALL_EXACT_BYTES_RECEIPT"):
+   with patch("product_settings_smoke.install_exact_ui_apk",return_value=receipt) as shared:
+    self.assertEqual(install_capture_apk(*args),receipt)
+    shared.assert_called_once_with(*args)
+  for code in INSTALL_CODES:
+   with patch("product_settings_smoke.install_exact_ui_apk",side_effect=InstallHold(code)):
+    with self.assertRaisesRegex(Hold,code):install_capture_apk(*args)
+  with patch("product_settings_smoke.install_exact_ui_apk",return_value=None):
+   with self.assertRaisesRegex(Hold,"INSTALL_HOLD"):install_capture_apk(*args)
+  source=Path(__file__).with_name("product_capture_smoke.py").read_text()
+  self.assertIn("install_capture_apk(a.serial,a.apk);installed=True",source)
+  self.assertNotIn('adb("install"',source)
  def test_actual_virtual_audio_entry_preflight(self):
   from pathlib import Path
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
