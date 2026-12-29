@@ -44,18 +44,54 @@ def verify_stages(stages):
  return True
 
 PICKERS=frozenset(("com.android.documentsui","com.google.android.documentsui"))
-def picker_component(component):
+def canonical_component(component):
     if not isinstance(component,str) or not re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+",component):return None
     pkg,cls=component.split("/",1)
-    if pkg not in PICKERS or cls not in (".picker.PickActivity",pkg+".picker.PickActivity","com.android.documentsui.picker.PickActivity"):return None
-    return pkg
+    return pkg,pkg+cls if cls.startswith('.') else cls
+
+def picker_identity(component):
+    identity=canonical_component(component)
+    if identity is None:return None
+    pkg,cls=identity
+    if pkg not in PICKERS or cls not in (pkg+".picker.PickActivity","com.android.documentsui.picker.PickActivity"):return None
+    return identity
+
+def picker_component(component):
+    identity=picker_identity(component);return identity[0] if identity else None
+
+def picker_window_evidence(raw):
+    """Normalize short/full component only. Exact allowed canonical package AND class must agree.
+    Unknown/transient topology never authorizes a touch; finite enum no raw dumps."""
+    win_lines=re.findall(r"(?m)^[ \t]*mCurrentFocus=([^\r\n]+)[ \t]*$",raw)
+    app_lines=re.findall(r"(?m)^[ \t]*mFocusedApp=([^\r\n]+)[ \t]*$",raw)
+    if len(win_lines)!=1:return 'PICKER_WINDOW_FORMAT',None
+    if len(app_lines)!=1:return 'PICKER_ACTIVITY_FORMAT',None
+    win=re.fullmatch(r"Window\{[0-9a-fA-F]+ u0 ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)\}",win_lines[0].strip())
+    app=re.fullmatch(r"ActivityRecord\{[0-9a-fA-F]+ u0 ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+) t[0-9]+\}",app_lines[0].strip())
+    if not win:return 'PICKER_WINDOW_FORMAT',None
+    if not app:return 'PICKER_ACTIVITY_FORMAT',None
+    wi,ai=canonical_component(win[1]),canonical_component(app[1]);product=('com.inpersonmeetkit.app','com.inpersonmeetkit.app.MainActivity')
+    for item,raw_component in ((wi,win[1]),(ai,app[1])):
+        if item==product:continue
+        if item[0] not in PICKERS:return 'PICKER_FOREIGN_COMPONENT',None
+        if picker_identity(raw_component) is None:return 'PICKER_COMPONENT_REJECTED',None
+    if wi==ai==product:return 'PICKER_STILL_PRODUCT',None
+    if product in (wi,ai):return 'PICKER_TRANSITION',None
+    if wi!=ai:return 'PICKER_COMPONENT_MISMATCH',None
+    return 'READY',wi
 
 def picker_window(raw):
-    """Both focused native window and owning Activity must agree on known system picker."""
-    win=re.findall(r"(?m)^\s*mCurrentFocus=Window\{[0-9a-fA-F]+ u0 ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)\}\s*$",raw)
-    app=re.findall(r"(?m)^\s*mFocusedApp=ActivityRecord\{[0-9a-fA-F]+ u0 ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+) t[0-9]+\}\s*$",raw)
-    if len(win)!=1 or len(app)!=1 or win[0]!=app[0]:return None
-    return picker_component(win[0])
+    reason,identity=picker_window_evidence(raw);return identity[0] if reason=='READY' else None
+
+def picker_cancel_ready(tree,pkg,filename,safe):
+    from product_usability_observer import box,inside
+    need(pkg in PICKERS and re.fullmatch(r"meetkit-[0-9a-f-]{36}\.zip",filename),"PICKER_SCOPE")
+    need(not any(n.get("visible-to-user")!="false" and n.get("package","").endswith("permissioncontroller") for n in tree.iter("node")),"PICKER_PERMISSION")
+    try:export_no_foreign(tree,pkg,safe)
+    except Hold:raise Hold("PICKER_FOREIGN_OVERLAY") from None
+    names=[n for n in tree.iter('node') if n.get('visible-to-user')!='false' and n.get('package')==pkg and n.get('class')=='android.widget.EditText' and n.get('resource-id')=='android:id/title' and n.get('text')==filename]
+    need(len(names)==1,"PICKER_FILENAME");b=box(names[0].get('bounds',''));need(inside(b,safe),"PICKER_TARGET");return b
+
 def picker_save_target(tree,pkg,filename,safe,dpi):
     """Only fresh exact local Downloads UI and exact generated name.
     Positive native DocumentsUI root and resource IDs; no other provider,
@@ -63,6 +99,8 @@ def picker_save_target(tree,pkg,filename,safe,dpi):
     """
     from product_usability_observer import box,inside
     need(pkg in PICKERS and re.fullmatch(r"meetkit-[0-9a-f-]{36}\.zip",filename),"PICKER_SCOPE")
+    try:export_no_foreign(tree,pkg,safe)
+    except Hold:raise Hold("PICKER_FOREIGN_OVERLAY") from None
     nodes=[n for n in tree.iter("node") if n.get("visible-to-user")!="false"]
     owned=[n for n in nodes if n.get("package")==pkg]
     need(not any(n.get("package","").endswith("permissioncontroller") for n in nodes),"PICKER_PERMISSION")
@@ -77,7 +115,7 @@ def picker_save_target(tree,pkg,filename,safe,dpi):
 
 DIALOG_TITLE="Export private meeting media?"
 DIALOG_BUTTONS={"CANCEL":("android:id/button2","CANCEL"),"CHOOSE_CANCEL":("android:id/button1","CHOOSE DESTINATION"),"CHOOSE_SAVE":("android:id/button1","CHOOSE DESTINATION")}
-DIALOG_HOLDS=frozenset(("DIALOG_OWNER","DIALOG_TITLE","DIALOG_FOREIGN_OVERLAY","DIALOG_BUTTON_ID","DIALOG_BUTTON_LABEL","DIALOG_BUTTON_STATE","DIALOG_TARGET","DIALOG_CHANGED","DIALOG_RETURN","DIALOG_CONTRACT"))
+DIALOG_HOLDS=frozenset(("PICKER_WINDOW_FORMAT","PICKER_ACTIVITY_FORMAT","PICKER_FOREIGN_COMPONENT","PICKER_COMPONENT_REJECTED","PICKER_STILL_PRODUCT","PICKER_TRANSITION","PICKER_COMPONENT_MISMATCH","PICKER_FOREIGN_OVERLAY","PICKER_SCOPE","PICKER_FILENAME","PICKER_TARGET","PICKER_PERMISSION","PICKER_LOCAL_ROOT","PICKER_SAVE","DIALOG_OWNER","DIALOG_TITLE","DIALOG_FOREIGN_OVERLAY","DIALOG_BUTTON_ID","DIALOG_BUTTON_LABEL","DIALOG_BUTTON_STATE","DIALOG_TARGET","DIALOG_CHANGED","DIALOG_RETURN","DIALOG_CONTRACT"))
 def export_no_foreign(tree,pkg,safe):
     from product_usability_observer import box
     for n in tree.iter("node"):

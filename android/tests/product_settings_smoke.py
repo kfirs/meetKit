@@ -1360,7 +1360,7 @@ def main():
         """Fresh synthetic local UI only; no private server setup or agent transfer."""
         from contextlib import contextmanager
         from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID
-        from local_export_proof import exact_zip,picker_save_target,picker_window,picker_component,verify_stages,STAGES,PICKERS,export_dialog_target,DIALOG_TITLE,DIALOG_HOLDS,selected_cancel_snapshot,Hold as ExportHold
+        from local_export_proof import exact_zip,picker_save_target,picker_window,picker_component,picker_identity,picker_window_evidence,picker_cancel_ready,verify_stages,STAGES,PICKERS,export_dialog_target,DIALOG_TITLE,DIALOG_HOLDS,selected_cancel_snapshot,Hold as ExportHold
         from product_usability_observer import source_safe,screenshot_hash
         stages=[]
         expected=STAGES[9:] if export_only else STAGES
@@ -1376,7 +1376,7 @@ def main():
             print(marker+name+":PASS",flush=True)
         @contextmanager
         def dialog_phase(action,phase):
-            require(action in ("CANCEL","CHOOSE_CANCEL","CHOOSE_SAVE") and phase in ("TOUCH","RETURN","ABSENCE","RESOLVER","PICKER"),"Dialog diagnostic scope")
+            require(action in ("CANCEL","CHOOSE_CANCEL","CHOOSE_SAVE") and phase in ("TOUCH","RETURN","ABSENCE","RESOLVER","PICKER","BACK","TARGET","SAVE_TOUCH"),"Dialog diagnostic scope")
             prefix="PRODUCT_UI_EXPORT_DIALOG:"+action+":"+phase+":"
             print(prefix+"BEGIN",flush=True)
             try:yield
@@ -1403,19 +1403,21 @@ def main():
         path="/sdcard/Download/"+filename
         def absent():
             sh("test","!","-e",path)
-        def fixed_picker():
-            current=picker_window(read("dumpsys","window"))
-            require(current in PICKERS,"Native local picker not confirmed")
-            return current
-        def wait_picker():
-            until=time.monotonic()+15
+        def fixed_picker(expected):
+            why,actual=picker_window_evidence(read("dumpsys","window"))
+            if why!='READY':raise ExportHold(why)
+            if actual!=expected:raise ExportHold("PICKER_COMPONENT_MISMATCH")
+            return actual[0]
+        def wait_picker(expected):
+            until=time.monotonic()+15;why="PICKER_STILL_PRODUCT"
             while time.monotonic()<until:
-                raw=read("dumpsys","window");current=picker_window(raw)
-                if current in PICKERS:return current
-                current=focus_package(raw)
-                if current not in (PACKAGE,None,*PICKERS):raise AssertionError("Unexpected picker")
+                why,actual=picker_window_evidence(read("dumpsys","window"))
+                if why=='READY':
+                    if actual!=expected:raise ExportHold("PICKER_COMPONENT_MISMATCH")
+                    return actual
+                if why in ("PICKER_FOREIGN_COMPONENT","PICKER_COMPONENT_REJECTED","PICKER_COMPONENT_MISMATCH"):raise ExportHold(why)
                 time.sleep(.3)
-            raise AssertionError("Native picker timeout")
+            raise ExportHold(why)
         def wait_own():
             until=time.monotonic()+15
             while time.monotonic()<until:
@@ -1461,10 +1463,10 @@ def main():
             with dialog_phase(action,"RESOLVER"):
                 resolved=read("cmd","package","resolve-activity","--brief","-a","android.intent.action.CREATE_DOCUMENT","-c","android.intent.category.OPENABLE","-t","application/zip")
                 parts=resolved.splitlines();require(bool(parts),"No native create-document resolver")
-                expected=picker_component(parts[-1]);require(expected in PICKERS,"Unexpected create-document resolver")
+                expected=picker_identity(parts[-1]);require(expected is not None,"Unexpected create-document resolver")
             with dialog_phase(action,"TOUCH"):touch_dialog(action)
             with dialog_phase(action,"PICKER"):
-                actual=wait_picker();require(actual==expected,"Picker resolver changed")
+                actual=wait_picker(expected);require(actual==expected,"Picker resolver changed")
             return actual
         if export_only:
             advance("HISTORY_EMPTY");tap("Meetings");reveal("No finished meetings in the loaded local list.","contains")
@@ -1519,27 +1521,44 @@ def main():
             with dialog_phase("CANCEL","ABSENCE"):absent();no_capture()
         with step("EXPORT_OPEN_AGAIN"):open_export()
         with step("PICKER_CANCEL"):
-            pkg=choose("CHOOSE_CANCEL");require(fixed_picker()==pkg,"Picker changed");read("input","keyevent","4")
-            wait_own();absent();selected();no_capture()
+            expected=choose("CHOOSE_CANCEL");pkg=fixed_picker(expected)
+            with dialog_phase("CHOOSE_CANCEL","BACK"):
+                end=time.monotonic()+12;reason="PICKER_FILENAME";proof=None
+                while time.monotonic()<end:
+                    fixed_picker(expected);safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    try:proof=picker_cancel_ready(raw_tree(read),pkg,filename,safe)
+                    except ExportHold as e:
+                        reason=str(e)
+                        if reason not in ("PICKER_FILENAME","PICKER_TARGET"):raise
+                        time.sleep(.3);continue
+                    break
+                if proof is None:raise ExportHold(reason)
+                safe2=source_safe(read("dumpsys","window","displays"),width,height)
+                if safe2!=safe or picker_cancel_ready(raw_tree(read),pkg,filename,safe2)!=proof or fixed_picker(expected)!=pkg:raise ExportHold("DIALOG_CHANGED")
+                read("input","keyevent","4")
+            with dialog_phase("CHOOSE_CANCEL","RETURN"):wait_own();selected()
+            with dialog_phase("CHOOSE_CANCEL","ABSENCE"):absent();no_capture()
         with step("EXPORT_OPEN_FINAL"):open_export()
         with step("PICKER_LOCAL_SAVE"):
-            pkg=choose("CHOOSE_SAVE");require(fixed_picker()==pkg,"Picker changed")
-            end=time.monotonic()+20
-            chosen=None
-            while time.monotonic()<end:
-                require(fixed_picker()==pkg,"Picker changed")
-                # Default picker must already show the local Downloads root,
-                # exact generated filename and enabled fully visible Save.
-                safe=source_safe(read("dumpsys","window","displays"),width,height)
-                try:chosen=picker_save_target(raw_tree(read),pkg,filename,safe,dpi)
-                except RuntimeError:time.sleep(.3);continue
-                break
-            require(chosen is not None,"Local Downloads picker not confirmed")
-            before=shot();require(fixed_picker()==pkg,"Picker changed")
-            safe2=source_safe(read("dumpsys","window","displays"),width,height)
-            require(safe2==safe and picker_save_target(raw_tree(read),pkg,filename,safe2,dpi)==chosen and fixed_picker()==pkg,"Picker target changed")
-            absent();read("input","tap",str(chosen[0][0]),str(chosen[0][1]));wait_own()
-            require(shot()!=before,"Picker screen did not change");no_capture()
+            expected=choose("CHOOSE_SAVE");pkg=fixed_picker(expected)
+            with dialog_phase("CHOOSE_SAVE","TARGET"):
+                end=time.monotonic()+20;chosen=None;reason="PICKER_LOCAL_ROOT"
+                while time.monotonic()<end:
+                    fixed_picker(expected);safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    try:chosen=picker_save_target(raw_tree(read),pkg,filename,safe,dpi)
+                    except ExportHold as e:
+                        reason=str(e)
+                        if reason not in ("PICKER_LOCAL_ROOT","PICKER_FILENAME","PICKER_SAVE","PICKER_TARGET"):raise
+                        time.sleep(.3);continue
+                    break
+                if chosen is None:raise ExportHold(reason)
+            with dialog_phase("CHOOSE_SAVE","SAVE_TOUCH"):
+                before=shot();fixed_picker(expected)
+                safe2=source_safe(read("dumpsys","window","displays"),width,height)
+                if safe2!=safe or picker_save_target(raw_tree(read),pkg,filename,safe2,dpi)!=chosen or fixed_picker(expected)!=pkg:raise ExportHold("DIALOG_CHANGED")
+                absent();read("input","tap",str(chosen[0][0]),str(chosen[0][1]))
+            with dialog_phase("CHOOSE_SAVE","RETURN"):
+                wait_own();require(shot()!=before,"Picker screen did not change");no_capture()
         with step("ZIP_VERIFIED"):
             until=time.monotonic()+12;size=None
             while time.monotonic()<until:

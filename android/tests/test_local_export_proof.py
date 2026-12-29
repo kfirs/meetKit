@@ -57,6 +57,35 @@ class PickerTests(unittest.TestCase):
   self.assertIsNone(picker_window(own.replace("mFocusedApp=ActivityRecord{def u0 com.android.documentsui","mFocusedApp=ActivityRecord{def u0 foreign.app")))
 
 
+class PickerCanonicalTests(unittest.TestCase):
+ def raw(self,window,activity):return 'mCurrentFocus=Window{abc u0 '+window+'}\nmFocusedApp=ActivityRecord{def u0 '+activity+' t12}'
+ def test_canonical_short_long_same_exact_component(self):
+  short='com.android.documentsui/.picker.PickActivity';long='com.android.documentsui/com.android.documentsui.picker.PickActivity';identity=('com.android.documentsui','com.android.documentsui.picker.PickActivity')
+  self.assertEqual(picker_identity(short),identity);self.assertEqual(picker_identity(long),identity)
+  self.assertEqual(picker_window_evidence(self.raw(short,long)),('READY',identity));self.assertEqual(picker_window_evidence(self.raw(long,short)),('READY',identity))
+  self.assertEqual(picker_window(self.raw(short,long)),'com.android.documentsui')
+ def test_google_package_distinct_java_class_not_conflated(self):
+  short='com.google.android.documentsui/.picker.PickActivity';long='com.google.android.documentsui/com.google.android.documentsui.picker.PickActivity';aosp='com.google.android.documentsui/com.android.documentsui.picker.PickActivity'
+  self.assertEqual(picker_window_evidence(self.raw(short,long))[0],'READY');self.assertEqual(picker_window_evidence(self.raw(aosp,aosp))[0],'READY')
+  self.assertEqual(picker_window_evidence(self.raw(short,aosp))[0],'PICKER_COMPONENT_MISMATCH');self.assertIsNone(picker_window(self.raw(short,aosp)))
+ def test_no_foreign_or_alias_and_finite_transition(self):
+  pick='com.android.documentsui/.picker.PickActivity';product='com.inpersonmeetkit.app/.MainActivity';files='com.android.documentsui/.files.FilesActivity'
+  self.assertEqual(picker_window_evidence(self.raw(product,product))[0],'PICKER_STILL_PRODUCT');self.assertEqual(picker_window_evidence(self.raw(product,pick))[0],'PICKER_TRANSITION')
+  self.assertEqual(picker_window_evidence(self.raw(files,pick))[0],'PICKER_COMPONENT_REJECTED');self.assertEqual(picker_window_evidence(self.raw('foreign.app/.picker.PickActivity',pick))[0],'PICKER_FOREIGN_COMPONENT')
+  self.assertEqual(picker_window_evidence(self.raw(pick,pick)+'\nmCurrentFocus=null')[0],'PICKER_WINDOW_FORMAT')
+  self.assertEqual(picker_window_evidence(self.raw(pick,pick).replace('mFocusedApp=ActivityRecord','mFocusedApp=Unknown'))[0],'PICKER_ACTIVITY_FORMAT')
+ def test_cancel_exact_native_filename_and_foreign_overlay(self):
+  import xml.etree.ElementTree as ET
+  pkg='com.android.documentsui';name='meetkit-00000000-0000-0000-0000-000000000001.zip';safe=(0,48,720,1184);r=ET.Element('hierarchy')
+  field=ET.SubElement(r,'node',{'package':pkg,'class':'android.widget.EditText','resource-id':'android:id/title','text':name,'bounds':'[40,600][680,710]'})
+  self.assertEqual(picker_cancel_ready(r,pkg,name,safe),(40,600,680,710))
+  field.set('text','wrong.zip')
+  with self.assertRaisesRegex(Hold,'PICKER_FILENAME'):picker_cancel_ready(r,pkg,name,safe)
+  field.set('text',name);overlay=ET.SubElement(r,'node',{'package':'foreign','bounds':'[50,600][680,710]','clickable':'false'})
+  with self.assertRaisesRegex(Hold,'PICKER_FOREIGN_OVERLAY'):picker_cancel_ready(r,pkg,name,safe)
+  r.remove(overlay);ET.SubElement(r,'node',{'package':'com.android.systemui','bounds':'[0,0][720,48]'})
+  self.assertEqual(picker_cancel_ready(r,pkg,name,safe),(40,600,680,710))
+
 class ExportDialogTests(unittest.TestCase):
  def setUp(self):
   import xml.etree.ElementTree as ET

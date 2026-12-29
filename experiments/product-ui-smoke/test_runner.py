@@ -318,7 +318,7 @@ printf 'unexpected continuation'
             with self.assertRaises(ValueError):local_export_only_receipts("\n".join(bad))
     def test_local_export_only_one_shot(self):
         path=".github/workflows/meetmekit-local-export-v5-once.yml";s=(REPO/path).read_text();outer=(ROOT/"ci-product-ui-once.sh").read_text();inner=(ROOT/"run-in-namespace.sh").read_text()
-        branch="codex/meetkit-local-export-v5-qualification";parent="ee7f8a256a8fc12a08fceec5ef3588bc24b17def"
+        branch="codex/meetkit-local-export-v5-qualification";parent="53d6921a57e48c47b88b1db25c83e919e0e2e494"
         self.assertIn("branches: ["+branch+"]",s);self.assertIn("paths: ['"+path+"']",s);self.assertEqual(s.count(parent),2)
         self.assertIn("github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/"+branch+"' && github.event.before == '"+parent+"'",s)
         for x in ("contents: read","cancel-in-progress: false","timeout-minutes: 20","persist-credentials: false","fetch-depth: 2","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1","ci-product-ui-once.sh local-export-only"):
