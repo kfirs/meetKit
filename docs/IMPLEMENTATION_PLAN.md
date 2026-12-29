@@ -27,7 +27,7 @@ Start → capture (screen off, breaks, notes/photos) → finish → explicitly s
 
 ## Optional offline transcription working lane (not a release gate for capture-only)
 
-See [offline model decision and evidence](OFFLINE_TRANSCRIPTION_EVALUATION.md). One optional local model per explicitly selected meeting language, with model downloads and device readiness separate from capture. Hebrew Zipformer on-device benchmark first; English candidate remains unqualified. Mixed-language speech must pass a separate qualification or stay capture-only/agent-led. No concurrent ASR with recording and no automatic cloud fallback.
+See [offline model decision and evidence](OFFLINE_TRANSCRIPTION_EVALUATION.md). One optional local model per explicitly selected meeting language, with model downloads and device readiness separate from capture. Hebrew Zipformer on-device benchmark first; English candidate remains unqualified. Separate shared-runtime offline diarization and deterministic speaker/token alignment follow post-seal only; decoder and alignment reference lanes are underway. Mixed-language speech must pass a separate qualification or stay capture-only/agent-led. No concurrent ASR with recording and no automatic cloud fallback.
 
 ## Evidence at changeover
 
