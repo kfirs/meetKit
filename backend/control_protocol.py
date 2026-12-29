@@ -8,10 +8,10 @@ enforce scope before every delivery/execution, and serialize local device action
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from threading import RLock
-from time import time
+from time import monotonic, time
 from typing import Callable
 from uuid import uuid4
 
@@ -88,6 +88,7 @@ class PairOffer:
     device_id: str
     agent_id: str
     expires_at: float
+    _expires_tick: float = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,7 @@ class Observation:
     meeting_id: str | None
     revision: int
     observed_at: float
+    _observed_tick: float = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -116,6 +118,7 @@ class OwnerIntent:
     meeting_id: str | None
     expected_revision: int
     expires_at: float
+    _expires_tick: float = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -137,16 +140,26 @@ class Command:
     expected_revision: int
     created_at: float
     expires_at: float
+    _expires_tick: float = field(repr=False)
     status: Status = Status.REQUESTED
     receipt: Receipt | None = None
     acknowledged_at: float | None = None
 
 
 class ControlProtocol:
-    """Thread-serialized synthetic contract; state is NOT durable across restart."""
+    """Thread-serialized synthetic contract; state is NOT durable across restart.
 
-    def __init__(self, *, clock: Callable[[], float] = time):
+    The clock is a monotonic elapsed-time source. Wall-clock values are audit/UI
+    metadata only and can jump forward or backward. Private tick fields are
+    process-local state: never serialize them as external wall timestamps or
+    persist across restart. Durable adapters need an explicit restart policy and
+    must fail closed on clock uncertainty rather than revive old commands.
+    """
+
+    def __init__(self, *, clock: Callable[[], float] = monotonic,
+                 wall_clock: Callable[[], float] = time):
         self._clock = clock
+        self._wall_clock = wall_clock
         self._lock = RLock()
         self._observed: dict[tuple[str, str], Observation] = {}
         self._seen_meetings: dict[tuple[str, str], set[str]] = {}
@@ -157,8 +170,11 @@ class ControlProtocol:
         self._commands: dict[str, Command] = {}
         self._issued: dict[str, str] = {}
 
-    def _now(self) -> float:
+    def _elapsed_now(self) -> float:
         return self._clock()
+
+    def _wall_now(self) -> float:
+        return self._wall_clock()
 
     @staticmethod
     def _role(actor: Actor, role: Role) -> None:
@@ -191,7 +207,7 @@ class ControlProtocol:
         with self._lock:
             key = self._key(device.owner_id, device.subject_id)
             if key not in self._observed:
-                self._observed[key] = Observation(CaptureState.IDLE, None, 0, self._now())
+                self._observed[key] = Observation(CaptureState.IDLE, None, 0, self._wall_now(), self._elapsed_now())
                 self._seen_meetings[key] = set()
             return self._observed[key]
 
@@ -208,7 +224,8 @@ class ControlProtocol:
             for offer_id, offer in list(self._offers.items()):
                 if (offer.owner_id, offer.device_id) == key:
                     del self._offers[offer_id]
-            offer = PairOffer(str(uuid4()), owner.owner_id, device_id, agent_id, self._now() + 120)
+            offer = PairOffer(str(uuid4()), owner.owner_id, device_id, agent_id,
+                              self._wall_now() + 120, self._elapsed_now() + 120)
             self._offers[offer.offer_id] = offer
             return offer
 
@@ -220,7 +237,7 @@ class ControlProtocol:
             key = self._key(device.owner_id, device.subject_id)
             if not offer or (offer.owner_id, offer.device_id) != key:
                 raise ProtocolError("not authorized")
-            if self._now() >= offer.expires_at:
+            if self._elapsed_now() >= offer._expires_tick:
                 del self._offers[offer_id]
                 raise ProtocolError("pairing expired")
             if visible_owner_confirmation is not True or confirmed_agent_id != offer.agent_id:
@@ -246,7 +263,7 @@ class ControlProtocol:
             grant = self._grant(actor, grant_id)
             obs = self._observed[self._grant_key(grant)]
             # Timestamp denotes last actual device observation, not remote command.
-            return obs, self._now() - obs.observed_at >= 60
+            return obs, self._elapsed_now() - obs._observed_tick >= 60
 
     @staticmethod
     def _check_precondition(action: Action, meeting_id: str | None, obs: Observation) -> None:
@@ -292,13 +309,13 @@ class ControlProtocol:
             self._check_precondition(action, meeting_id, obs)
             ttl = 60 if action in {Action.PAUSE, Action.FINISH} else 120
             intent = OwnerIntent(str(uuid4()), request_id, grant_id, action, meeting_id,
-                                 expected_revision, self._now() + ttl)
+                                 expected_revision, self._wall_now() + ttl, self._elapsed_now() + ttl)
             self._intents[intent.intent_id] = intent
             self._owner_requests[request_key] = intent.intent_id
             return intent
 
     def _expire(self, command: Command) -> Command:
-        if command.status not in TERMINAL and self._now() >= command.expires_at:
+        if command.status not in TERMINAL and self._elapsed_now() >= command._expires_tick:
             command = replace(command, status=Status.EXPIRED)
             self._commands[command.command_id] = command
         return command
@@ -313,7 +330,7 @@ class ControlProtocol:
             previous_id = self._issued.get(intent_id)
             if previous_id:
                 return self._expire(self._commands[previous_id])
-            if self._now() >= intent.expires_at:
+            if self._elapsed_now() >= intent._expires_tick:
                 raise ProtocolError("intent expired")
             obs = self._observed[self._grant_key(grant)]
             if obs.revision != intent.expected_revision:
@@ -323,7 +340,7 @@ class ControlProtocol:
                 if existing.grant_id == grant.grant_id and self._expire(existing).status not in TERMINAL:
                     raise ProtocolError("another command pending")
             command = Command(str(uuid4()), intent_id, grant.grant_id, intent.action, intent.meeting_id,
-                              intent.expected_revision, self._now(), intent.expires_at)
+                              intent.expected_revision, self._wall_now(), intent.expires_at, intent._expires_tick)
             self._commands[command.command_id] = command
             self._issued[intent_id] = command.command_id
             return command
@@ -425,8 +442,9 @@ class ControlProtocol:
                 raise ProtocolError("execution not authorized")
             self._validate_receipt(command, grant, receipt)
             key = self._grant_key(grant)
-            now = self._now()
-            self._observed[key] = Observation(receipt.state, receipt.meeting_id, receipt.revision, now)
+            now = self._wall_now()
+            self._observed[key] = Observation(receipt.state, receipt.meeting_id, receipt.revision,
+                                              now, self._elapsed_now())
             self._seen_meetings[key].add(receipt.meeting_id)
             command = replace(command, status=Status.ACKNOWLEDGED, receipt=receipt, acknowledged_at=now)
             self._commands[command.command_id] = command
@@ -474,7 +492,7 @@ class ControlProtocol:
             if not obs:
                 raise ProtocolError("not authorized")
             if revision == obs.revision and (state, meeting_id) == (obs.state, obs.meeting_id):
-                updated = replace(obs, observed_at=self._now())
+                updated = replace(obs, observed_at=self._wall_now(), _observed_tick=self._elapsed_now())
                 self._observed[key] = updated
                 return updated
             if revision != obs.revision + 1 or meeting_id is None:
@@ -502,7 +520,7 @@ class ControlProtocol:
             if action in VISIBLE_ACTIONS and (
                     visible_owner_confirmation is not True or consent_confirmed is not True):
                 raise ProtocolError("visible start and consent required")
-            updated = Observation(state, meeting_id, revision, self._now())
+            updated = Observation(state, meeting_id, revision, self._wall_now(), self._elapsed_now())
             self._observed[key] = updated
             self._seen_meetings[key].add(meeting_id)
             for c in list(self._commands.values()):

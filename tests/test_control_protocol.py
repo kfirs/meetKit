@@ -10,7 +10,8 @@ from backend.control_protocol import (
 class ProtocolTests(unittest.TestCase):
     def setUp(self):
         self.now = 100.0
-        self.p = ControlProtocol(clock=lambda: self.now)
+        self.wall = 100.0
+        self.p = ControlProtocol(clock=lambda: self.now, wall_clock=lambda: self.wall)
         self.owner = Actor(Role.OWNER, "owner1", "owner1")
         self.device = Actor(Role.DEVICE, "owner1", "phone")
         self.agent = Actor(Role.AGENT, "owner1", "agent")
@@ -151,7 +152,7 @@ class ProtocolTests(unittest.TestCase):
         c = self.issue(request="new")
         self.p.deliver(self.device, c.command_id)
         self.p.authorize_execution(self.device, c.command_id, visible_owner_confirmation=True, consent_confirmed=True)
-        self.now = c.expires_at
+        self.now += 120
         self.assertEqual(self.p.get_command(self.agent, c.command_id).status, Status.EXPIRED)
         with self.assertRaises(ProtocolError):
             self.p.acknowledge(self.device, c.command_id, Receipt(CaptureState.RECORDING, "meeting1", 1, True, True))
@@ -291,6 +292,50 @@ class ProtocolTests(unittest.TestCase):
         self.p.authorize_execution(self.device, c.command_id, visible_owner_confirmation=True, consent_confirmed=True)
         with self.assertRaises(ProtocolError):
             self.p.authorize_execution(self.device, c.command_id, visible_owner_confirmation=True, consent_confirmed=True)
+
+    def test_wall_rollback_cannot_extend_pairing_or_unissued_intent(self):
+        self.p.register_device(self.wrong_device)
+        offer = self.p.offer_pairing(self.owner, "phone2", "agent")
+        intent = self.intent(request="not-issued")
+        self.assertEqual(offer.expires_at, 220.0)
+        self.assertEqual(intent.expires_at, 220.0)
+        self.wall -= 1000
+        self.now += 120
+        with self.assertRaises(ProtocolError):
+            self.p.accept_pairing(self.wrong_device, offer.offer_id,
+                                  confirmed_agent_id="agent", visible_owner_confirmation=True)
+        with self.assertRaises(ProtocolError):
+            self.p.issue(self.agent, intent.intent_id)
+
+    def test_wall_discontinuities_do_not_change_command_ttl(self):
+        c = self.issue()
+        self.assertEqual(c.created_at, 100.0)
+        self.assertEqual(c.expires_at, 220.0)
+        self.wall += 1000
+        self.now += 119
+        self.assertEqual(self.p.get_command(self.agent, c.command_id).status, Status.REQUESTED)
+        self.p.deliver(self.device, c.command_id)
+        self.wall -= 2000
+        self.now += 1
+        self.assertEqual(self.p.get_command(self.agent, c.command_id).status, Status.EXPIRED)
+        with self.assertRaises(ProtocolError):
+            self.p.authorize_execution(self.device, c.command_id,
+                                       visible_owner_confirmation=True, consent_confirmed=True)
+
+    def test_wall_discontinuities_do_not_change_freshness(self):
+        self.start()
+        obs, stale = self.p.capture_status(self.agent, self.grant)
+        self.assertEqual(obs.observed_at, 100.0)
+        self.assertFalse(stale)
+        self.wall += 1000
+        self.now += 59
+        self.assertFalse(self.p.capture_status(self.agent, self.grant)[1])
+        self.wall -= 2000
+        self.now += 1
+        self.assertTrue(self.p.capture_status(self.agent, self.grant)[1])
+        updated = self.p.observe_local(self.device, state=CaptureState.RECORDING, meeting_id="meeting1", revision=1)
+        self.assertEqual(updated.observed_at, -900.0)
+        self.assertFalse(self.p.capture_status(self.agent, self.grant)[1])
 
     def test_local_no_remote_control_needed(self):
         self.p.revoke(self.owner, self.grant)
