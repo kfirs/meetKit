@@ -259,7 +259,7 @@ printf 'unexpected continuation'
 
     def test_visual_workflow_exact_artifact_scope(self):
         active=(REPO/".github/workflows/meetmekit-product-ui-once.yml").read_text()
-        for token in ("branches: [codex/meetkit-native-visual-qualification]","refs/heads/codex/meetkit-native-visual-qualification","github.event.before == '9f2bc58c8611366cc82930e7f2534c337fbc3977'","MEETKIT_APPROVED_PARENT: 9f2bc58c8611366cc82930e7f2534c337fbc3977","group: meetmekit-native-visual-one-shot","cancel-in-progress: false","contents: read","persist-credentials: false","run: bash experiments/product-ui-smoke/ci-product-ui-once.sh visual-only","actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02","retention-days: 1","if-no-files-found: error","include-hidden-files: false"):
+        for token in ("branches: [codex/meetkit-native-visual-qualification]","refs/heads/codex/meetkit-native-visual-qualification","github.event.before == '409814f5df9e90505e4a56b155237e00df683468'","MEETKIT_APPROVED_PARENT: 409814f5df9e90505e4a56b155237e00df683468","group: meetmekit-native-visual-one-shot","cancel-in-progress: false","contents: read","persist-credentials: false","run: bash experiments/product-ui-smoke/ci-product-ui-once.sh visual-only","actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02","retention-days: 1","if-no-files-found: error","include-hidden-files: false"):
             self.assertIn(token,active)
         self.assertNotIn("workflow_dispatch",active);self.assertNotIn("schedule:",active)
         paths=re.findall(r"(?m)^ +\$\{\{ runner.temp \}\}/meetmekit-synthetic-visual/([^\n]+)$",active)

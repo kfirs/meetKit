@@ -1159,11 +1159,35 @@ def main():
                 obtained=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:sh("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:sh("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary)
             print("PRODUCT_UI_OBSERVATION:"+json.dumps(asdict(obtained),separators=(',',':')),flush=True)
             print("PRODUCT_UI_VISUAL_TOUCH:"+stage+":PASS",flush=True)
+        def above_nav(t,n,min_dp=1):
+            # Geometry qualification is distinct from the privacy-checked
+            # screenshot evidence. Preserve failing screenshots for visual review.
+            if n is None:return False
+            rect=box(n.get('bounds',''));nav=node(t,"nav_capture","Capture")
+            if nav is None:return False
+            nav_bounds=box(nav.get('bounds',''));safe=source_safe(sh("dumpsys","window","displays"),width,height)
+            return rect is not None and nav_bounds is not None and inside(rect,safe) and rect[3]<=nav_bounds[1] and (rect[3]-rect[1])>=min_dp*dpi/160 and (rect[2]-rect[0])>=min_dp*dpi/160
+        def comfort(stage,check):
+            # No gesture or scrolling for a claimed first-viewport pass.
+            # Any missed target is a visual ergonomics HOLD, not proof of success.
+            passed=False
+            for attempt in range(3):
+                try:passed=bool(check(tree()))
+                except Exception:passed=False
+                if passed:break
+                if attempt<2:time.sleep(.4)
+            print("PRODUCT_UI_ERGONOMICS:"+stage+(":PASS" if passed else ":HOLD"),flush=True)
         # Capture only after the existing denied-consent Start and microphone-off checks.
-        with visual_phase("IDLE_REVEAL"):reveal(LABEL)
+        with visual_phase("IDLE_REVEAL"):
+            # Existing denied-consent checks may have scrolled; re-enter the
+            # app-owned, already visible Capture tab; no test search/scroll.
+            t=tree();n=node(t,"nav_capture","Capture",action=True);safe=source_safe(sh("dumpsys","window","displays"),width,height);rect=box(n.get('bounds','')) if n is not None else None
+            require(rect is not None and inside(rect,safe) and rect[3]-rect[1]>=48*dpi/160 and rect[2]-rect[0]>=48*dpi/160,"Exact visible Capture tab")
+            sh("input","tap",str((rect[0]+rect[2])//2),str((rect[1]+rect[3])//2));time.sleep(.4)
         def idle(t):
             rows=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('resource-id')==PACKAGE+':id/capture_status' and n.get('visible-to-user')!='false']
             return len(rows)==1 and rows[0].get('text','').startswith("Microphone not observed") and seen(t,"nav_meetings","Meetings")
+        comfort("IDLE_PRIMARY",lambda t:above_nav(t,node(t,"capture_start","Start meeting",action=True),48) and above_nav(t,node(t,"capture_consent","Everyone agrees to recording and photos",action=True),48))
         capture("idle-capture",idle)
         advance("HISTORY_EMPTY")
         transition("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
@@ -1175,16 +1199,26 @@ def main():
         with visual_phase("FIXTURE_READ"):
             actual=subprocess.check_output(["adb","-s",args.serial,"exec-out","run-as",PACKAGE,"cat",folder+"/meeting.json"],stderr=subprocess.PIPE,timeout=8)
             require(actual==payload,"Exact synthetic fixture readback")
-        with visual_phase("LIST_REFRESH"):tap("Refresh local meetings");reveal("Synthetic prior meeting")
+        with visual_phase("LIST_REFRESH"):
+            t=tree();n=node(t,"history_refresh","Refresh local meetings",action=True);require(above_nav(t,n,48),"Visible empty-list Refresh")
+            rect=box(n.get('bounds',''));sh("input","tap",str((rect[0]+rect[2])//2),str((rect[1]+rect[3])//2))
         description="Open meeting: Synthetic prior meeting"
+        comfort("HISTORY_SINGLE_PAGE",lambda t:above_nav(t,node(t,"history_row",description,True,True),48) and not any(n.get('resource-id') in {PACKAGE+':id/history_prev',PACKAGE+':id/history_next'} and n.get('visible-to-user')!='false' for n in t.iter('node')))
+        # Reveal only AFTER an independently recorded first-viewport result.
         with visual_phase("LIST_REVEAL"):reveal(description,action=True)
         capture("history-list",lambda t:seen(t,"history_row",description,True) and not seen(t,"history_selected_heading","Synthetic prior meeting"))
         advance("HISTORY_DETAIL")
         transition("OPEN","history_row",description,lambda t:seen(t,"history_selected_heading","Synthetic prior meeting"),True)
+        zone=fixture_locale_and_timezone(sh("am","get-config"),sh("getprop","persist.sys.locale"),sh("getprop","persist.sys.timezone"))
+        def first_note(t):
+            matches=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('visible-to-user')!='false' and " ".join(n.get('text','').split())==" ".join(fixture_note_label(1,zone).split())]
+            return len(matches)==1 and above_nav(t,matches[0],28)
+        comfort("DETAIL_FIRST_EVIDENCE",first_note)
         with visual_phase("DETAIL_REVEAL"):reveal("Synthetic prior meeting")
         capture("history-detail",lambda t:seen(t,"history_selected_heading","Synthetic prior meeting") and not seen(t,"history_row",description,True))
         advance("SETTINGS_AGENT")
-        transition("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        transition("SETTINGS","nav_settings","Settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        comfort("SETTINGS_ADD",lambda t:above_nav(t,node(t,"settings_agent_add","Add named agent",action=True),48) and above_nav(t,node(t,"settings_agent_name","Add agent display name",True),48))
         capture("settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after visual screenshots");boundary()
         with visual_phase("FINAL_RECEIPT"):receipts=evidence.finish()
@@ -1332,7 +1366,7 @@ def main():
                 png=shot();screenshot_hash(png,width,height);photo_orientation_oracle(png,bounds,orientation)
             print("PRODUCT_UI_MEDIA_PROOF:EXIF"+str(orientation),flush=True)
             observe("PHOTO"+str(orientation)+"_CLOSE","photo_close","Close",detail)
-        observe("SETTINGS","nav_settings","Settings · Agents",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        observe("SETTINGS","nav_settings","Settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
         advance("FINAL");offline("after observed history");boundary()
         expected=tuple(x for x in OBSERVED_STAGES if x not in {"OPEN","NEXT","PREVIOUS","BACK","REOPEN","MEDIA_LIST"}) if media_only else OBSERVED_STAGES
         require(tuple(stages)==expected,"Incomplete observed stages")
@@ -1412,7 +1446,7 @@ def main():
                 tap("Meetings");wait_list_fixture()
             offline("after selected history")
         advance("SETTINGS_AGENT")
-        with settings_detail_step("OPEN"):tap("Settings · Agents")
+        with settings_detail_step("OPEN"):tap("Settings")
         with settings_detail_step("AGENT_UNCONNECTED"):reveal("No verified agent connection is available here yet.","contains")
         type_text("Add agent display name","FixtureAgent")
         with settings_detail_step("AGENT_ADD"):tap("Add named agent")
@@ -1432,7 +1466,7 @@ def main():
         with settings_detail_step("REOPEN_READBACK"):
             reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
         advance("SERVER_ORIGIN")
-        with settings_detail_step("SERVER_OPEN"):tap("Settings · Agents")
+        with settings_detail_step("SERVER_OPEN"):tap("Settings")
         type_text("HTTPS server origin (optional)",FIXTURE_ORIGIN)
         advance("SERVER_TOKEN");type_text("Writer token (never displayed or sent except to this server)","synthetic-fixture-only")
         advance("SERVER_SAVE");offline("before private origin save")

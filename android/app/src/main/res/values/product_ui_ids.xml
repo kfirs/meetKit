@@ -46,4 +46,9 @@
     <item name="playback_close" type="id"/>
     <item name="photo_image" type="id"/>
     <item name="photo_close" type="id"/>
+    <item name="settings_agent_add" type="id"/>
+    <item name="settings_agent_remove" type="id"/>
+    <item name="capture_preference_summary" type="id"/>
+    <item name="settings_language_availability" type="id"/>
+    <item name="capture_elapsed" type="id"/>
 </resources>

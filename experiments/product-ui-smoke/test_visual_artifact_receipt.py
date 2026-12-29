@@ -1,6 +1,6 @@
 import hashlib,struct,zlib,tempfile,unittest
 from pathlib import Path
-from visual_artifact_receipt import check,stage,VisualHold,STAGES
+from visual_artifact_receipt import check,stage,VisualHold,STAGES,ergonomics,ERGONOMIC_STAGES
 
 def chunk(k,b):return struct.pack('>I',len(b))+k+b+struct.pack('>I',zlib.crc32(k+b)&0xffffffff)
 def image():
@@ -9,7 +9,7 @@ class Receipt(unittest.TestCase):
  def setup_bundle(self,root):
   folder=root/'visual-png';folder.mkdir();b=image();digest=hashlib.sha256(b).hexdigest()
   for s in STAGES:(folder/(s+'.png')).write_bytes(b)
-  log=root/'visual-smoke.log';text='\n'.join(['PRODUCT_UI_VISUAL:'+s+':PASS' for s in STAGES]+['PRODUCT_UI_VISUAL_TOUCH:'+s+':PASS' for s in ('MEETINGS','OPEN','SETTINGS')]+['PRODUCT_UI_VISUAL_IMAGE:'+s+':720:1280:'+digest for s in STAGES]+['PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS','PRODUCT_UI_STAGE:CLEANUP:PASS'])+'\n';log.write_text(text);return log,folder,text
+  log=root/'visual-smoke.log';text='\n'.join(['PRODUCT_UI_VISUAL:'+s+':PASS' for s in STAGES]+['PRODUCT_UI_VISUAL_TOUCH:'+s+':PASS' for s in ('MEETINGS','OPEN','SETTINGS')]+['PRODUCT_UI_VISUAL_IMAGE:'+s+':720:1280:'+digest for s in STAGES]+['PRODUCT_UI_ERGONOMICS:'+s+':PASS' for s in ERGONOMIC_STAGES]+['PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS','PRODUCT_UI_STAGE:CLEANUP:PASS'])+'\n';log.write_text(text);return log,folder,text
  def test_exact_copy(self):
   with tempfile.TemporaryDirectory() as temp:
    root=Path(temp).resolve();log,folder,_=self.setup_bundle(root);dest=root/'meetmekit-synthetic-visual'
@@ -20,6 +20,14 @@ class Receipt(unittest.TestCase):
   with tempfile.TemporaryDirectory() as temp:
    root=Path(temp).resolve();log,folder,text=self.setup_bundle(root)
    for bad in (text.replace('PRODUCT_UI_STAGE:CLEANUP:PASS',''),text.replace('PRODUCT_UI_VISUAL_TOUCH:OPEN:PASS',''),text.replace('PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS','PRODUCT_UI_SCOPE:OBSERVED_MEDIA_ONLY_PASS'),text+'PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS\n',text.replace(':720:1280:',':640:1280:'),text+'PRODUCT_UI_VISUAL:other:PASS\n'):
+    log.write_text(bad)
+    with self.assertRaises(VisualHold):check(log,folder)
+ def test_ergonomics_exact_independent_receipt(self):
+  with tempfile.TemporaryDirectory() as temp:
+   root=Path(temp).resolve();log,folder,text=self.setup_bundle(root);self.assertEqual(ergonomics(text.splitlines()),'PASS')
+   held=text.replace('PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:PASS','PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:HOLD');log.write_text(held)
+   self.assertEqual(ergonomics(held.splitlines()),'HOLD');self.assertEqual(len(check(log,folder)[2]),4)
+   for bad in (text.replace('PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:PASS',''),text+'PRODUCT_UI_ERGONOMICS:IDLE_PRIMARY:PASS\n',text.replace('IDLE_PRIMARY:PASS','UNKNOWN:PASS'),text.replace('IDLE_PRIMARY:PASS','SETTINGS_ADD:PASS')):
     log.write_text(bad)
     with self.assertRaises(VisualHold):check(log,folder)
  def test_tamper_extra_symlink_denied(self):

@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-native-visual-qualification' && github.event.before == '9f2bc58c8611366cc82930e7f2534c337fbc3977'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-native-visual-qualification' && github.event.before == '409814f5df9e90505e4a56b155237e00df683468'
     env:
-      MEETKIT_APPROVED_PARENT: 9f2bc58c8611366cc82930e7f2534c337fbc3977
+      MEETKIT_APPROVED_PARENT: 409814f5df9e90505e4a56b155237e00df683468
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
