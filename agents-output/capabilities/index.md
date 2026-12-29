@@ -7,6 +7,14 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Meeting capture](capture.md) | consent, audio, pause/resume, photo, offline state |
 | [Private transport and upload](transport.md) | upload, checksums, retries, storage, access and revocation |
 | [Report processing and agent delivery](processing-delivery.md) | speech, OCR, summary, agent authorization and selected artifacts |
+| [Paired agent/device command protocol](control-protocol.md) | synthetic consent, expiry, replay-safe commands and observed acknowledgements |
+| [Opt-in local durable control snapshot reference](control-store.md) | synthetic transactional recovery, writer fencing, restart expiry |
+| [Synthetic local control HTTP transport](control-transport.md) | isolated test entry point, scoped identities, bounded local requests |
+| [Synthetic Living Meeting UI](ui-prototype.md) | fictional capture, replay and action walkthrough; native port contract |
+| [Living Meeting native fictional UI](living-meeting-native-demo.md) | presentation-only capture/replay/handoff, sample Settings and insights |
+| [Configured-agent selection and frozen meeting handoff](agent-routing.md) | owner settings, initiating return, per-meeting consent and exact result authorization |
+| [Canonical event journal reference](event-journal.md) | isolated local recovery, immutable seal and explicit transfer intent |
+| [Structured evidence validation reference](evidence-validation.md) | scoped citations, literal support, human review requirement |
 
 [Design decision: separate capture, processing and delivery](../decisions/0001-capture-processing-delivery.md).
 See the [architecture](../../docs/ARCHITECTURE.md) and [validation](../../docs/VALIDATION.md) for planned hosting and remaining gates. Structural validator: `python scripts/check_capabilities.py`.

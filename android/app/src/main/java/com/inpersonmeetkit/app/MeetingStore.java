@@ -1,45 +1,170 @@
 package com.inpersonmeetkit.app;
 
-import android.content.Context;import android.util.AtomicFile;
-import org.json.*;import java.io.*;import java.time.Instant;import java.util.*;import java.security.MessageDigest;
+import android.content.Context;
+import android.util.AtomicFile;
+import org.json.*;
+import java.io.*;
+import java.time.Instant;
+import java.util.*;
+import java.security.MessageDigest;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
+/** App-private metadata. Mutating methods run on callers' background threads. */
 final class MeetingStore {
     static String now(){return Instant.now().toString();}
     static String id(){return UUID.randomUUID().toString();}
-    static boolean validId(String s){try{return UUID.fromString(s).toString().equals(s);}catch(Exception e){return false;}}
+    static boolean validId(String s){return FoundationPolicy.validId(s);}
     static File root(Context c){File f=new File(c.getFilesDir(),"meetings");f.mkdirs();return f;}
     static File dir(Context c,String id){if(!validId(id))throw new IllegalArgumentException("Invalid meeting ID");return new File(root(c),id);}
-    static File asset(Context c,String id,String name){if(!name.matches("[0-9a-f-]{36}\\.(m4a|jpg)"))throw new IllegalArgumentException("Invalid filename");return new File(dir(c,id),name);}
-    static synchronized JSONObject load(Context c,String id) throws Exception {
+    static boolean validAsset(String name){return FoundationPolicy.validAsset(name);}
+    static File asset(Context c,String id,String name){if(!validAsset(name))throw new IllegalArgumentException("Invalid filename");return new File(dir(c,id),name);}
+    static synchronized JSONObject load(Context c,String id)throws Exception {
         return new JSONObject(new String(new AtomicFile(new File(dir(c,id),"meeting.json")).readFully(),java.nio.charset.StandardCharsets.UTF_8));
     }
     static synchronized void save(Context c,JSONObject j)throws Exception {
-        File d=dir(c,j.getString("meeting_id")); if(!d.exists()&&!d.mkdirs())throw new IOException("Cannot create meeting");
+        File d=dir(c,j.getString("meeting_id"));if(!d.exists()&&!d.mkdirs())throw new IOException("Cannot create meeting");
         AtomicFile af=new AtomicFile(new File(d,"meeting.json"));FileOutputStream o=af.startWrite();
         try{o.write(j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));af.finishWrite(o);}catch(Exception e){af.failWrite(o);throw e;}
     }
     static synchronized JSONObject create(Context c,String title,String endpoint,String key,boolean upload)throws Exception{
+        if(!active(c).isEmpty())throw new IOException("An active meeting already exists");
         JSONObject j=new JSONObject().put("meeting_id",id()).put("title",title).put("started_at",now()).put("consent",true)
-          .put("items",new JSONArray()).put("state","recording").put("automatic_upload",upload).put("endpoint",endpoint).put("token_key",key);
-        save(c,j);return j;
+          .put("items",new JSONArray()).put("state","starting").put("automatic_upload",upload).put("endpoint",endpoint).put("token_key",key);
+        save(c,j);active(c,j.getString("meeting_id"));return j;
     }
-    static synchronized void add(Context c,String meeting,JSONObject item)throws Exception{JSONObject j=load(c,meeting);j.getJSONArray("items").put(item);save(c,j);}
+    static synchronized void add(Context c,String meeting,JSONObject item)throws Exception{
+        JSONObject j=load(c,meeting);if("finished".equals(j.optString("state")))throw new IOException("Meeting sealed");
+        appendUnique(j,item);save(c,j);
+    }
+    private static void appendUnique(JSONObject j,JSONObject item)throws Exception{
+        JSONArray items=j.getJSONArray("items");String id=item.getString("id");for(int i=0;i<items.length();i++)if(id.equals(items.getJSONObject(i).getString("id")))throw new IOException("Duplicate item");
+        items.put(item);
+    }
+    /** Journal before recorder opens the file. If the process dies, the raw tail is discoverable. */
+    static synchronized void openSegment(Context c,String meeting,String segment,String when)throws Exception{
+        JSONObject j=load(c,meeting);String state=j.optString("state");
+        if(j.has("open_segment")||!("starting".equals(state)||"paused".equals(state)))throw new IOException("Cannot start segment");
+        j.put("open_segment",new JSONObject().put("id",segment).put("captured_at",when).put("filename",segment+".m4a"));save(c,j);
+    }
+    /** Commit closed media and clear the journal in one atomic manifest write. */
+    static synchronized void closeSegment(Context c,String meeting,JSONObject item)throws Exception{
+        JSONObject j=load(c,meeting);JSONObject open=j.getJSONObject("open_segment");
+        if(!open.getString("id").equals(item.getString("id")))throw new IOException("Segment journal mismatch");
+        appendUnique(j,item);j.remove("open_segment");save(c,j);
+    }
+    /** Camera grant and seal exclusion are durable and keyed to one exact output. */
+    static synchronized void openPhoto(Context c,String meeting,String photo)throws Exception{
+        JSONObject j=load(c,meeting);if(!"recording".equals(j.optString("state"))||j.has("open_photo")||!validId(photo))throw new IOException("Photo unavailable");
+        j.put("open_photo",new JSONObject().put("id",photo).put("opened_at",now()).put("filename",photo+".jpg"));save(c,j);
+    }
+    static synchronized boolean photoOpen(Context c,String meeting,String photo)throws Exception{
+        JSONObject open=load(c,meeting).optJSONObject("open_photo");return open!=null&&photo.equals(open.optString("id"));
+    }
+    static synchronized String openPhotoId(Context c,String meeting)throws Exception{
+        JSONObject open=load(c,meeting).optJSONObject("open_photo");return open==null?"":open.getString("id");
+    }
+    private static JSONObject requirePhoto(JSONObject j,String photo)throws Exception{
+        JSONObject open=j.optJSONObject("open_photo");if(open==null||!photo.equals(open.optString("id")))throw new IOException("Stale photo result");return open;
+    }
+    static synchronized void closePhoto(Context c,String meeting,String photo,JSONObject item)throws Exception{
+        JSONObject j=load(c,meeting);requirePhoto(j,photo);
+        if("finished".equals(j.optString("state"))||!photo.equals(item.getString("id"))||!"photo".equals(item.getString("kind"))||!(photo+".jpg").equals(item.getString("filename")))throw new IOException("Photo result mismatch");
+        appendUnique(j,item);j.remove("open_photo");save(c,j);
+    }
+    static synchronized void cancelPhoto(Context c,String meeting,String photo,boolean uncertain)throws Exception{
+        JSONObject j=load(c,meeting);requirePhoto(j,photo);if("finished".equals(j.optString("state")))throw new IOException("Meeting sealed");
+        File file=asset(c,meeting,photo+".jpg");
+        // Nonempty uncommitted data or manual recovery is retained but cannot be
+        // silently omitted by an automatically uploaded manifest.
+        if(uncertain||file.length()>0){j.put("automatic_upload",false).put("recovery_required",true);j.put("delivery","local (photo recovery)");}
+        else if(file.isFile())file.delete();
+        j.remove("open_photo");save(c,j);
+    }
+    static synchronized void resolvePhotoAfterPause(Context c,String meeting,String photo)throws Exception{
+        JSONObject j=load(c,meeting);if(!"paused".equals(j.optString("state")))throw new IOException("Pause microphone before resolving photo");
+        cancelPhoto(c,meeting,photo,true);
+    }
+    /** Atomically reserve sealing; camera can no longer open after this decision. */
+    static synchronized boolean beginFinishing(Context c,String id)throws Exception{
+        JSONObject j=load(c,id);String state=j.optString("state");if(!("recording".equals(state)||"paused".equals(state))||j.has("open_photo"))return false;
+        j.put("state","finishing");save(c,j);return true;
+    }
     static JSONObject media(String item,String kind,File f,String when)throws Exception{
+        long size=f.length();if(size<=0)throw new IOException("Empty media");
         MessageDigest h=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(f)){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)h.update(b,0,n);}
+        if(f.length()!=size)throw new IOException("Media changed during hashing");
         StringBuilder hex=new StringBuilder();for(byte b:h.digest())hex.append(String.format(Locale.ROOT,"%02x",b&255));
         return new JSONObject().put("id",item).put("kind",kind).put("captured_at",when).put("filename",f.getName())
-          .put("mime",kind.equals("audio")?"audio/mp4":"image/jpeg").put("sha256",hex.toString()).put("size_bytes",f.length());
+          .put("mime",kind.equals("audio")?"audio/mp4":"image/jpeg").put("sha256",hex.toString()).put("size_bytes",size);
     }
-    static synchronized void addText(Context c,String meeting,String kind,String text)throws Exception{add(c,meeting,new JSONObject().put("id",id()).put("kind",kind).put("captured_at",now()).put("text",text));}
+    static synchronized void addText(Context c,String meeting,String kind,String text)throws Exception{
+        add(c,meeting,new JSONObject().put("id",id()).put("kind",kind).put("captured_at",now()).put("text",text));
+    }
     static String active(Context c){return c.getSharedPreferences("state",0).getString("active","");}
-    static void active(Context c,String id){c.getSharedPreferences("state",0).edit().putString("active",id).commit();}
+    static void active(Context c,String id)throws IOException{if(!c.getSharedPreferences("state",0).edit().putString("active",id).commit())throw new IOException("Unable to persist active meeting");}
     static synchronized void state(Context c,String id,String state)throws Exception{JSONObject j=load(c,id);j.put("state",state);save(c,j);}
+    /** Never infer a raw/uncommitted segment is uploadable, even when its bytes look playable. */
+    static synchronized void interrupt(Context c,String id)throws Exception{
+        JSONObject j=load(c,id);if("finished".equals(j.optString("state")))return;
+        j.put("state","interrupted").put("automatic_upload",false).put("delivery","local (interrupted)");save(c,j);
+    }
+    static synchronized JSONObject finishInterrupted(Context c,String id)throws Exception{
+        interrupt(c,id);JSONObject j=load(c,id);if(!"interrupted".equals(j.optString("state")))throw new IOException("Not interrupted");
+        j.put("ended_at",now()).put("state","finished").put("delivery","local (interrupted)").put("recovery_required",true);save(c,j);
+        if(id.equals(active(c)))active(c,"");return j;
+    }
     static synchronized JSONObject finish(Context c,String id)throws Exception{
-        JSONObject j=load(c,id);j.put("ended_at",now()).put("state","finished").put("delivery",j.getBoolean("automatic_upload")?"pending":"local");save(c,j);return j;
+        JSONObject j=load(c,id);if(!"finishing".equals(j.optString("state"))||j.has("open_segment")||j.has("open_photo")||"interrupted".equals(j.optString("state")))throw new IOException("Unreviewed partial recording");
+        j.put("ended_at",now()).put("state","finished").put("delivery",j.getBoolean("automatic_upload")?"pending":j.optBoolean("recovery_required")?"local (recovery)":"local");save(c,j);
+        if(id.equals(active(c)))active(c,"");return j;
     }
     static synchronized void delivery(Context c,String id,String status)throws Exception{JSONObject j=load(c,id);j.put("delivery",status);save(c,j);}
+    static synchronized boolean manifestAccepted(Context c,String id)throws Exception{return load(c,id).optBoolean("manifest_accepted");}
+    static synchronized void markManifestAccepted(Context c,String id)throws Exception{JSONObject j=load(c,id);j.put("manifest_accepted",true);save(c,j);}
+    static synchronized Set<String> acknowledgedItems(Context c,String id)throws Exception{
+        JSONObject j=load(c,id);return itemReceipts(j);
+    }
+    private static Set<String> itemReceipts(JSONObject j)throws Exception{
+        Set<String> ids=new HashSet<>();JSONArray receipts=j.optJSONArray("acknowledged_items");if(receipts!=null)for(int i=0;i<receipts.length();i++)ids.add(receipts.getString(i));return ids;
+    }
+    static synchronized void markItemAccepted(Context c,String id,String item)throws Exception{
+        JSONObject j=load(c,id);if(!j.optBoolean("manifest_accepted"))throw new IOException("Missing manifest receipt");
+        boolean known=false;JSONArray items=j.getJSONArray("items");for(int i=0;i<items.length();i++){JSONObject value=items.getJSONObject(i);if(item.equals(value.optString("id"))&&value.has("filename")){known=true;break;}}
+        if(!known)throw new IOException("Unknown media receipt");
+        if(!itemReceipts(j).contains(item)){JSONArray receipts=j.optJSONArray("acknowledged_items");if(receipts==null)receipts=new JSONArray();receipts.put(item);j.put("acknowledged_items",receipts);save(c,j);}
+    }
+    static synchronized boolean retryBlocked(Context c,String id)throws Exception{
+        JSONObject j=load(c,id);if(!"finished".equals(j.optString("state"))||!j.optString("delivery").startsWith("blocked")||!j.optBoolean("automatic_upload")||j.optBoolean("recovery_required")||j.has("open_segment")||j.has("open_photo"))return false;
+        j.put("delivery","pending");save(c,j);return true;
+    }
     static JSONObject manifest(JSONObject j)throws Exception{
         JSONObject m=new JSONObject();for(String key:new String[]{"meeting_id","title","started_at","ended_at","consent","items"})m.put(key,j.get(key));return m;
     }
-    static List<JSONObject> list(Context c){ArrayList<JSONObject> out=new ArrayList<>();File[] dirs=root(c).listFiles();if(dirs!=null)for(File d:dirs)try{out.add(load(c,d.getName()));}catch(Exception ignored){}out.sort((a,b)->b.optString("started_at").compareTo(a.optString("started_at")));return out;}
+    /** No global store lock around history traversal. */
+    static List<JSONObject> recent(Context c,int limit){
+        List<JSONObject> out=new ArrayList<>();File[] dirs=root(c).listFiles(File::isDirectory);if(dirs==null)return out;
+        Arrays.sort(dirs,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
+        for(File d:dirs){if(out.size()>=limit)break;try{out.add(load(c,d.getName()));}catch(Exception ignored){}}
+        out.sort((a,b)->b.optString("started_at").compareTo(a.optString("started_at")));return out;
+    }
+    static List<JSONObject> list(Context c){return recent(c,Integer.MAX_VALUE);}
+    static List<File> localMedia(Context c,String id){
+        List<File> files=new ArrayList<>();File[] found=dir(c,id).listFiles();if(found!=null)for(File f:found)if(f.isFile()&&validAsset(f.getName())&&f.length()>0)files.add(f);
+        files.sort(Comparator.comparingLong(File::lastModified).thenComparing(File::getName));return files;
+    }
+    static Set<String> committedNames(JSONObject m)throws Exception{
+        Set<String> known=new HashSet<>();JSONArray items=m.getJSONArray("items");for(int i=0;i<items.length();i++){JSONObject item=items.getJSONObject(i);if(item.has("filename"))known.add(item.getString("filename"));}return known;
+    }
+    /** Explicit, local SAF export only. Never include endpoint/token_key or upload metadata. */
+    static void exportLocal(Context c,String id,OutputStream out)throws Exception{
+        JSONObject m=load(c,id);if(!"finished".equals(m.optString("state")))throw new IOException("Finish locally before export");
+        Set<String> known=committedNames(m);JSONArray raw=new JSONArray();List<File> files=localMedia(c,id);
+        for(File f:files)if(!known.contains(f.getName()))raw.put(new JSONObject().put("filename",f.getName()).put("status","unverified partial/media not committed").put("size_bytes",f.length()));
+        JSONObject export=manifest(m).put("unverified_local_media",raw).put("recovery_required",m.optBoolean("recovery_required"));
+        try(ZipOutputStream z=new ZipOutputStream(out)){
+            z.putNextEntry(new ZipEntry("meeting.json"));z.write(export.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));z.closeEntry();
+            byte[] buf=new byte[16384];for(File f:files){z.putNextEntry(new ZipEntry(f.getName()));try(InputStream in=new FileInputStream(f)){int n;while((n=in.read(buf))!=-1)z.write(buf,0,n);}z.closeEntry();}
+        }
+    }
 }
