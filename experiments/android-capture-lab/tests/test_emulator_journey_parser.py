@@ -1,11 +1,11 @@
 import unittest
 import xml.etree.ElementTree as ET
-from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE
+from emulator_journey import exact_status, receipt_facts, appops_running, verify_manifest_permissions, PACKAGE, exact_control, scroll_bounds, status_visible, safe_progress, screen_off
 class ParserTests(unittest.TestCase):
     def test_exact(self):
-        self.assertFalse(exact_status(ET.fromstring('<root><node class="android.widget.TextView" text="NOT RECORDING"/></root>'),"RECORDING"))
-        self.assertFalse(exact_status(ET.fromstring('<root><node class="android.widget.Button" text="RECORDING"/></root>'),"RECORDING"))
-        self.assertTrue(exact_status(ET.fromstring('<root><node class="android.widget.TextView" text="RECORDING"/></root>'),"RECORDING"))
+        self.assertFalse(exact_status(ET.fromstring('<root><node package="com.inpersonmeetkit.capturetest.recordercheck" class="android.widget.TextView" text="NOT RECORDING"/></root>'),"RECORDING"))
+        self.assertFalse(exact_status(ET.fromstring('<root><node package="com.inpersonmeetkit.capturetest.recordercheck" class="android.widget.Button" text="RECORDING"/></root>'),"RECORDING"))
+        self.assertTrue(exact_status(ET.fromstring('<root><node package="com.inpersonmeetkit.capturetest.recordercheck" class="android.widget.TextView" text="RECORDING"/></root>'),"RECORDING"))
     def test_receipt(self):
         text="Last stopped UI result: SEALED\nObserved journal state: SEALED\nVERIFIED_SEGMENTS: 2\nVERIFIED_TOTAL_MS: 10000\nVERIFIED_TOTAL_BYTES: 2000\nSEAL_METHOD_RETURNED: 1"
         self.assertEqual(receipt_facts(text)["VERIFIED_SEGMENTS"],2)
@@ -21,4 +21,24 @@ class ParserTests(unittest.TestCase):
         verify_manifest_permissions(p)
         for changed in [p.replace(PACKAGE,"other.app"),p+"\nuses-permission: name='android.permission.INTERNET'",p.replace("android.permission.POST_NOTIFICATIONS","android.permission.CAMERA")]:
             with self.assertRaises(SystemExit):verify_manifest_permissions(changed)
+    def test_exact_scroll_controls(self):
+        node=ET.fromstring(f'<root><node package="{PACKAGE}" class="android.widget.TextView" text="Resume with fresh consent" clickable="true" enabled="true"/><node package="{PACKAGE}" class="android.widget.Button" text="Resume with fresh consent" clickable="true" enabled="true" bounds="[10,100][500,180]"/><node package="{PACKAGE}" class="android.widget.ScrollView" scrollable="true" bounds="[0,50][720,1200]"/></root>')
+        self.assertEqual(exact_control(node,"Resume with fresh consent").attrib["class"],"android.widget.Button")
+        self.assertEqual(scroll_bounds(node),(0,50,720,1200))
+        self.assertFalse(status_visible(node))
+        wrong=ET.fromstring(f'<root><node package="other.app" class="android.widget.Button" text="Resume with fresh consent" clickable="true" enabled="true"/></root>')
+        self.assertIsNone(exact_control(wrong,"Resume with fresh consent"))
+        self.assertIsNone(scroll_bounds(wrong))
+    def test_safe_stage_and_screen(self):
+        self.assertEqual(safe_progress(["secret /some/raw/path","LAB_STAGE:PAUSED:TIMEOUT","LAB_STAGE:UNKNOWN:PASS","LAB_STAGE:SEALED:PASS plus raw","LAB_STAGE:STORAGE_PASS:BEGIN"]),["LAB_STAGE:PAUSED:TIMEOUT","LAB_STAGE:STORAGE_PASS:BEGIN"])
+        self.assertTrue(screen_off(b"Display Power: state=OFF\n"))
+        self.assertTrue(screen_off(b"mInteractive=false\n  Display Power: state=OFF\n"))
+        for unknown_or_contradicted in (
+            b"mInteractive=false\n", b"mInteractive=true\n", b"",
+            b"mInteractive=false\nDisplay Power: state=DOZE\n",
+            b"Display Power: state=OFF\nmInteractive=true\n",
+            b"Display Power: state=OFF\nDisplay Power: state=ON\n",
+            b"Other Display Power: state=OFF\n",
+        ):
+            self.assertFalse(screen_off(unknown_or_contradicted))
 if __name__=="__main__":unittest.main()

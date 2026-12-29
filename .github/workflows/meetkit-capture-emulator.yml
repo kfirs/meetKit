@@ -14,7 +14,7 @@ concurrency:
 jobs:
   synthetic-capture:
     # The approved exact base limits this to one branch push, not recurring CI.
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == 'd24fb3a0e3e083d78afc766198afd398262b5697'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == 'ca1b459a1295983d7b059868ae0c53d2b92a11ae'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

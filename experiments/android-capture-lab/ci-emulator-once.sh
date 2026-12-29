@@ -114,7 +114,20 @@ done
 [[ "$(adb -s emulator-5554 shell getprop ro.kernel.qemu | tr -d '\r')" == 1 && "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" == 35 ]] || { echo "HOLD: unexpected Android runtime"; exit 1; }
 adb -s emulator-5554 shell wm dismiss-keyguard >/dev/null 2>&1 || true
 echo "Official isolated API35 emulator booted; starting consented virtual silence journey."
-if python "$lab/tests/emulator_journey.py" --serial emulator-5554 --apk "$apk" --expected-apk-sha256 "$digest" --aapt "$aapt" --out "$base/evidence" --virtual-silence-host-mic-disabled >"$base/journey.log" 2>&1; then
+# Stream only fixed allowlisted markers, including during job timeout.
+# Keep full local output private and ensure pipe failures never become PASS.
+set +e
+python "$lab/tests/emulator_journey.py" --serial emulator-5554 --apk "$apk" --expected-apk-sha256 "$digest" --aapt "$aapt" --out "$base/evidence" --virtual-silence-host-mic-disabled 2>&1 \
+ | tee "$base/journey.log" \
+ | PYTHONPATH="$lab/tests" python -c 'import sys; from emulator_journey import safe_progress,STAGES; n=0
+for line in sys.stdin:
+    for marker in safe_progress([line]):
+        if n<len(STAGES)*2+2: print(marker,flush=True); n+=1'
+journey_statuses=("${PIPESTATUS[@]}")
+set -e
+journey_status=1
+if [[ "${journey_statuses[*]}" == "0 0 0" ]]; then journey_status=0; fi
+if (( journey_status == 0 )); then
   echo "PASS: exact UI/journal SEALED, two nonempty verified segments, active duration bounds and app-specific microphone AppOps running/inactive checks."
   printf 'Synthetic emulator journey PASS. Source: %s. APK SHA256: %s. Two verified nonempty segments and affirmative AppOps checks. No physical-device claim.\n' "$(git rev-parse HEAD)" "$digest" >>"${GITHUB_STEP_SUMMARY:?}"
 else
