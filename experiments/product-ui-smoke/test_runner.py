@@ -1,0 +1,117 @@
+"""Static and deterministic APK manifest verifier tests. No runner/device invocation."""
+import importlib.util
+import io
+import os
+import tempfile
+from pathlib import Path
+import re
+import subprocess
+import unittest
+ROOT=Path(__file__).resolve().parent
+REPO=ROOT.parent.parent
+spec=importlib.util.spec_from_file_location("verify_package",ROOT/"verify_package.py")
+v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
+
+def reports():
+    perms="package: "+v.PACKAGE+"\n"+"\n".join("uses-permission: name='"+p+"'" for p in sorted(v.PERMISSIONS))
+    app="""E: manifest
+  E: application
+    A: android:debuggable(0x0101000f)=(type 0x12)0xffffffff
+    A: android:allowBackup(0x01010280)=(type 0x12)0x0
+    A: android:usesCleartextTraffic(0x010104ec)=(type 0x12)0x0
+    A: android:icon(0x01010002)=@0x7f010000
+    A: android:roundIcon(0x0101052c)=@0x7f010000
+"""
+    for name,kind in v.COMPONENTS.items():
+        app+=f'    E: {kind}\n      A: android:name(0x01010003)="{name}" (Raw: "{name}")\n      A: android:exported(0x01010010)=(type 0x12)'+("0xffffffff" if name==".MainActivity" else "0x0")+"\n"
+    return perms,app
+
+class RunnerTest(unittest.TestCase):
+    def test_reports(self):
+        p,m=reports();v.verify_reports(p,m)
+        v.verify_source(REPO/"android/app/src/main/AndroidManifest.xml")
+        for wrong in (p.replace(v.PACKAGE,"wrong"),p+"\nuses-permission: name='android.permission.CAMERA'",p.replace("android.permission.INTERNET","wrong")):
+            with self.assertRaises(ValueError):v.verify_reports(wrong,m)
+        for wrong in (m.replace("debuggable(0x0101000f)=(type 0x12)0xffffffff","debuggable(0x0101000f)=(type 0x12)0x0"),m.replace("roundIcon(0x0101052c)=@0x7f010000","roundIcon(0x0101052c)=@0x7f020000"),m.replace(".CaptureService",".Wrong"),m.replace("exported(0x01010010)=(type 0x12)0x0","exported(0x01010010)=(type 0x12)0xffffffff")):
+            with self.assertRaises(ValueError):v.verify_reports(p,wrong)
+
+    def test_scripts_static(self):
+        outer=(ROOT/"ci-product-ui-once.sh").read_text()
+        inner=(ROOT/"run-in-namespace.sh").read_text()
+        for f in ("ci-product-ui-once.sh","run-in-namespace.sh","build-product-package.sh"):
+            subprocess.run(["bash","-n",str(ROOT/f)],check=True)
+        for text in ("GITHUB_EVENT_NAME","GITHUB_SHA","MEETKIT_APPROVED_PARENT","ip netns add","ip netns exec","verify_isolated_network","env -i","runuser","PRODUCT_UI:HOLD_TEARDOWN","build-product-package.sh","build_status=","child_status=","PIPESTATUS"):
+            self.assertIn(text,outer)
+        for text in ("hw.audioInput=no","hw.audioOutput=no","hw.camera.back=none","hw.camera.front=none","-no-audio","adb_local unroot","ip link set dev","verify_isolated_network","pm revoke","--fresh-disposable-emulator","--profile phone","PRODUCT_UI_CHILD:PASS"):
+            self.assertIn(text,inner)
+        self.assertNotRegex(inner,r"\bpm grant\b|\binstall -[rg]\b|\bulimit\s+-f")
+        build=(ROOT/"build-product-package.sh").read_text()
+        self.assertIn("set -euo pipefail",build);self.assertIn("--debug-mode",build);self.assertIn("apksigner",build)
+        self.assertIn("smoke_status=",inner);self.assertIn("PIPESTATUS",inner)
+        self.assertIn("inventory=$(read_receipt timeout -k 2 5 adb devices",inner)
+        self.assertIn("packages=$(read_receipt adb_local shell pm list packages",inner)
+        self.assertNotIn("adb devices|awk",inner)
+        self.assertIn("install_receipt=",inner);self.assertNotIn("|tail -1",inner)
+        self.assertNotIn("upload-artifact",outer)
+        self.assertNotIn("cat \"$base/smoke.log\"",inner)
+        lab=(REPO/"experiments/android-capture-lab/ci-emulator-once.sh").read_text()
+        pins=lambda s:set(re.findall(r"^download (https://\S+).*?\b([0-9a-f]{40})\b",s,re.M))
+        self.assertEqual(len(pins(outer)),6);self.assertEqual(pins(outer),pins(lab))
+
+    def test_strict_build_fails_early(self):
+        # Invoke actual standalone build script only with fake tools; ensure
+        # early failure cannot continue to Java/signing stages.
+        for failing in ("python","aapt2","signature"):
+            with self.subTest(failing=failing),tempfile.TemporaryDirectory() as td:
+                root=Path(td);tools=root/"mock-bin";tools.mkdir()
+                base=root/"base";bt=base/"bt/android-15";bt.mkdir(parents=True)
+                marker=root/"later-stage"
+                def command(path,body):
+                    path.write_text("#!/bin/sh\n"+body+"\n");path.chmod(0o700)
+                command(tools/"python","exit 91" if failing=="python" else "exit 0")
+                command(tools/"java",f"touch '{marker}'; exit 0" if failing=="python" else f"touch '{base}/classes/mock.class'; exit 0")
+                command(bt/"aapt2","exit 92" if failing=="aapt2" else "exit 0")
+                command(tools/"keytool",f"touch '{marker}'; exit 0" if failing!="signature" else "exit 0")
+                command(bt/"d8","exit 0")
+                command(tools/"zip","exit 0")
+                command(bt/"zipalign",f'if [ "$1" = "-c" ]; then touch "{marker}"; fi; exit 0')
+                command(bt/"apksigner",'if [ "$1" = "verify" ]; then exit 93; fi; exit 0')
+                env=dict(os.environ,PATH=str(tools)+":"+os.environ["PATH"])
+                completed=subprocess.run(["bash",str(ROOT/"build-product-package.sh"),str(REPO),str(base)],env=env,capture_output=True,timeout=15)
+                self.assertEqual(completed.returncode,{"python":91,"aapt2":92,"signature":93}[failing])
+                self.assertFalse(marker.exists(),"failed build continued to later stage")
+
+    def test_bounded_sink(self):
+        sp=importlib.util.spec_from_file_location("bounded_log",ROOT/"bounded_log.py")
+        log=importlib.util.module_from_spec(sp);sp.loader.exec_module(log)
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"out"
+            source=io.BytesIO(b"x"*200000)
+            self.assertEqual(log.consume(source,path,1024),1024)
+            self.assertEqual(source.tell(),200000)
+            self.assertEqual(path.stat().st_size,1024)
+            with self.assertRaises(FileExistsError):log.consume(io.BytesIO(b"a"),path,1024)
+            with self.assertRaises(ValueError):log.consume(io.BytesIO(b"a"),Path(td)/"bad",0)
+
+    def test_failed_partial_receipt_not_accepted(self):
+        helper=str(ROOT/"receipt_helpers.sh")
+        for payload in ("", "List of devices attached", "List of devices attached\nemulator-5554\tdevice", "Success"):
+            with self.subTest(payload=payload):
+                err=subprocess.run(["bash","-c",'source "$1"; broken(){ printf "%s" "$1"; return 7; }; read_receipt broken "$2"',"_",helper,payload],capture_output=True,timeout=5)
+                self.assertEqual(err.returncode,1)
+                self.assertEqual(err.stdout,b"")
+        good=subprocess.run(["bash","-c",'source "$1"; read_receipt printf "List of devices attached\\r\\nemulator-5554\\tdevice\\r\\n"',"_",helper],capture_output=True,timeout=5)
+        self.assertEqual(good.returncode,0)
+        self.assertEqual(good.stdout,b"List of devices attached\nemulator-5554\tdevice\n")
+
+    def test_inert_workflow(self):
+        t=ROOT/"workflow.template.yml"
+        self.assertNotIn(".github/workflows",str(t.parent))
+        s=t.read_text()
+        for x in ("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","github.event.before","timeout-minutes: 20","contents: read","persist-credentials: false","fetch-depth: 2","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"):
+            self.assertIn(x,s)
+        self.assertNotIn("workflow_dispatch",s)
+        self.assertNotIn("schedule:",s)
+        self.assertNotIn("upload-artifact",s)
+
+if __name__=="__main__":unittest.main()
