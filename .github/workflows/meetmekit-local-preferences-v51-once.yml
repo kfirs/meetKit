@@ -1,0 +1,28 @@
+# INERT TEMPLATE: keep outside .github/workflows until separately authorized.
+# Replace the exact approved prior commit only after final product safety review.
+name: One-shot MeetMeKit V5.1 explicit local preferences only
+on:
+  push:
+    branches: [codex/meetkit-local-preferences-v51-qualification]
+    paths: ['.github/workflows/meetmekit-local-preferences-v51-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-local-preferences-v51-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-local-preferences-only:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-local-preferences-v51-qualification' && github.event.before == '7f7ebf03ab52b85793911acd12ece3414c829c9c'
+    env:
+      MEETKIT_APPROVED_PARENT: 7f7ebf03ab52b85793911acd12ece3414c829c9c
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Actual product isolated local preferences only
+        shell: bash
+        run: bash experiments/product-ui-smoke/ci-product-ui-once.sh local-preferences-only

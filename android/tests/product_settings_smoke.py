@@ -961,6 +961,7 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
     scope=parser.add_mutually_exclusive_group()
+    scope.add_argument("--local-preferences-only",action="store_true",help="Explicit local preferences only; no export or server setup")
     scope.add_argument("--settings-only",action="store_true",help="Independent fresh settings journey; previous history not exercised")
     scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
     scope.add_argument("--observe-media-only",action="store_true",help="Independent actual local-media journey; notes history not re-exercised")
@@ -968,6 +969,7 @@ def main():
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
     require(not (args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(not args.local_preferences_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact preference-only scope")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -1014,7 +1016,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history or args.observe_media_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.observe_media_only or args.local_preferences_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1352,6 +1354,87 @@ def main():
         wanted="Upload options, "+("expanded" if expanded else "collapsed")
         if state!=wanted:tap("Upload options")
         require(reveal("Upload options",action=True).get("content-desc")==wanted,"Upload options state mismatch")
+    def local_preferences_only():
+        from contextlib import contextmanager
+        from settings_choice_proof import launcher,choice,save_launcher,confirm_save,settings_scroll_proof,Hold as ChoiceHold,FIELDS
+        from product_usability_observer import source_safe
+        order=("OPEN","NAME_ADD","AGENT_CANCEL_OPEN","AGENT_CANCEL","AGENT_CANCEL_READBACK","AGENT_OPEN","AGENT_SELECT","AGENT_DRAFT_READBACK","LANGUAGE_OPEN","LANGUAGE_SELECT","LANGUAGE_DRAFT_READBACK","DRAFT_NOT_SAVED","DRAFT_REOPEN","SAVE_OPEN","SAVE_CONFIRM","SAVED_READBACK","COLD_REOPEN")
+        done=[];codes={"FIELD","VALUE","FOREIGN_OVERLAY","IDENTITY","ACTIONABLE","TARGET_48DP","DIALOG_TITLE","DIALOG_PRESENT","LABEL","CURRENT_OPTION","OPTION_IDENTITY","PREFERENCES_CONFIRMATION","OWNER","CHANGED","CONTRACT","SETTINGS_SCOPE","SETTINGS_SCROLL_SCOPE"}
+        @contextmanager
+        def phase(name):
+            require(name==order[len(done)],"Preference journey order")
+            marker="PRODUCT_UI_LOCAL_PREFERENCES:"+name+":";print(marker+"BEGIN",flush=True)
+            try:yield
+            except Exception as e:
+                code=str(e) if isinstance(e,ChoiceHold) and str(e) in codes else "CONTRACT"
+                print(marker+"HOLD_"+code,flush=True);raise
+            done.append(name);print(marker+"PASS",flush=True)
+        def no_capture():
+            offline("local preferences boundary",emit=False);require(permissions()==initial,"Permission state changed")
+            require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
+        def read(*cmd):return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=5).strip()
+        def own():return settings_window_evidence(read("dumpsys","window"))==OWN_SETTINGS_WINDOW
+        def snapshot(selector):
+            if not own():raise ChoiceHold("OWNER")
+            safe=source_safe(read("dumpsys","window","displays"),width,height);result=selector(raw_tree(read),safe)
+            if not own():raise ChoiceHold("OWNER")
+            return safe,result
+        def wait_proof(selector,scroll_target=None):
+            deadline=time.monotonic()+18;reason="CONTRACT";swipes=0;previous=None
+            for _ in range(5):
+                if time.monotonic()>=deadline:break
+                try:return snapshot(selector)
+                except ChoiceHold as e:
+                    if str(e) not in ("IDENTITY","DIALOG_TITLE","DIALOG_PRESENT","LABEL","CURRENT_OPTION","OPTION_IDENTITY","TARGET_48DP","ACTIONABLE"):raise
+                    reason=str(e)
+                    if scroll_target is not None and reason in ("IDENTITY","TARGET_48DP") and swipes<2:
+                        reveal=lambda tree,safe:settings_scroll_proof(tree,scroll_target,safe,dpi)
+                        first=snapshot(reveal);second=snapshot(reveal)
+                        if first!=second or first==previous or not own():raise ChoiceHold("CHANGED")
+                        x,start,end,_,_=second[1];read("input","swipe",str(x),str(start),str(x),str(end),"350");previous=first;swipes+=1
+                time.sleep(.35)
+            raise ChoiceHold(reason)
+        def act(selector,scroll_target=None):
+            no_capture();first=wait_proof(selector,scroll_target);second=snapshot(selector)
+            if first!=second or not own():raise ChoiceHold("CHANGED")
+            point=second[1][0];read("input","tap",str(point[0]),str(point[1]))
+        def launch(field,value):return lambda tree,safe:launcher(tree,field,value,safe,dpi)
+        def option(field,action,current):return lambda tree,safe:choice(tree,field,action,current,safe,dpi)
+        old_agent,new_agent=FIELDS["agent"][4:];old_lang,new_lang=FIELDS["language"][4:]
+        def capture_summary(agent,lang):
+            tap("Capture");upload_options(True)
+            reveal("Agent preference: "+agent,"contains");reveal("Transcript language preference: "+lang,"contains")
+            reveal("No matching verified private server","contains");require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled");capture_idle();no_capture()
+        def choose_heading():reveal("No verified agent connection is available here yet.","contains")
+        advance("SETTINGS_AGENT")
+        with phase("OPEN"):tap("Settings");choose_heading();no_capture()
+        with phase("NAME_ADD"):type_text("Add agent display name","FixtureAgent");tap("Add named agent");no_capture()
+        with phase("AGENT_CANCEL_OPEN"):act(launch("agent",old_agent),"agent")
+        with phase("AGENT_CANCEL"):act(option("agent","cancel",old_agent))
+        with phase("AGENT_CANCEL_READBACK"):wait_proof(launch("agent",old_agent),"agent");no_capture()
+        with phase("AGENT_OPEN"):act(launch("agent",old_agent),"agent")
+        with phase("AGENT_SELECT"):act(option("agent","choose",old_agent))
+        with phase("AGENT_DRAFT_READBACK"):wait_proof(launch("agent",new_agent),"agent")
+        advance("SETTINGS_LANGUAGE")
+        with phase("LANGUAGE_OPEN"):act(launch("language",old_lang),"language")
+        with phase("LANGUAGE_SELECT"):act(option("language","choose",old_lang))
+        with phase("LANGUAGE_DRAFT_READBACK"):
+            wait_proof(launch("language",new_lang),"language");reveal("Hebrew offline model requires device and app qualification.","contains")
+        with phase("DRAFT_NOT_SAVED"):capture_summary(old_agent,old_lang)
+        with phase("DRAFT_REOPEN"):
+            tap("Settings");choose_heading();wait_proof(launch("agent",new_agent),"agent");wait_proof(launch("language",new_lang),"language")
+        advance("PREFERENCE_SAVE")
+        with phase("SAVE_OPEN"):act(lambda tree,safe:save_launcher(tree,safe,dpi),"save")
+        with phase("SAVE_CONFIRM"):act(lambda tree,safe:confirm_save(tree,"save",safe,dpi))
+        with phase("SAVED_READBACK"):
+            wait_proof(lambda tree,safe:save_launcher(tree,safe,dpi),"save");capture_summary(new_agent+" (not connected)",new_lang)
+        advance("REOPEN")
+        with phase("COLD_REOPEN"):
+            no_capture();sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");upload_options(True)
+            reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
+            reveal("No matching verified private server","contains");require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled");capture_idle();no_capture()
+        require(tuple(done)==order,"Incomplete local preferences journey");advance("FINAL");no_capture();emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:LOCAL_PREFERENCES_ONLY_PASS",flush=True)
+
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
         require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
@@ -1383,6 +1466,8 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
+        if args.local_preferences_only:
+            local_preferences_only();return
         if args.observe_history or args.observe_media_only:
             upload_options(False);observe_local_history(media_only=args.observe_media_only);return
         if args.settings_only:

@@ -2,7 +2,7 @@
 # Executed only in the fresh loopback-only host namespace by ci-product-ui-once.sh.
 set -euo pipefail
 repo=$1;base=$2;aapt2=$3;python=$4;ns=$5;mode=${6:-history-media}
-[[ $# -le 6 && ( "$mode" == history-media || "$mode" == media-only || "$mode" == insets-diagnostic-only ) ]] || { echo "PRODUCT_UI_CHILD:HOLD_MODE";exit 1; }
+[[ $# -le 6 && ( "$mode" == history-media || "$mode" == media-only || "$mode" == insets-diagnostic-only || "$mode" == local-preferences-only ) ]] || { echo "PRODUCT_UI_CHILD:HOLD_MODE";exit 1; }
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] || { echo "PRODUCT_UI_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/product-ui-smoke"
@@ -171,6 +171,23 @@ if [[ "$mode" == insets-diagnostic-only ]];then
   setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
   setup_step SHELL_UID guest_shell_identity
   echo "PRODUCT_UI_CHILD:INSETS_DIAGNOSTIC_ONLY_COMPLETE"
+  exit 0
+fi
+if [[ "$mode" == local-preferences-only ]];then
+  guest_shell_identity || { echo "PRODUCT_UI_CHILD:HOLD_OBSERVER_IDENTITY";exit 1; }
+  [[ "$(read_receipt adb_local shell pm list packages "$observer")" == "" && ! -e "$base/media-fixture" && ! -e "$base/apk/observer-debug.apk" ]] || { echo "PRODUCT_UI_CHILD:HOLD_PREFERENCE_SCOPE";exit 1; }
+  echo "PRODUCT_UI_CHILD:OBSERVER_NOT_USED"
+  set +e
+  timeout -k 5 420 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone --local-preferences-only --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/prefs.log" 1048576
+  pref_status=("${PIPESTATUS[@]}")
+  set -e
+  grep -E '^PRODUCT_UI_LOCAL_PREFERENCES:(OPEN|NAME_ADD|AGENT_CANCEL_OPEN|AGENT_CANCEL|AGENT_CANCEL_READBACK|AGENT_OPEN|AGENT_SELECT|AGENT_DRAFT_READBACK|LANGUAGE_OPEN|LANGUAGE_SELECT|LANGUAGE_DRAFT_READBACK|DRAFT_NOT_SAVED|DRAFT_REOPEN|SAVE_OPEN|SAVE_CONFIRM|SAVED_READBACK|COLD_REOPEN):(BEGIN|PASS|HOLD_(FIELD|VALUE|FOREIGN_OVERLAY|IDENTITY|ACTIONABLE|TARGET_48DP|DIALOG_TITLE|DIALOG_PRESENT|LABEL|CURRENT_OPTION|OPTION_IDENTITY|PREFERENCES_CONFIRMATION|OWNER|CHANGED|CONTRACT|SETTINGS_SCOPE|SETTINGS_SCROLL_SCOPE))$' "$base/prefs.log" | tail -34 || true
+  grep -E '^PRODUCT_UI_(STAGE:(PREFLIGHT|LAUNCH|INITIAL_CAPTURE|UNCONSENTED_START|SETTINGS_AGENT|SETTINGS_LANGUAGE|PREFERENCE_SAVE|REOPEN|FINAL|CLEANUP):(BEGIN|PASS|HOLD)|FIELD:AGENT_NAME:(TAP|FOCUS|INPUT|READBACK|IME_DISMISS):(BEGIN|PASS|HOLD)|SCOPE:LOCAL_PREFERENCES_ONLY_PASS)$' "$base/prefs.log" | tail -40 || true
+  [[ "${pref_status[*]}" == "0 0" ]] || { echo "PRODUCT_UI_CHILD:HOLD_NO_MIC_SMOKE";exit 1; }
+  "$python" "$lane/observed_receipt.py" "$base/prefs.log" --local-preferences-only || { echo "PRODUCT_UI_CHILD:HOLD_MISSING_RECEIPT";exit 1; }
+  setup_step FINISH_STOP adb_local shell am force-stop "$pkg"
+  setup_step SHELL_UID guest_shell_identity
+  echo "PRODUCT_UI_CHILD:LOCAL_PREFERENCES_ONLY_PASS"
   exit 0
 fi
 # Separate verified no-permission, self-targeted instrumentation package,

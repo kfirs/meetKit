@@ -277,4 +277,26 @@ printf 'unexpected continuation'
         self.assertNotIn("schedule:",s)
         self.assertNotIn("upload-artifact",s)
 
+    def test_preference_only_exact_receipt(self):
+        from observed_receipt import preference_only_receipts,LOCAL_PREFERENCE_STAGES
+        rows=["PRODUCT_UI_LOCAL_PREFERENCES:"+stage+":"+state for stage in LOCAL_PREFERENCE_STAGES for state in ("BEGIN","PASS")]
+        rows += ["PRODUCT_UI_SCOPE:LOCAL_PREFERENCES_ONLY_PASS"]
+        rows += ["PRODUCT_UI_STAGE:"+name+":PASS" for name in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN","FINAL","CLEANUP")]
+        rows += ["PRODUCT_UI_FIELD:AGENT_NAME:"+step+":"+state for step in ("TAP","FOCUS","INPUT","READBACK","IME_DISMISS") for state in ("BEGIN","PASS")]
+        self.assertEqual(preference_only_receipts("\n".join(rows)),LOCAL_PREFERENCE_STAGES)
+        for bad in (rows[1:],rows+[rows[0]],rows+["PRODUCT_UI_STAGE:FIXTURE:PASS"],rows+["PRODUCT_UI_STAGE:SERVER_SAVE:PASS"],rows+["PRODUCT_UI_SCOPE:LOCAL_EXPORT_ONLY_PASS"],rows+["PRODUCT_UI_POPUP_HOLD:AGENT_SELECT:ROW_NOT_ACTIONABLE"]):
+            with self.assertRaises(ValueError):preference_only_receipts("\n".join(bad))
+    def test_exact_preference_only_guard_and_no_fixture(self):
+        path=".github/workflows/meetmekit-local-preferences-v51-once.yml";s=(REPO/path).read_text();outer=(ROOT/"ci-product-ui-once.sh").read_text();inner=(ROOT/"run-in-namespace.sh").read_text()
+        branch="codex/meetkit-local-preferences-v51-qualification";parent="7f7ebf03ab52b85793911acd12ece3414c829c9c"
+        self.assertIn("branches: ["+branch+"]",s);self.assertIn("paths: ['"+path+"']",s);self.assertEqual(s.count(parent),2)
+        self.assertIn("github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/"+branch+"' && github.event.before == '"+parent+"'",s)
+        for x in ("contents: read","cancel-in-progress: false","timeout-minutes: 20","persist-credentials: false","fetch-depth: 2","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1","ci-product-ui-once.sh local-preferences-only"):
+            self.assertIn(x,s)
+        for x in ("workflow_dispatch","schedule:","upload-artifact","codex/meetkit-wave2-3-adapters"):
+            self.assertNotIn(x,s)
+        self.assertIn('if [[ "$mode" == local-preferences-only ]];then expected_ref=refs/heads/'+branch+';fi',outer)
+        self.assertIn('if [[ "$mode" == local-preferences-only ]];then [[ "$MEETKIT_APPROVED_PARENT" == '+parent,outer)
+        part=inner[inner.index('if [[ "$mode" == local-preferences-only ]];then'):inner.index('# Separate verified no-permission')]
+        self.assertIn('! -e "$base/media-fixture"',part);self.assertIn('OBSERVER_NOT_USED',part);self.assertIn('--local-preferences-only',part);self.assertNotIn('--synthetic-media-fixture',part);self.assertNotIn('adb_local install',part)
 if __name__=="__main__":unittest.main()

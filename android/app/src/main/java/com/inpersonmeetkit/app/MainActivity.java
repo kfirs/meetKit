@@ -49,7 +49,7 @@ public class MainActivity extends Activity {
     private boolean uploadVerified;
     private ProductPreferences savedPreferences=ProductPreferences.empty(),draftPreferences=ProductPreferences.empty();
     private TextView preferenceSummary,preferenceHelp;private EditText agentName;private Button addAgent,removeAgent,savePreferences;
-    private Spinner agentChoice,languageChoice;private boolean bindingPreferences;
+    private Button agentChoice,languageChoice;private AlertDialog preferenceChoiceDialog;
     private static final AtomicBoolean playbackActive=new AtomicBoolean();
     private static final AtomicInteger playbackGeneration=new AtomicInteger();private static MediaPlayer player; // playback worker only
     private LocalPlaybackSession localPlayback; // main thread only
@@ -112,17 +112,13 @@ public class MainActivity extends Activity {
         agentsPanel=panel();layout=agentsPanel;heading("Settings");compactLabel("No verified agent connection is available here yet. Names stay on this device; no sharing is granted.").setTextColor(MUTED);layout=section();TextView agentsTitle=heading("Agents");agentsTitle.setTextSize(18);agentsTitle.setPadding(0,dp(3),0,dp(3));
         agentName=field("Add agent display name",false);agentName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ProductPreferences.MAX_NAME)});
         addAgent=button("Add named agent",this::addAgentPreference);subtle(addAgent);
-        compactLabel("Preferred agent");agentChoice=new Spinner(this);agentChoice.setContentDescription("Preferred agent");agentChoice.setMinimumHeight(dp(48));layout.addView(agentChoice,new LinearLayout.LayoutParams(-1,-2));
+        compactLabel("Preferred agent");agentChoice=preferenceChoiceButton(()->openPreferenceChoice(true));
         removeAgent=button("Remove selected name",this::removeAgentPreference);
-        compactLabel("Preferred transcript language");languageChoice=new Spinner(this);languageChoice.setContentDescription("Preferred transcript language");languageChoice.setMinimumHeight(dp(48));layout.addView(languageChoice,new LinearLayout.LayoutParams(-1,-2));
+        compactLabel("Preferred transcript language");languageChoice=preferenceChoiceButton(()->openPreferenceChoice(false));
         savePreferences=button("Save agent and language preferences",this::saveProductPreferences);primary(savePreferences);
         preferenceHelp=compactLabel("");preferenceHelp.setTextColor(MUTED);compactLabel("No offline processing can start yet. Saving preferences does not download models, start transcription or send any meeting.").setTextColor(MUTED);
         savedPreferences=ProductPreferences.decode(getSharedPreferences("product-display-preferences",0).getString("v1",""));draftPreferences=savedPreferences;
         bindProductPreferences();
-        AdapterView.OnItemSelectedListener preferenceListener=new AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> parent,View view,int position,long id){if(!bindingPreferences)updatePreferenceHelp();}
-            public void onNothingSelected(AdapterView<?> parent){}
-        };agentChoice.setOnItemSelectedListener(preferenceListener);languageChoice.setOnItemSelectedListener(preferenceListener);
         layout=agentsPanel;layout=section();heading("Private server (existing upload path)");label("Upload is separate from agent delivery. You choose it for each meeting.").setTextColor(MUTED);
         endpoint=field("HTTPS server origin (optional)",false);token=field("Writer token (never displayed or sent except to this server)",true);token.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
         endpoint.setText(getSharedPreferences("upload-config",0).getString("origin",""));
@@ -139,8 +135,8 @@ public class MainActivity extends Activity {
     @Override protected void onStart(){super.onStart();visible=true;idlePrivacyVerified=false;headerPrivacy.setText("Checking");verifiedOrigin="";verifiedKey="";invalidateUploadConsent();handler.post(tick);RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
     @Override protected void onResume(){super.onResume();captureForeground=true;}
     @Override protected void onPause(){captureForeground=false;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();super.onPause();}
-    @Override protected void onStop(){super.onStop();visible=false;captureOrb.stop();historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}
-    @Override protected void onDestroy(){stopSelectedMedia();super.onDestroy();}
+    @Override protected void onStop(){super.onStop();visible=false;dismissPreferenceChoice();captureOrb.stop();historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}
+    @Override protected void onDestroy(){dismissPreferenceChoice();stopSelectedMedia();super.onDestroy();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putString("exportMeeting",exportMeeting);b.putString("finishRequestId",finishRequestId);b.putLong("finishRequestAt",finishRequestAt);b.putString("finishFeedback",finishFeedback);b.putBoolean("finishAwaiting",finishAwaiting);b.putBoolean("finishTerminal",finishTerminal);b.putBoolean("finishFeedbackHiddenForStart",finishFeedbackHiddenForStart);}
     private final Runnable tick=new Runnable(){public void run(){if(visible){refresh();handler.postDelayed(this,800);}}};
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -156,36 +152,71 @@ public class MainActivity extends Activity {
     private void showTab(int requested,boolean refreshNow){
         if(requested!=0&&LivingProductState.mustShowCapture(!activeId.isEmpty(),CaptureService.running,CaptureService.launchPending))requested=0;
         if((requested!=1||refreshNow)&&!selectedMeeting.isEmpty())closeSelectedMeeting();
-        historyFocus.advance();tab=requested;headerPrivacy.setVisibility(tab==0?View.VISIBLE:View.GONE);capturePanel.setVisibility(tab==0?View.VISIBLE:View.GONE);meetingsPanel.setVisibility(tab==1?View.VISIBLE:View.GONE);agentsPanel.setVisibility(tab==2?View.VISIBLE:View.GONE);
+        dismissPreferenceChoice();historyFocus.advance();tab=requested;headerPrivacy.setVisibility(tab==0?View.VISIBLE:View.GONE);capturePanel.setVisibility(tab==0?View.VISIBLE:View.GONE);meetingsPanel.setVisibility(tab==1?View.VISIBLE:View.GONE);agentsPanel.setVisibility(tab==2?View.VISIBLE:View.GONE);
         captureNav.setSelected(tab==0);meetingsNav.setSelected(tab==1);agentsNav.setSelected(tab==2);navGlyph(captureNav,"capture",tab==0);navGlyph(meetingsNav,"meetings",tab==1);navGlyph(agentsNav,"settings",tab==2);
         captureNav.setContentDescription("Capture"+(tab==0?", selected":""));meetingsNav.setContentDescription("Meetings"+(tab==1?", selected":""));agentsNav.setContentDescription("Settings, Agents"+(tab==2?", selected":""));
         if(tab==1&&refreshNow)requestHistory();
         long focusEpoch=historyFocus.snapshot();int shownTab=tab;
         scroll.post(()->{if(visible&&!isDestroyed()&&tab==shownTab&&historyFocus.current(focusEpoch))scroll.scrollTo(0,0);});
     }
-    private static final String[] LANGUAGES={"manual","he","en","mixed"};
-    private TextView stylePreferenceRow(TextView row,boolean dropdown){if(!dropdown)row.setTextColor(INK);row.setTextSize(16);row.setMinHeight(dp(48));row.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);return row;}
-    private ArrayAdapter<String> preferenceAdapter(List<String> labels){
-        ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
-            @Override public View getView(int position,View convert,android.view.ViewGroup parent){
-                return stylePreferenceRow((TextView)super.getView(position,convert,parent),false);
+    private Button preferenceChoiceButton(Runnable open){
+        Button choice=button("",open);subtle(choice);choice.setTextSize(16);
+        choice.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);
+        choice.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);choice.setPaddingRelative(dp(12),dp(4),dp(12),dp(4));
+        choice.setMinHeight(dp(48));choice.setMinimumHeight(dp(48));
+        int arrow=getResources().getIdentifier("preference_chevron","drawable",getPackageName());
+        choice.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,arrow,0);choice.setCompoundDrawablePadding(dp(8));
+        return choice;
+    }
+    private boolean canChoosePreference(){
+        return visible&&captureForeground&&!isDestroyed()&&tab==2&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending&&!operation.get()&&savePreferences.isEnabled();
+    }
+    private void dismissPreferenceChoice(){
+        AlertDialog previous=preferenceChoiceDialog;preferenceChoiceDialog=null;if(previous!=null)previous.dismiss();
+    }
+    private void openPreferenceChoice(boolean agent){
+        if(!canChoosePreference()||preferenceChoiceDialog!=null)return;
+        final PreferenceChoices choices=new PreferenceChoices(draftPreferences,agent);
+        int theme=getResources().getIdentifier("MeetMeKitPreferenceDialogTheme","style",getPackageName());
+        AlertDialog.Builder builder=new AlertDialog.Builder(this,theme).setTitle(agent?"Choose preferred agent":"Choose transcript language");
+        Context context=builder.getContext();
+        final int viewport=getWindow().getDecorView().getHeight()>0?getWindow().getDecorView().getHeight():getResources().getDisplayMetrics().heightPixels;
+        final int limit=Math.max(dp(120),viewport/2);
+        ScrollView choicesScroll=new ScrollView(context){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                int available=View.MeasureSpec.getMode(heightSpec)==View.MeasureSpec.UNSPECIFIED?limit:Math.min(limit,View.MeasureSpec.getSize(heightSpec));
+                super.onMeasure(widthSpec,View.MeasureSpec.makeMeasureSpec(Math.max(0,available),View.MeasureSpec.AT_MOST));
             }
-            @Override public View getDropDownView(int position,View convert,android.view.ViewGroup parent){return stylePreferenceRow((TextView)super.getDropDownView(position,convert,parent),true);}
-        };adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);return adapter;
+        };
+        identify(choicesScroll,"settings_choice_list");
+        LinearLayout rows=new LinearLayout(context);rows.setOrientation(LinearLayout.VERTICAL);rows.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);rows.setPadding(dp(12),dp(4),dp(12),dp(4));choicesScroll.addView(rows);
+        AlertDialog dialog=builder.setView(choicesScroll).setNegativeButton("Cancel",null).create();
+        for(PreferenceChoices.Option option:choices.options){
+            Button row=new Button(context);row.setText(option.label);styleButton(row);subtle(row);row.setTextSize(16);row.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);row.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);
+            row.setPaddingRelative(dp(12),dp(6),dp(12),dp(6));row.setMinimumHeight(dp(48));row.setMinHeight(dp(48));
+            row.setContentDescription(option.description());row.setSelected(option.selected);
+            if(option.selected){row.setBackground(card(0xff3b304d,0xffd5aef5));row.setTextColor(INK);}
+            identify(row,agent?"settings_agent_option":"settings_language_option");
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(4);rows.addView(row,params);
+            row.setOnClickListener(v->{
+                if(preferenceChoiceDialog!=dialog||!canChoosePreference()){dialog.dismiss();return;}
+                ProductPreferences chosen=choices.choose(draftPreferences,option);
+                if(chosen!=null){draftPreferences=chosen;bindProductPreferences();}
+                dialog.dismiss();
+            });
+        }
+        preferenceChoiceDialog=dialog;
+        dialog.setOnDismissListener(d->{if(preferenceChoiceDialog==dialog)preferenceChoiceDialog=null;});
+        dialog.show();Button cancel=dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        cancel.setAllCaps(false);cancel.setText("Cancel");cancel.setContentDescription("Cancel");cancel.setMinHeight(dp(48));cancel.setMinimumHeight(dp(48));cancel.setMinWidth(dp(64));cancel.setMinimumWidth(dp(64));identify(cancel,"settings_choice_cancel");
     }
     private void bindProductPreferences(){
-        bindingPreferences=true;
-        List<String> choices=new ArrayList<>();choices.add("No default (local only)");choices.addAll(draftPreferences.names);
-        agentChoice.setAdapter(preferenceAdapter(choices));agentChoice.setSelection(draftPreferences.names.indexOf(draftPreferences.selected)+1);
-        List<String> languages=new ArrayList<>();for(String lang:LANGUAGES)languages.add(ProductPreferences.languageLabel(lang));
-        languageChoice.setAdapter(preferenceAdapter(languages));languageChoice.setSelection(Arrays.asList(LANGUAGES).indexOf(draftPreferences.language));
-        bindingPreferences=false;updatePreferenceHelp();showSavedPreference();
+        String agent=PreferenceChoices.agentLabel(draftPreferences.selected),language=ProductPreferences.languageLabel(draftPreferences.language);
+        agentChoice.setText(agent);agentChoice.setContentDescription("Preferred agent: "+agent);
+        languageChoice.setText(language);languageChoice.setContentDescription("Preferred transcript language: "+language);
+        updatePreferenceHelp();showSavedPreference();
     }
-    private ProductPreferences currentPreferenceDraft(){
-        int index=agentChoice.getSelectedItemPosition(),language=languageChoice.getSelectedItemPosition();
-        if(index<0||index>draftPreferences.names.size()||language<0||language>=LANGUAGES.length)throw new IllegalStateException("Selection unavailable");
-        return draftPreferences.choose(index==0?"":draftPreferences.names.get(index-1),LANGUAGES[language]);
-    }
+    private ProductPreferences currentPreferenceDraft(){return draftPreferences;}
     private void updatePreferenceHelp(){
         try{ProductPreferences current=currentPreferenceDraft();preferenceHelp.setText(ProductPreferences.languageAvailability(current.language)+" No verified agent connection.");
             removeAgent.setVisibility(current.selected.isEmpty()?View.GONE:View.VISIBLE);removeAgent.setEnabled(!current.selected.isEmpty()&&savePreferences.isEnabled()&&!operation.get()&&activeId.isEmpty());
@@ -370,7 +401,7 @@ public class MainActivity extends Activity {
         history.setEnabled(ready&&!live);retry.setEnabled(ready);
         boolean editable=!active&&!live&&ready;
         addAgent.setEnabled(editable);agentName.setEnabled(editable);agentChoice.setEnabled(editable);languageChoice.setEnabled(editable);savePreferences.setEnabled(editable);
-        removeAgent.setVisibility(agentChoice.getSelectedItemPosition()>0?View.VISIBLE:View.GONE);removeAgent.setEnabled(editable&&agentChoice.getSelectedItemPosition()>0);
+        removeAgent.setVisibility(!draftPreferences.selected.isEmpty()?View.VISIBLE:View.GONE);removeAgent.setEnabled(editable&&!draftPreferences.selected.isEmpty());if(!editable)dismissPreferenceChoice();
     }
     /** Never parse history or block on the metadata lock on the UI thread. At most one refresh outstanding. */
     private void refresh(){
