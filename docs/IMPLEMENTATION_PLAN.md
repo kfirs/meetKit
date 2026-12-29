@@ -25,12 +25,16 @@ Start → capture (screen off, breaks, notes/photos) → finish → explicitly s
 
 **Defer:** compulsory MeetKit ASR/OCR/summary, hosted processing queues, report-ready precondition, standalone intelligence pipeline, model and object-storage subscriptions, advanced cross-meeting graph or profiles. Existing reviewed references are useful optional work, not MVP activation. If target agent fails audio/quality/cost capability gate, evaluate a separate optional transcription/evidence adapter only with additional consent; no automatic fallback.
 
+## Optional offline transcription working lane (not a release gate for capture-only)
+
+See [offline model decision and evidence](OFFLINE_TRANSCRIPTION_EVALUATION.md). One optional local model per explicitly selected meeting language, with model downloads and device readiness separate from capture. Hebrew Zipformer on-device benchmark first; English candidate remains unqualified. Mixed-language speech must pass a separate qualification or stay capture-only/agent-led. No concurrent ASR with recording and no automatic cloud fallback.
+
 ## Evidence at changeover
 
 - #9 integrated draft as above; independent code and synthetic tests, no live capture, delivery or hosting.
-- #11 `72c94134` reviewed prospective native timeline + sealed processing reference: 158 Python tests, 91 fresh JVM checks, 19 exact durable SQLite Java-event receipts and retries, 30 invalid text rejects. Unwired references; report processing is now deferred.
-- #10 isolated Android demo signed and checked zero declared permissions, separate package, 66 native presentation tests; no physical device claim.
-- New capture-ready, paired request/return, durable storage and Meetings-history demo work underway. No actual report, agent wake or production recording qualified.
+- #11 latest prospective integration `cfe59b0e98c1537cee1d276ae1857d3d4e262e26`: 215 Python tests, 285 Java host checks at the prior unchanged Android tree, five end-to-end synthetic capture-only journeys, verified capture-ready/returned-result history/terminal retention and explicit opt-in pending handoff restart recovery. Disabled references only; actual agent wake, device recording, live storage/transport and provider integration unqualified. The report-first processing reference is deferred.
+- #10 isolated Android history demo signed and checked zero declared permissions, separate package, 67 native presentation checks. #7 updated browser history demo passed eight Chromium scenarios, standalone and independent review. Both are fictional in-session history; no physical device claim.
+- Separate permissionless ARM64 ASR Lab APK built and independently inspected; on-device inference/accuracy, battery, thermal, duration and interruption behavior still untested. No actual agent wake or production recording qualified.
 
 ## Orchestration and acceptance rules
 
