@@ -933,7 +933,7 @@ def main():
     def wait_status(label,seconds=45,*,reveal=True):
         nonlocal observed_start_id
         def get_tree():
-            tree=active_tree() if include_notes and stage=="RESUME" else dump();require(focus()==PACKAGE,"UI_FOCUS");return tree
+            tree=active_tree(lambda:active_authority("recording",meeting,0,first_manifest)) if include_notes and stage=="RESUME" else dump();require(focus()==PACKAGE,"UI_FOCUS");return tree
         def inspect(tree):
             nonlocal observed_start_id
             evidence=capture_ui_evidence(tree)
@@ -978,13 +978,15 @@ def main():
             return read_fresh(a.serial,lambda:note_own_window(sh("dumpsys","window",timeout=5)),on_retry=lambda code:print("PRODUCT_CAPTURE_NOTE_SNAPSHOT_RETRY:"+code,flush=True))
         except NoteSnapshotHold as exc:
             print("PRODUCT_CAPTURE_NOTE_SNAPSHOT_HOLD:"+str(exc),flush=True);raise Hold("NOTE_SNAPSHOT_HOLD") from None
-    def active_tree():
-        from note_snapshot import read,read_fresh,NoteSnapshotHold
+    def active_tree(authority):
+        from note_snapshot import read,read_fresh,NoteSnapshotHold,ACTIVE_FAILURES
+        def current_owner():
+            authority();return own_window()
         try:
-            return read_fresh(a.serial,own_window,reader=lambda serial,owner:read(serial,owner,active=True))
+            return read_fresh(a.serial,current_owner,reader=lambda serial,owner:read(serial,owner,active=True),active=True)
         except NoteSnapshotHold as exc:
             code=str(exc)
-            require(code in {"OUTPUT","ENCODING","RECEIPT_COUNT","HELPER_UNKNOWN","HELPER_CONNECT","HELPER_ROOT_QUERY","HELPER_ROOT_NOT_READY","HELPER_ROOT_SCOPE","HELPER_TRAVERSAL","RECEIPT_STATUS","BASE64","SCHEMA","SCOPE","GEOMETRY","VALUE","WINDOW","TIMEOUT","COMMAND","READ","STDERR"},"ACTIVE_SNAPSHOT_UNKNOWN")
+            require(code in {"OUTPUT","ENCODING","RECEIPT_COUNT","HELPER_UNKNOWN","HELPER_CONNECT","HELPER_ROOT_QUERY","HELPER_ROOT_NOT_READY","HELPER_ROOT_SCOPE","HELPER_TRAVERSAL","RECEIPT_STATUS","BASE64","SCHEMA","SCOPE","GEOMETRY","VALUE","WINDOW","TIMEOUT","COMMAND","READ","STDERR"} or code in {"HELPER_"+x for x in ACTIVE_FAILURES},"ACTIVE_SNAPSHOT_UNKNOWN")
             raise Hold("ACTIVE_SNAPSHOT_"+code) from None
     def type_fixture(field,content):
         require((field,content) in {("Meeting title (optional)",TITLE),("Quick note",NOTE)},"ACTION_SCOPE")
@@ -1058,7 +1060,7 @@ def main():
         from product_active_ergonomics import verify_active_view
         from product_usability_observer import Hold as GeometryHold
         active_authority(phase,meeting,progress,paused);safe=safe_rect()
-        tree=active_tree() if include_notes and stage in {"RESUME","FINISH"} else dump();require(own_window(),"ACTIVE_WINDOW")
+        tree=active_tree(lambda:active_authority(phase,meeting,progress,paused)) if include_notes and stage in {"RESUME","FINISH"} else dump();require(own_window(),"ACTIVE_WINDOW")
         try:view=verify_active_view(tree,safe,DPI,phase,160,TITLE)
         except GeometryHold as exc:raise Hold(str(exc)) from None
         require(safe_rect()==safe,"ACTIVE_INSETS_CHANGED");active_authority(phase,meeting,progress,paused)
@@ -1224,7 +1226,7 @@ def main():
         stage_begin("BREAK");time.sleep(5);assert_op(False)
         require(manifest(meeting)==first_manifest,"BREAK_JOURNAL_CHANGED");assert_offline();stage_pass()
         stage_begin("RESUME")
-        assert_offline();second_start=active_footer_touch("capture_pause","paused",meeting);wait_op(True);wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);second_active=time.monotonic();settled_active_view("recording",meeting,paused=first_manifest);print("PRODUCT_CAPTURE_VIEWPORT:RESUMED:PASS",flush=True);stage_pass()
+        assert_offline();second_start=active_footer_touch("capture_pause","paused",meeting);print("PRODUCT_CAPTURE_RESUME_TOUCH:SENT",flush=True);wait_op(True);wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);second_active=time.monotonic();settled_active_view("recording",meeting,paused=first_manifest);print("PRODUCT_CAPTURE_VIEWPORT:RESUMED:PASS",flush=True);stage_pass()
         time.sleep(10)
         stage_begin("FINISH");assert_op(True);second_last=active_footer_touch("capture_finish","recording",meeting,paused=first_manifest)
         # A visible exact native receipt, not just backend sealing. A fast save

@@ -176,7 +176,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Only exact parent/pinned lab substitutions and the reviewed synthetic screenshot step are allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","fe5298267e3a1a6b5655b9608dc038fa72e096f9")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","178067d1300116d7827b54b0bfec6ba5ef1df697")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             expected=expected.replace('      MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48\n',"      MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48\n      MEETKIT_CAPTURE_ANIMATION_PROOF: '1'\n")

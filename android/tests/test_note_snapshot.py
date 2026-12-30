@@ -87,6 +87,30 @@ class Tests(unittest.TestCase):
             with self.assertRaises(NoteSnapshotHold):parse(receipt(bad),active=True)
             with self.assertRaises(NoteSnapshotHold):parse(receipt(t))
         with self.assertRaises(NoteSnapshotHold):parse(receipt(tree()),active=True)
+    def test_active_finite_retry_only_after_exact_owned_settling(self):
+        from note_snapshot import ACTIVE_FAILURES
+        for code in ACTIVE_FAILURES:
+            raw=("INSTRUMENTATION_RESULT: status="+code+"\nINSTRUMENTATION_CODE: 0\n").encode("ascii")
+            with self.assertRaisesRegex(NoteSnapshotHold,"^HELPER_"+code+"$"):parse(raw,active=True)
+            with self.assertRaisesRegex(NoteSnapshotHold,"HELPER_UNKNOWN"):parse(raw)
+            calls=[];checks=[]
+            def once(serial,own):
+                calls.append(serial)
+                if len(calls)==1:raise NoteSnapshotHold("HELPER_"+code)
+                return tree()
+            if code in {"ACTIVE_MISSING","ACTIVE_SETTLING"}:
+                self.assertIsNotNone(read_fresh("emulator-5554",lambda:checks.append(1) or True,reader=once,active=True,sleep=lambda _:None))
+                self.assertEqual(len(calls),2);self.assertEqual(len(checks),4)
+            else:
+                with self.assertRaisesRegex(NoteSnapshotHold,"^HELPER_"+code+"$"):read_fresh("emulator-5554",lambda:True,reader=once,active=True,sleep=lambda _:self.fail())
+                self.assertEqual(len(calls),1)
+        for code in ("ACTIVE_SETTLING","ACTIVE_MISSING"):
+            calls=[]
+            def fail(*a):calls.append(1);raise NoteSnapshotHold("HELPER_"+code)
+            with self.assertRaises(NoteSnapshotHold):read_fresh("emulator-5554",lambda:True,reader=fail,active=True,sleep=lambda _:None)
+            self.assertEqual(len(calls),3)
+            owner=iter((True,False))
+            with self.assertRaisesRegex(NoteSnapshotHold,"WINDOW"):read_fresh("emulator-5554",lambda:next(owner),reader=fail,active=True,sleep=lambda _:self.fail())
     def test_source_scope(self):
         base=Path(__file__).resolve().parents[2];s=(base/"experiments/product-capture-smoke/note-observer/NoteSnapshot.java").read_text()
         self.assertIn("getRootInActiveWindow()",s)

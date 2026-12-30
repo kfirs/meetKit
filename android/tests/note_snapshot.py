@@ -3,6 +3,7 @@ import base64,binascii,re,subprocess,time,xml.etree.ElementTree as ET
 PACKAGE="com.inpersonmeetkit.app";HELPER="com.meetmekit.syntheticnote"
 ATTRS={"package","resource-id","class","text","content-desc","visible-to-user","clickable","enabled","focused","focusable","scrollable","bounds"}
 IDS={"capture_add_note":("android.widget.Button",{"Add note"},""),"capture_note":("android.widget.EditText",{"","Quick note","Synthetic fixture note A"},"Quick note"),"capture_save_note":("android.widget.Button",{"Save note"},""),"capture_mark":("android.widget.Button",{"Mark important moment"},"")}
+ACTIVE_FAILURES=frozenset({"ACTIVE_MISSING","ACTIVE_SETTLING","ACTIVE_BOUND","ACTIVE_FOREIGN","ACTIVE_EDIT_FOCUS","ACTIVE_DUPLICATE","ACTIVE_CLASS","ACTIVE_STATUS_DESC","ACTIVE_STATUS","ACTIVE_TIMER","ACTIVE_ACTION","ACTIVE_BOUNDS"})
 class NoteSnapshotHold(Exception):pass
 def need(ok,code):
     if not ok:raise NoteSnapshotHold(code)
@@ -15,7 +16,7 @@ def parse(raw,active=False):
     need(len(codes)==len(results)==1,"RECEIPT_COUNT")
     if codes==["INSTRUMENTATION_CODE: 0"]:
         status=results[0].removeprefix("INSTRUMENTATION_RESULT: status=")
-        need(status in {"CONNECT","ROOT_QUERY","ROOT_NOT_READY","ROOT_SCOPE","TRAVERSAL"},"HELPER_UNKNOWN")
+        need(status in {"CONNECT","ROOT_QUERY","ROOT_NOT_READY","ROOT_SCOPE","TRAVERSAL"} or active and status in ACTIVE_FAILURES,"HELPER_UNKNOWN")
         raise NoteSnapshotHold("HELPER_"+status)
     need(codes==["INSTRUMENTATION_CODE: -1"] and results[0].startswith("INSTRUMENTATION_RESULT: snapshot="),"RECEIPT_STATUS")
     try:b=base64.b64decode(results[0].split("snapshot=",1)[1],validate=True)
@@ -61,15 +62,15 @@ def read(serial,own,runner=subprocess.run,*,active=False):
     tree=parse(r.stdout,active=active);need(own() is True,"WINDOW")
     return tree
 
-def read_fresh(serial,own,*,reader=read,sleep=time.sleep,on_retry=lambda _:None):
+def read_fresh(serial,own,*,reader=read,sleep=time.sleep,on_retry=lambda _:None,active=False):
     """Bounded fresh retry only after explicit null-root result. No gestures."""
     for attempt in range(3):
         need(own() is True,"WINDOW")
         try:result=reader(serial,own)
         except NoteSnapshotHold as exc:
             need(own() is True,"WINDOW")
-            if str(exc)!="HELPER_ROOT_NOT_READY" or attempt==2:raise
-            on_retry("HELPER_ROOT_NOT_READY");sleep(.35);continue
+            if str(exc) not in ({"HELPER_ROOT_NOT_READY","HELPER_ACTIVE_MISSING","HELPER_ACTIVE_SETTLING"} if active else {"HELPER_ROOT_NOT_READY"}) or attempt==2:raise
+            on_retry(str(exc));sleep(.35);continue
         need(own() is True,"WINDOW")
         return result
     raise AssertionError("unreachable")
