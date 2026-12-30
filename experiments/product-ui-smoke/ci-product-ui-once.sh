@@ -5,25 +5,20 @@ cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-ui-smoke"
 mode=${1:-visual-only}
 [[ $# == 1 && "$mode" == visual-only ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-v52-native-visual-only && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
-[[ "${MEETKIT_APPROVED_PARENT:-}" == e07793a3fbdf81705f0bb31e91666e4fd9c5c3f6 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-v52-detail-visual-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
+[[ "${MEETKIT_APPROVED_PARENT:-}" == 97bfe87858d5dd3e0339303f9ed25c563a048ad3 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
 e=json.load(open(sys.argv[1]));assert e.get("before")==sys.argv[2] and e.get("after")==sys.argv[3] and not e.get("forced") and not e.get("deleted")
 PY
 expected_paths=$(cat <<'PATHS'
 .github/workflows/meetmekit-product-ui-once.yml
-android/tests/product_settings_smoke.py
-android/tests/product_visual_evidence.py
-android/tests/test_product_visual_evidence.py
-experiments/product-ui-smoke/README.md
+android/app/src/main/java/com/inpersonmeetkit/app/DetailLayoutPolicy.java
+android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java
+android/tests/DetailLayoutPolicyTest.java
+android/tests/test_detail_layout_source.py
 experiments/product-ui-smoke/ci-product-ui-once.sh
-experiments/product-ui-smoke/run-in-namespace.sh
 experiments/product-ui-smoke/test_v52_visual_scope.py
-experiments/product-ui-smoke/test_visual_artifact_receipt.py
-experiments/product-ui-smoke/test_visual_diagnostics.py
-experiments/product-ui-smoke/visual_artifact_receipt.py
-experiments/product-ui-smoke/visual_diagnostics.py
 PATHS
 )
 [[ "$(git diff --name-only "$MEETKIT_APPROVED_PARENT" HEAD | LC_ALL=C sort)" == "$expected_paths" ]] || { echo "PRODUCT_UI:HOLD_PATH_SCOPE";exit 1; }

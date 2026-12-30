@@ -3,18 +3,18 @@
 name: One-shot MeetMeKit actual product no-mic smoke
 on:
   push:
-    branches: [codex/meetkit-v52-native-visual-only]
+    branches: [codex/meetkit-v52-detail-visual-qualification]
     paths: ['.github/workflows/meetmekit-product-ui-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-v52-native-visual-one-shot
+  group: meetmekit-v52-detail-visual-one-shot
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v52-native-visual-only' && github.event.before == 'e07793a3fbdf81705f0bb31e91666e4fd9c5c3f6'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v52-detail-visual-qualification' && github.event.before == '97bfe87858d5dd3e0339303f9ed25c563a048ad3'
     env:
-      MEETKIT_APPROVED_PARENT: e07793a3fbdf81705f0bb31e91666e4fd9c5c3f6
+      MEETKIT_APPROVED_PARENT: 97bfe87858d5dd3e0339303f9ed25c563a048ad3
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

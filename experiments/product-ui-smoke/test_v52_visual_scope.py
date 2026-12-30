@@ -7,14 +7,16 @@ class Scope(unittest.TestCase):
  def test_exact_branch_parent_paths_and_image_scope(self):
   outer=(ROOT/'experiments/product-ui-smoke/ci-product-ui-once.sh').read_text()
   workflow=(ROOT/'.github/workflows/meetmekit-product-ui-once.yml').read_text()
-  base='e07793a3fbdf81705f0bb31e91666e4fd9c5c3f6'
+  base='97bfe87858d5dd3e0339303f9ed25c563a048ad3'
   self.assertIn(base,outer);self.assertIn("github.event.before == '"+base+"'",workflow)
-  self.assertIn('refs/heads/codex/meetkit-v52-native-visual-only',workflow)
+  self.assertIn('refs/heads/codex/meetkit-v52-detail-visual-qualification',workflow)
   self.assertIn('[[ $# == 1 && "$mode" == visual-only ]]',outer)
   paths=re.search(r"expected_paths=\$\(cat <<'PATHS'\n(.*?)\nPATHS\n\)",outer,re.S).group(1).splitlines()
-  self.assertEqual(paths,sorted(set(paths)));self.assertEqual(len(paths),12)
-  self.assertTrue(all(x.startswith(('experiments/product-ui-smoke/','android/tests/','.github/workflows/')) for x in paths))
+  self.assertEqual(paths,sorted(set(paths)));self.assertEqual(len(paths),7)
+  self.assertTrue(all(x.startswith(('experiments/product-ui-smoke/','android/tests/','.github/workflows/','android/app/src/main/java/com/inpersonmeetkit/app/')) for x in paths))
   self.assertIn('experiments/product-ui-smoke/ci-product-ui-once.sh',paths)
+  self.assertIn('android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java',paths)
+  self.assertIn('android/app/src/main/java/com/inpersonmeetkit/app/DetailLayoutPolicy.java',paths)
   self.assertIn('experiments/product-ui-smoke/test_v52_visual_scope.py',paths)
   self.assertLess(outer.index('HOLD_PATH_SCOPE'),outer.index('-c /dev/kvm'))
   self.assertEqual(re.findall(r'meetmekit-synthetic-visual/([a-z-]+\.png)',workflow),['idle-capture.png','history-list.png','history-detail.png','saved-photo.png','settings.png'])

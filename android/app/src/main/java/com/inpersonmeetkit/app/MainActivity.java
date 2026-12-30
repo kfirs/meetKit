@@ -101,14 +101,22 @@ public class MainActivity extends Activity {
         history=button("Refresh local meetings",this::requestHistory);subtle(history);
         label("Saved on this device. Agent insights are not available yet.").setTextColor(MUTED);
         selectedPanel=new LinearLayout(this);selectedPanel.setOrientation(LinearLayout.VERTICAL);meetingsPanel.addView(selectedPanel);selectedPanel.setVisibility(View.GONE);layout=selectedPanel;
-        Button back=button("Back to previous meetings",this::closeSelectedMeeting);subtle(back);identify(back,"history_back");
-        selectedHeading=heading("Selected meeting");selectedStatus=compactLabel("");selectedStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);selectedAgentStatus=compactLabel("");selectedAgentStatus.setTextColor(MUTED);
-        heading("Original evidence");selectedRange=compactLabel("");selectedRange.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);selectedRows=new LinearLayout(this);selectedRows.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(selectedRows);
+        // Keep local actions before evidence; adapt to narrow/large-font screens
+        // without clipping text or reducing either 48dp touch target.
+        boolean compactDetail=DetailLayoutPolicy.compactRows(getResources().getConfiguration().screenWidthDp,getResources().getConfiguration().fontScale);
+        LinearLayout detailActions=historyPair(compactDetail);layout=detailActions;
+        Button back=button("Back to previous meetings",this::closeSelectedMeeting);subtle(back);identify(back,"history_back");historyPairChild(back,compactDetail,true);
+        selectedExport=button("Export local ZIP",()->{if(selectedDetail!=null&&currentSelection(selectedDetail.id,selectionGeneration)&&!operation.get())export(selectedMeeting);});subtle(selectedExport);historyPairChild(selectedExport,compactDetail,false);selectedExport.setEnabled(false);
+        layout=selectedPanel;selectedHeading=heading("Selected meeting");selectedHeading.setTextSize(20);selectedHeading.setPadding(0,dp(5),0,dp(3));
+        selectedStatus=compactLabel("");selectedStatus.setPadding(0,dp(2),0,dp(3));selectedStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout evidenceHeader=historyPair(compactDetail);layout=evidenceHeader;
+        TextView evidenceTitle=heading("Original evidence");evidenceTitle.setTextSize(18);evidenceTitle.setPadding(0,dp(3),0,dp(3));historyPairChild(evidenceTitle,compactDetail,true);
+        selectedRange=compactLabel("");selectedRange.setTextSize(13);selectedRange.setPadding(0,dp(3),0,dp(3));historyPairChild(selectedRange,compactDetail,false);selectedRange.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        layout=selectedPanel;selectedRows=new LinearLayout(this);selectedRows.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(selectedRows);
         LinearLayout evidencePaging=paging();layout=evidencePaging;selectedPrev=pagingButton("Previous evidence page",()->changeEvidencePage(-1));selectedNext=pagingButton("Next evidence page",()->changeEvidencePage(1));layout=selectedPanel;pageControls(selectedPrev,selectedNext,false,false);
         compactLabel("Labels do not verify media bytes; open an item to review it.").setTextColor(MUTED);selectedRefresh=button("Refresh selected meeting",()->loadSelectedMeeting(selectedMeeting,false));subtle(selectedRefresh);
-        selectedExport=button("Export local ZIP",()->{if(selectedDetail!=null&&currentSelection(selectedDetail.id,selectionGeneration)&&!operation.get())export(selectedMeeting);});
         heading("Transcript");label("Unavailable — no verified transcript for this legacy record.");
-        heading("Agent review");selectedTransferDetail=compactLabel("");selectedTransferDetail.setTextColor(MUTED);
+        heading("Agent review");selectedAgentStatus=compactLabel("");selectedAgentStatus.setTextColor(MUTED);selectedTransferDetail=compactLabel("");selectedTransferDetail.setTextColor(MUTED);
         Button send=button("Send to agent",()->{});identify(send,"agent_unavailable");send.setEnabled(false);
         agentsPanel=panel();layout=agentsPanel;heading("Settings");compactLabel("No verified agent connection is available here yet. Names stay on this device; no sharing is granted.").setTextColor(MUTED);layout=section();TextView agentsTitle=heading("Agents");agentsTitle.setTextSize(18);agentsTitle.setPadding(0,dp(3),0,dp(3));
         agentName=field("Add agent display name",false);agentName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ProductPreferences.MAX_NAME)});
@@ -310,7 +318,7 @@ public class MainActivity extends Activity {
         selectedHeading.setText(m.title);
         selectedStatus.setText("Finished local record\n"+FinishUiOutcome.localTiming(m.started,m.finished,java.time.ZoneId.systemDefault(),Locale.getDefault())+
             "\n"+LivingProductState.delivery(m.delivery));
-        selectedAgentStatus.setText("Agent review unavailable · see below");selectedTransferDetail.setText(m.transferExplanation()+"\n"+m.agentExplanation());
+        selectedAgentStatus.setText("Agent review unavailable");selectedTransferDetail.setText(m.transferExplanation()+"\n"+m.agentExplanation());
         selectedExport.setEnabled(true);renderEvidence();
     }
     private void renderEvidence(){
@@ -319,9 +327,9 @@ public class MainActivity extends Activity {
         int from=selectedPage*LegacySelectedMeeting.PAGE,to=Math.min(m.rows.size(),from+LegacySelectedMeeting.PAGE);
         selectedRows.removeAllViews();LinearLayout before=layout;layout=selectedRows;
         for(int i=from;i<to;i++){
-            layout=selectedRows;LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.HORIZONTAL);timeline.setBaselineAligned(false);selectedRows.addView(timeline,new LinearLayout.LayoutParams(-1,-2));LegacySelectedMeeting.Row r=m.rows.get(i);TextView typeGlyph=new TextView(this);typeGlyph.setGravity(android.view.Gravity.TOP|android.view.Gravity.CENTER_HORIZONTAL);typeGlyph.setPadding(0,dp(14),0,0);typeGlyph.setCompoundDrawablesWithIntrinsicBounds(null,new MeetingGlyph(r.kind,dp(21),AMBER),null,null);typeGlyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);GradientDrawable rail=new GradientDrawable();rail.setColor(0xff5f4867);typeGlyph.setBackground(new android.graphics.drawable.InsetDrawable(rail,dp(13),dp(38),dp(13),0));timeline.addView(typeGlyph,new LinearLayout.LayoutParams(dp(28),-1));LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPaddingRelative(dp(6),0,0,0);timeline.addView(body,new LinearLayout.LayoutParams(0,-2,1));layout=body;layout=section();String meta=r.label+" · "+FinishUiOutcome.localWhen(r.time,java.time.ZoneId.systemDefault(),Locale.getDefault());TextView rowKind=compactLabel(meta+(r.text.isEmpty()?"":"\n"+r.text));android.text.SpannableString styled=new android.text.SpannableString(rowKind.getText());styled.setSpan(new android.text.style.ForegroundColorSpan(AMBER),0,meta.length(),0);rowKind.setText(styled);
+            layout=selectedRows;LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.HORIZONTAL);timeline.setBaselineAligned(false);selectedRows.addView(timeline,new LinearLayout.LayoutParams(-1,-2));LegacySelectedMeeting.Row r=m.rows.get(i);TextView typeGlyph=new TextView(this);typeGlyph.setGravity(android.view.Gravity.TOP|android.view.Gravity.CENTER_HORIZONTAL);typeGlyph.setPadding(0,dp(8),0,0);typeGlyph.setCompoundDrawablesWithIntrinsicBounds(null,new MeetingGlyph(r.kind,dp(21),AMBER),null,null);typeGlyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);GradientDrawable rail=new GradientDrawable();rail.setColor(0xff5f4867);typeGlyph.setBackground(new android.graphics.drawable.InsetDrawable(rail,dp(13),dp(38),dp(13),0));timeline.addView(typeGlyph,new LinearLayout.LayoutParams(dp(28),-1));LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPaddingRelative(dp(6),0,0,0);timeline.addView(body,new LinearLayout.LayoutParams(0,-2,1));layout=body;layout=evidenceSection();String meta=r.label+" · "+FinishUiOutcome.localWhen(r.time,java.time.ZoneId.systemDefault(),Locale.getDefault());TextView rowKind=compactLabel(meta+(r.text.isEmpty()?"":"\n"+r.text));android.text.SpannableString styled=new android.text.SpannableString(rowKind.getText());styled.setSpan(new android.text.style.ForegroundColorSpan(AMBER),0,meta.length(),0);rowKind.setText(styled);
             if(r.playable()){String action="audio".equals(r.kind)?"Listen to local audio":"View local photo";
-                Button open=button(action,()->openSelectedMedia(m.id,r));identify(open,"audio".equals(r.kind)?"audio_play":"photo_view");open.setContentDescription(action+", "+r.label+", "+r.time);
+                Button open=button(action,()->openSelectedMedia(m.id,r));subtle(open);open.setMinimumHeight(dp(48));open.setMinHeight(dp(48));identify(open,"audio".equals(r.kind)?"audio_play":"photo_view");open.setContentDescription(action+", "+r.label+", "+r.time);
             }
         }
         layout=before;selectedRange.setText(m.rows.isEmpty()?"No local evidence recorded.":"Evidence "+(from+1)+"–"+to+" of "+m.rows.size()+(m.truncated?" (additional entries omitted)":""));
@@ -356,6 +364,9 @@ public class MainActivity extends Activity {
         share.setEnabled(current&&ready&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending);showUploadChoice();
     }
     private void identify(View view,String name){int id=getResources().getIdentifier(name,"id",getPackageName());if(id!=0)view.setId(id);if("history_row".equals(name)||"audio_play".equals(name)||"photo_view".equals(name))view.setSaveFromParentEnabled(false);}
+    private LinearLayout historyPair(boolean horizontal){LinearLayout group=new LinearLayout(this);group.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);group.setBaselineAligned(false);group.setGravity(android.view.Gravity.CENTER_VERTICAL);layout.addView(group,new LinearLayout.LayoutParams(-1,-2));return group;}
+    private void historyPairChild(View child,boolean horizontal,boolean first){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(horizontal?0:-1,-2,horizontal?1f:0f);if(horizontal){lp.setMarginStart(dp(first?0:4));lp.setMarginEnd(dp(first?4:0));}else if(!first)lp.topMargin=dp(4);child.setLayoutParams(lp);}
+    private LinearLayout evidenceSection(){LinearLayout group=new LinearLayout(this);group.setOrientation(LinearLayout.VERTICAL);group.setPadding(dp(10),dp(6),dp(10),dp(6));group.setBackground(card(SURFACE,0xff4b405d));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(4),0,dp(4));layout.addView(group,lp);return group;}
     private LinearLayout section(){LinearLayout group=new LinearLayout(this);group.setOrientation(LinearLayout.VERTICAL);group.setPadding(dp(14),dp(12),dp(14),dp(12));group.setBackground(card(SURFACE,0xff4b405d));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(8),0,dp(8));layout.addView(group,lp);return group;}
     private android.content.res.ColorStateList tint(int normal,int disabled,int selected){return new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_selected},new int[]{}},new int[]{disabled,selected,normal});}
     private void styleButton(Button b){b.setTextColor(tint(INK,0xffa9a0b6,0xff17121e));b.setBackgroundTintList(tint(0xff3b304d,0xff272330,0xffc6b2f2));b.setAllCaps(false);b.setTextSize(16);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));}
