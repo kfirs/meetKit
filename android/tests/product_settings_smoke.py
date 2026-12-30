@@ -961,6 +961,7 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
     scope=parser.add_mutually_exclusive_group()
+    scope.add_argument("--local-export-only",action="store_true",help="Explicit local ZIP export only; no preferences, recording, actual camera or transfer")
     scope.add_argument("--local-preferences-only",action="store_true",help="Explicit local preferences only; no export or server setup")
     scope.add_argument("--settings-only",action="store_true",help="Compatibility alias for explicit local-preferences-only; no server setup")
     scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
@@ -968,8 +969,9 @@ def main():
     scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
-    require(args.local_preferences_only or args.settings_only or args.observe_history or args.observe_media_only or args.insets_diagnostic_only,"Choose explicit supported synthetic scope; legacy implicit settings/server route is disabled")
-    require(not (args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(args.local_export_only or args.local_preferences_only or args.settings_only or args.observe_history or args.observe_media_only or args.insets_diagnostic_only,"Choose explicit supported synthetic scope; legacy implicit settings/server route is disabled")
+    require(not (args.local_export_only or args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(not args.local_export_only or args.profile=="phone","Exact local-export-only scope")
     require(not (args.local_preferences_only or args.settings_only) or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact preference-only scope")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
@@ -1017,7 +1019,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history or args.observe_media_only or args.local_preferences_only or args.settings_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.observe_media_only or args.local_export_only or args.local_preferences_only or args.settings_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1434,7 +1436,195 @@ def main():
             no_capture();sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");upload_options(True)
             reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
             reveal("No matching verified private server","contains");require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled");capture_idle();no_capture()
-        require(tuple(done)==order,"Incomplete local preferences journey");advance("FINAL");no_capture();emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:LOCAL_PREFERENCES_ONLY_PASS",flush=True)
+        require(tuple(done)==order,"Incomplete local preferences journey");advance("FINAL");no_capture();offline("after local preferences");emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:LOCAL_PREFERENCES_ONLY_PASS",flush=True)
+
+    def local_export_only():
+        """Fresh synthetic local UI only; no private server setup or agent transfer."""
+        from contextlib import contextmanager
+        from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID
+        from local_export_proof import exact_zip,picker_save_target,picker_window,picker_component,picker_identity,picker_window_evidence,picker_cancel_ready,STAGES,PICKERS,export_dialog_target,DIALOG_TITLE,DIALOG_HOLDS,selected_cancel_snapshot,Hold as ExportHold
+        from product_usability_observer import source_safe,screenshot_hash
+        stages=[]
+        expected_stages=STAGES[9:]
+        marker="PRODUCT_UI_LOCAL_EXPORT:"
+        @contextmanager
+        def step(name):
+            require(name==expected_stages[len(stages)],"Settings/export stage order")
+            print(marker+name+":BEGIN",flush=True)
+            try:yield
+            except Exception:
+                print(marker+name+":HOLD",flush=True);raise
+            stages.append(name)
+            print(marker+name+":PASS",flush=True)
+        @contextmanager
+        def dialog_phase(action,phase):
+            require(action in ("CANCEL","CHOOSE_CANCEL","CHOOSE_SAVE") and phase in ("TOUCH","RETURN","ABSENCE","RESOLVER","PICKER","BACK","TARGET","SAVE_TOUCH"),"Dialog diagnostic scope")
+            prefix="PRODUCT_UI_EXPORT_DIALOG:"+action+":"+phase+":"
+            print(prefix+"BEGIN",flush=True)
+            try:yield
+            except Exception as exc:
+                code=str(exc) if isinstance(exc,ExportHold) and str(exc) in DIALOG_HOLDS else "DIALOG_CONTRACT"
+                print(prefix+"HOLD_"+code,flush=True);raise
+            else:print(prefix+"PASS",flush=True)
+        def no_capture():
+            offline("settings/export boundary",emit=False)
+            require(permissions()==initial,"Permission state changed")
+            require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
+        def read(*cmd):
+            return subprocess.check_output(["adb","-s",args.serial,"shell",*cmd],text=True,stderr=subprocess.PIPE,timeout=5).strip()
+        def shot():
+            return screenshot_hash(subprocess.check_output(["adb","-s",args.serial,"exec-out","screencap","-p"],stderr=subprocess.PIPE,timeout=5),width,height)
+        def own():return settings_window_evidence(read("dumpsys","window"))==OWN_SETTINGS_WINDOW
+        def selected():
+            # Picker return can close selection. Reopen deliberately via exact history title.
+            if not find_control(xml(),"Back to previous meetings",width,height):
+                tap("Meetings");tap("Open meeting: "+MEDIA_TITLE)
+            reveal(MEDIA_TITLE);reveal("Back to previous meetings",action=True)
+            reveal("Evidence 1–3 of 3","contains")
+        filename="meetkit-"+MEETING_ID+".zip"
+        path="/sdcard/Download/"+filename
+        def absent():
+            sh("test","!","-e",path)
+        def fixed_picker(expected):
+            why,actual=picker_window_evidence(read("dumpsys","window"))
+            if why!='READY':raise ExportHold(why)
+            if actual!=expected:raise ExportHold("PICKER_COMPONENT_MISMATCH")
+            return actual[0]
+        def wait_picker(expected):
+            until=time.monotonic()+15;why="PICKER_STILL_PRODUCT"
+            while time.monotonic()<until:
+                why,actual=picker_window_evidence(read("dumpsys","window"))
+                if why=='READY':
+                    if actual!=expected:raise ExportHold("PICKER_COMPONENT_MISMATCH")
+                    return actual
+                if why in ("PICKER_FOREIGN_COMPONENT","PICKER_COMPONENT_REJECTED","PICKER_COMPONENT_MISMATCH"):raise ExportHold(why)
+                time.sleep(.3)
+            raise ExportHold(why)
+        def wait_own():
+            until=time.monotonic()+15
+            while time.monotonic()<until:
+                if own():return
+                time.sleep(.3)
+            raise AssertionError("Product return timeout")
+        def open_export():
+            no_capture();selected();absent();tap("Export local ZIP");reveal(DIALOG_TITLE)
+            require(own(),"Export confirmation not own")
+        def touch_dialog(action):
+            no_capture()
+            if not own():raise ExportHold("DIALOG_OWNER")
+            safe=source_safe(read("dumpsys","window","displays"),width,height)
+            before=export_dialog_target(raw_tree(read),PACKAGE,action,safe,dpi)
+            if not own():raise ExportHold("DIALOG_OWNER")
+            safe2=source_safe(read("dumpsys","window","displays"),width,height)
+            if safe2!=safe or export_dialog_target(raw_tree(read),PACKAGE,action,safe2,dpi)!=before or not own():raise ExportHold("DIALOG_CHANGED")
+            read("input","tap",str(before[0][0]),str(before[0][1]))
+        def return_selected_after_cancel():
+            # Cancel must preserve the selected detail: no tab/open-meeting
+            # fallback. Read-only wait, at most three bounded safe upward
+            # content reveals if exact selected-detail markers prove scope.
+            deadline=time.monotonic()+20;scrolls=0
+            for _ in range(5):
+                if time.monotonic()>=deadline:break
+                if own():
+                    tree=raw_tree(read);safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    if any(n.get("package")==PACKAGE and n.get("resource-id")=="android:id/alertTitle" and n.get("visible-to-user")!="false" for n in tree.iter("node")):
+                        time.sleep(.3);continue
+                    proof=selected_cancel_snapshot(tree,PACKAGE,MEDIA_TITLE,safe)
+                    if proof[0]=="MATCH" and own():return
+                    if proof[0]=="DETAIL" and scrolls<3:
+                        region=scroll_region(tree,width,height,dpi)
+                        if region is not None:
+                            x1,y1,x2,y2=max(region[0],safe[0]),max(region[1],safe[1]),min(region[2],safe[2]),min(region[3],safe[3]);minimum=round(dpi*100/160)
+                            if x2-x1>=minimum and y2-y1>=minimum:
+                                fresh=raw_tree(read);safe2=source_safe(read("dumpsys","window","displays"),width,height)
+                                if safe2!=safe or selected_cancel_snapshot(fresh,PACKAGE,MEDIA_TITLE,safe2)!=proof or scroll_region(fresh,width,height,dpi)!=region or not own():raise ExportHold("DIALOG_CHANGED")
+                                read("input","swipe",str((x1+x2)//2),str(y1+(y2-y1)//4),str((x1+x2)//2),str(y1+(y2-y1)*3//4),"350");scrolls+=1
+                time.sleep(.3)
+            raise ExportHold("DIALOG_RETURN")
+        def choose(action):
+            with dialog_phase(action,"RESOLVER"):
+                resolved=read("cmd","package","resolve-activity","--brief","-a","android.intent.action.CREATE_DOCUMENT","-c","android.intent.category.OPENABLE","-t","application/zip")
+                parts=resolved.splitlines();require(bool(parts),"No native create-document resolver")
+                expected=picker_identity(parts[-1]);require(expected is not None,"Unexpected create-document resolver")
+            with dialog_phase(action,"TOUCH"):touch_dialog(action)
+            with dialog_phase(action,"PICKER"):
+                actual=wait_picker(expected);require(actual==expected,"Picker resolver changed")
+            return actual
+        advance("HISTORY_EMPTY");tap("Meetings");reveal("No finished meetings in the loaded local list.","contains")
+        tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains");no_capture()
+        advance("FIXTURE");offline("before synthetic fixture")
+        # Only the previously verified disposable media fixture is inserted.
+        prepared=verify_local_fixture(args.synthetic_media_fixture,MEETING_ID,MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID)
+        fixture_data={name:data for _,name,data,_ in prepared}
+        manifest=json.loads(fixture_data["meeting.json"])
+        no_capture();absent();shell_v2_required(args.serial)
+        sh("run-as",PACKAGE,"mkdir",MEDIA_FIXTURE_DIR)
+        for role,name,data,digest in prepared:
+            copy_fixture(args.serial,role,name,data,digest);readback_fixture(args.serial,role,name,data,digest)
+        advance("HISTORY_DETAIL");no_capture();tap("Refresh local meetings");selected()
+        with step("EXPORT_OPEN"):open_export()
+        with step("EXPORT_CONFIRM_CANCEL"):
+            with dialog_phase("CANCEL","TOUCH"):touch_dialog("CANCEL")
+            with dialog_phase("CANCEL","RETURN"):return_selected_after_cancel()
+            with dialog_phase("CANCEL","ABSENCE"):absent();no_capture()
+        with step("EXPORT_OPEN_AGAIN"):open_export()
+        with step("PICKER_CANCEL"):
+            expected_picker=choose("CHOOSE_CANCEL");pkg=fixed_picker(expected_picker)
+            with dialog_phase("CHOOSE_CANCEL","BACK"):
+                end=time.monotonic()+12;reason="PICKER_FILENAME";proof=None
+                while time.monotonic()<end:
+                    fixed_picker(expected_picker);safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    try:proof=picker_cancel_ready(raw_tree(read),pkg,filename,safe)
+                    except ExportHold as e:
+                        reason=str(e)
+                        if reason not in ("PICKER_FILENAME","PICKER_TARGET"):raise
+                        time.sleep(.3);continue
+                    break
+                if proof is None:raise ExportHold(reason)
+                safe2=source_safe(read("dumpsys","window","displays"),width,height)
+                if safe2!=safe or picker_cancel_ready(raw_tree(read),pkg,filename,safe2)!=proof or fixed_picker(expected_picker)!=pkg:raise ExportHold("DIALOG_CHANGED")
+                read("input","keyevent","4")
+            with dialog_phase("CHOOSE_CANCEL","RETURN"):wait_own();selected()
+            with dialog_phase("CHOOSE_CANCEL","ABSENCE"):absent();no_capture()
+        with step("EXPORT_OPEN_FINAL"):open_export()
+        with step("PICKER_LOCAL_SAVE"):
+            expected_picker=choose("CHOOSE_SAVE");pkg=fixed_picker(expected_picker)
+            with dialog_phase("CHOOSE_SAVE","TARGET"):
+                end=time.monotonic()+20;chosen=None;reason="PICKER_LOCAL_ROOT"
+                while time.monotonic()<end:
+                    fixed_picker(expected_picker);safe=source_safe(read("dumpsys","window","displays"),width,height)
+                    try:chosen=picker_save_target(raw_tree(read),pkg,filename,safe,dpi)
+                    except ExportHold as e:
+                        reason=str(e)
+                        if reason not in ("PICKER_LOCAL_ROOT","PICKER_FILENAME","PICKER_SAVE","PICKER_TARGET"):raise
+                        time.sleep(.3);continue
+                    break
+                if chosen is None:raise ExportHold(reason)
+            with dialog_phase("CHOOSE_SAVE","SAVE_TOUCH"):
+                before=shot();fixed_picker(expected_picker)
+                safe2=source_safe(read("dumpsys","window","displays"),width,height)
+                if safe2!=safe or picker_save_target(raw_tree(read),pkg,filename,safe2,dpi)!=chosen or fixed_picker(expected_picker)!=pkg:raise ExportHold("DIALOG_CHANGED")
+                absent();read("input","tap",str(chosen[0][0]),str(chosen[0][1]))
+            with dialog_phase("CHOOSE_SAVE","RETURN"):
+                wait_own();require(shot()!=before,"Picker screen did not change");no_capture()
+        with step("ZIP_VERIFIED"):
+            until=time.monotonic()+12;size=None
+            while time.monotonic()<until:
+                try:raw=read("stat","-c","%s",path)
+                except subprocess.CalledProcessError:time.sleep(.3);continue
+                if re.fullmatch(r"[1-9][0-9]{0,7}",raw) and int(raw)<=8*1024*1024:
+                    size=int(raw);break
+                time.sleep(.3)
+            require(size is not None,"Export size unavailable")
+            data=media_adb(args.serial,"shell","-T","head","-c",str(size+1),path)
+            require(len(data)==size,"Export byte count")
+            exact_zip(data,manifest,{k:v for k,v in fixture_data.items() if k!="meeting.json"})
+        with step("HISTORY_UNCHANGED"):
+            for role,name,data,digest in prepared:readback_fixture(args.serial,role,name,data,digest)
+            selected();no_capture();tap("Capture");capture_idle()
+        require(tuple(stages)==expected_stages,"Incomplete local export stages")
+        advance("FINAL");offline("after local export")
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:LOCAL_EXPORT_ONLY_PASS",flush=True)
 
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
@@ -1467,6 +1657,8 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
+        if args.local_export_only:
+            local_export_only();return
         if args.local_preferences_only or args.settings_only:
             local_preferences_only();return
         if args.observe_history or args.observe_media_only:
