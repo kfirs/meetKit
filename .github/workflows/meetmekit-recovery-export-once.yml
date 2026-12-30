@@ -1,0 +1,27 @@
+# Dedicated exact post-integration synthetic qualification; separate one-shot authorization required.
+name: Integrated MeetMeKit v3 synthetic recovery ZIP only
+on:
+  push:
+    branches: [codex/meetmekit-v3-recovery-export-qualification]
+    paths: ['.github/workflows/meetmekit-recovery-export-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-v3-recovery-export-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-recovery-export-only:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-v3-recovery-export-qualification' && github.event.before == '72bc5a174797b0655815700911e99d02b62babe9'
+    env:
+      MEETKIT_APPROVED_PARENT: 72bc5a174797b0655815700911e99d02b62babe9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Isolated integrated product synthetic recovery ZIP only
+        shell: bash
+        run: bash experiments/product-ui-smoke/ci-local-regression-once.sh recovery-export-only

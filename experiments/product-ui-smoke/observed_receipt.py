@@ -59,11 +59,49 @@ def preference_only_receipts(raw):
     if fields!=["PRODUCT_UI_FIELD:AGENT_NAME:"+step+":"+state for step in ("TAP","FOCUS","INPUT","READBACK","IME_DISMISS") for state in ("BEGIN","PASS")]:raise ValueError("FIELD_SCOPE")
     return LOCAL_PREFERENCE_STAGES
 
+SETTINGS_EXPORT_STAGES=("SETTINGS_OPEN","AGENT_NAME_FOCUS","AGENT_NAME_READBACK","AGENT_ADD","AGENT_SELECT","LANGUAGE_SELECT","PREF_CONFIRM","PREF_READBACK","PREF_COLD_REOPEN","EXPORT_OPEN","EXPORT_CONFIRM_CANCEL","EXPORT_OPEN_AGAIN","PICKER_CANCEL","EXPORT_OPEN_FINAL","PICKER_LOCAL_SAVE","ZIP_VERIFIED","HISTORY_UNCHANGED")
+DIALOG_PHASES=(("CANCEL","TOUCH"),("CANCEL","RETURN"),("CANCEL","ABSENCE"),("CHOOSE_CANCEL","RESOLVER"),("CHOOSE_CANCEL","TOUCH"),("CHOOSE_CANCEL","PICKER"),("CHOOSE_CANCEL","BACK"),("CHOOSE_CANCEL","RETURN"),("CHOOSE_CANCEL","ABSENCE"),("CHOOSE_SAVE","RESOLVER"),("CHOOSE_SAVE","TOUCH"),("CHOOSE_SAVE","PICKER"),("CHOOSE_SAVE","TARGET"),("CHOOSE_SAVE","SAVE_TOUCH"),("CHOOSE_SAVE","RETURN"))
+def verify_export_dialog_phases(lines):
+    details=[x for x in lines if x.startswith("PRODUCT_UI_EXPORT_DIALOG:")]
+    expected=["PRODUCT_UI_EXPORT_DIALOG:"+a+":"+p+":"+state for a,p in DIALOG_PHASES for state in ("BEGIN","PASS")]
+    if details!=expected:raise ValueError("EXPORT_DIALOG_SCOPE")
+
+LOCAL_EXPORT_ISOLATION_STAGES=("before launch","after launch","after unconsented Start","before synthetic fixture","after local export","final cleanup")
+LOCAL_EXPORT_TOPOLOGY=frozenset({"GUEST_LOOPBACK_ONLY_HOST_BOUNDARY","GUEST_VIRTUAL_ROUTES_RETAINED","GUEST_TOPOLOGY_UNAVAILABLE"})
+LOCAL_EXPORT_RADIO=frozenset({"RADIO_OFF_VERIFIED","RADIO_UNAVAILABLE","RADIO_OTHER"})
+
+def local_export_isolation_receipts(lines):
+    rows=[x for x in lines if x.startswith("OFFLINE verified:")]
+    if len(rows)!=len(LOCAL_EXPORT_ISOLATION_STAGES):raise ValueError("ISOLATION_COUNT")
+    for row,stage in zip(rows,LOCAL_EXPORT_ISOLATION_STAGES):
+        prefix="OFFLINE verified: "+stage+" "
+        if not row.startswith(prefix):raise ValueError("ISOLATION_STAGE")
+        evidence=row[len(prefix):].split(" ")
+        if len(evidence)!=2 or evidence[0] not in LOCAL_EXPORT_TOPOLOGY or evidence[1] not in LOCAL_EXPORT_RADIO:raise ValueError("ISOLATION_EVIDENCE")
+    return LOCAL_EXPORT_ISOLATION_STAGES
+
+def local_export_only_receipts(raw):
+    if not isinstance(raw,str) or len(raw.encode())>MAX:raise ValueError("BOUNDED")
+    lines=raw.splitlines();stages=SETTINGS_EXPORT_STAGES[9:]
+    local_export_isolation_receipts(lines)
+    steps=[x for x in lines if x.startswith("PRODUCT_UI_LOCAL_EXPORT:")]
+    if steps!=["PRODUCT_UI_LOCAL_EXPORT:"+stage+":"+state for stage in stages for state in ("BEGIN","PASS")]:raise ValueError("EXPORT_ONLY_STAGES")
+    if [x for x in lines if x.startswith("PRODUCT_UI_SCOPE:")]!=["PRODUCT_UI_SCOPE:LOCAL_EXPORT_ONLY_PASS"]:raise ValueError("SCOPE")
+    if any(x.startswith(("PRODUCT_UI_FIELD:","PRODUCT_UI_SETTINGS:","PRODUCT_UI_SETTINGS_EXPORT:","PRODUCT_UI_POPUP_HOLD:")) for x in lines):raise ValueError("NO_SETTINGS_SCOPE")
+    if any(x.endswith(":HOLD") for x in lines if x.startswith("PRODUCT_UI_")):raise ValueError("HOLD")
+    for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","HISTORY_EMPTY","FIXTURE","HISTORY_DETAIL","FINAL","CLEANUP"):
+        if lines.count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1:raise ValueError("PREFLIGHT")
+    if any(x.startswith("PRODUCT_UI_STAGE:"+stage+":") for x in lines for stage in ("SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN")):raise ValueError("NO_SETTINGS_SCOPE")
+    verify_export_dialog_phases(lines)
+    return stages
+
 if __name__=='__main__':
     try:
         with Path(sys.argv[1]).open('rb') as f:data=f.read(MAX+1)
-        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2] not in ('--media-only','--local-preferences-only'):raise ValueError('MODE')
-        if len(sys.argv)==3 and sys.argv[2]=='--local-preferences-only':
+        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2] not in ('--media-only','--local-preferences-only','--local-export-only'):raise ValueError('MODE')
+        if len(sys.argv)==3 and sys.argv[2]=='--local-export-only':
+            local_export_only_receipts(data.decode('utf-8'));print('PRODUCT_UI_OBSERVED_RECEIPT:LOCAL_EXPORT_ONLY_PASS')
+        elif len(sys.argv)==3 and sys.argv[2]=='--local-preferences-only':
             preference_only_receipts(data.decode('utf-8'));print('PRODUCT_UI_OBSERVED_RECEIPT:LOCAL_PREFERENCES_ONLY_PASS')
         else:
             receipts(data.decode('utf-8'),media_only=len(sys.argv)==3)
