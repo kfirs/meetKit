@@ -6,13 +6,13 @@ description: "Deliberately record microphone audio, photos and notes into an app
 
 # Overview
 
-Actual product navigation organizes existing explicit-consent capture, previous local meetings and separate private server/agent settings; unavailable canonical owner and verified agent returns are explicitly labeled. Settings stores explicitly saved display-name and language preferences on device, separate from server setup; history action eligibility is unavailable without verified agent auth. Selected finished legacy history opens a dedicated details panel with 10-entry evidence pages, saved/missing/unverified media metadata, explicit refresh/back and unavailable transcript/return. No selected media bytes fetched before a deliberate evidence action; exact selected record and file metadata rechecked. A native Android foreground service captures segmented AAC audio. The meeting UI starts, pauses/resumes, finishes, adds a photo, quick note or highlight, and requires explicit participant consent. An approved upload destination is optional per session.
+Actual product navigation organizes existing explicit-consent capture, previous local meetings and separate private server/agent settings; unavailable canonical owner and verified agent returns are explicitly labeled. Settings stores explicitly saved display-name and language preferences on device, separate from server setup; an explicit bounded native choice dialog changes only the current draft until Save confirmation; history action eligibility is unavailable without verified agent auth. Selected finished legacy history opens a dedicated details panel with 10-entry evidence pages, saved/missing/unverified media metadata, explicit refresh/back and unavailable transcript/return. No selected media bytes fetched before a deliberate evidence action; exact selected record and file metadata rechecked. A native Android foreground service captures segmented AAC audio. The meeting UI starts, pauses/resumes, finishes, adds a photo, quick note or highlight, and requires explicit participant consent. An approved upload destination is optional per session.
 
 # Interfaces and data
 
 - MainActivity buttons and service commands update timestamped meeting state.
 - Private files and atomic JSON metadata include an open-segment journal before recorder output. Successful physical stop, drained own input callbacks, actual bounded AAC validation and hash atomically append the media and clear that journal. Interrupted/recovered media stays separate and local.
-- Full camera output requires a durable exact open-photo reservation and scoped content URI; no gallery scanning. Atomic finish reservation rejects any outstanding camera result, even across Activity instances. Actual microphone Pause and Finish are exact meeting/generation notification controls independent of pending camera/UI/store work; a stale Finish pauses without sealing. Explicit lost-photo recovery requires paused capture. Matching result or confirmed empty cancel clears the journal; lost/uncertain photo requires local-only resolution and cannot silently disappear from an automatic upload.
+- Full camera output requires a durable exact open-photo reservation and scoped content URI; no gallery scanning. Atomic finish reservation rejects any outstanding camera result, even across Activity instances. Actual microphone Pause and Finish are exact meeting/generation notification controls independent of pending camera/UI/store work; a stale Finish pauses without sealing. Explicit lost-photo recovery requires paused capture. The staged legacy camera-retention correction uses a durable request-specific private source, separate validated final snapshot and exact owner/generation checks. Taking a photo requires explicit local-only confirmation and disables that meeting’s automatic upload. Callback/cancel/recovery never proves an external descriptor closed: retained mutable camera sources are excluded from stable viewing/ZIP and counted separately when present; actual stock/late-writer camera qualification remains pending.
 - Server setup is saved separately; its token is encrypted with Android Keystore and not part of the meeting manifest.
 
 # Invariants
@@ -31,6 +31,8 @@ Actual product navigation organizes existing explicit-consent capture, previous 
 - `android/tests/LivingProductStateTest.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/ProductPreferences.java`
 - `android/tests/ProductPreferencesTest.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/PreferenceChoices.java`
+- `android/tests/PreferenceChoicesTest.java`
 - `android/tests/product_settings_smoke.py`
 - `android/tests/test_product_settings_smoke.py`
 - `android/PRODUCT_TEST_QUALIFICATION.md`

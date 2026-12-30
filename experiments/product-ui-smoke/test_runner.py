@@ -277,4 +277,19 @@ printf 'unexpected continuation'
         self.assertNotIn("schedule:",s)
         self.assertNotIn("upload-artifact",s)
 
+    def test_preference_only_exact_receipt(self):
+        from observed_receipt import preference_only_receipts,LOCAL_PREFERENCE_STAGES
+        rows=["PRODUCT_UI_LOCAL_PREFERENCES:"+stage+":"+state for stage in LOCAL_PREFERENCE_STAGES for state in ("BEGIN","PASS")]
+        rows += ["PRODUCT_UI_SCOPE:LOCAL_PREFERENCES_ONLY_PASS"]
+        rows += ["PRODUCT_UI_STAGE:"+name+":PASS" for name in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN","FINAL","CLEANUP")]
+        rows += ["PRODUCT_UI_FIELD:AGENT_NAME:"+step+":"+state for step in ("TAP","FOCUS","INPUT","READBACK","IME_DISMISS") for state in ("BEGIN","PASS")]
+        self.assertEqual(preference_only_receipts("\n".join(rows)),LOCAL_PREFERENCE_STAGES)
+        for bad in (rows[1:],rows+[rows[0]],rows+["PRODUCT_UI_STAGE:FIXTURE:PASS"],rows+["PRODUCT_UI_STAGE:SERVER_SAVE:PASS"],rows+["PRODUCT_UI_SCOPE:LOCAL_EXPORT_ONLY_PASS"],rows+["PRODUCT_UI_POPUP_HOLD:AGENT_SELECT:ROW_NOT_ACTIONABLE"]):
+            with self.assertRaises(ValueError):preference_only_receipts("\n".join(bad))
+    def test_legacy_implicit_settings_route_disabled(self):
+        text=(REPO/"android/tests/product_settings_smoke.py").read_text()
+        self.assertIn("Choose explicit supported synthetic scope; legacy implicit settings/server route is disabled",text)
+        self.assertIn("if args.local_preferences_only or args.settings_only:\n            local_preferences_only();return",text)
+        self.assertIn("observe_local_history(media_only=args.observe_media_only);return",text)
+        self.assertNotIn('type_text("Writer token (never displayed or sent except to this server)","synthetic-fixture-only")',text)
 if __name__=="__main__":unittest.main()

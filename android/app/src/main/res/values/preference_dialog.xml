@@ -1,0 +1,11 @@
+<resources>
+    <!-- Explicit Settings choice dialogs only, not global theme or OS permissions. -->
+    <style name="MeetMeKitPreferenceDialogTheme" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#FFA24E</item>
+        <item name="android:colorBackground">#252230</item>
+        <item name="android:textColorPrimary">#F8F1EA</item>
+        <item name="android:textColorSecondary">#D7CEDF</item>
+        <item name="android:colorControlHighlight">#33D5AEF5</item>
+    </style>
+</resources>

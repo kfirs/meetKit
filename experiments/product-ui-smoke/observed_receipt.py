@@ -45,10 +45,27 @@ def receipts(raw,*,media_only=False):
         if any(raw.splitlines().count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1 for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","HISTORY_EMPTY","FIXTURE","HISTORY_DETAIL","FINAL")):raise ValueError("PREFLIGHT_SCOPE")
     return tuple(rows)
 
+LOCAL_PREFERENCE_STAGES=("OPEN","NAME_ADD","AGENT_CANCEL_OPEN","AGENT_CANCEL","AGENT_CANCEL_READBACK","AGENT_OPEN","AGENT_SELECT","AGENT_DRAFT_READBACK","LANGUAGE_OPEN","LANGUAGE_SELECT","LANGUAGE_DRAFT_READBACK","DRAFT_NOT_SAVED","DRAFT_REOPEN","SAVE_OPEN","SAVE_CONFIRM","SAVED_READBACK","COLD_REOPEN")
+def preference_only_receipts(raw):
+    if not isinstance(raw,str) or len(raw.encode())>MAX:raise ValueError("BOUNDED")
+    lines=raw.splitlines();actual=[x for x in lines if x.startswith("PRODUCT_UI_LOCAL_PREFERENCES:")]
+    if actual!=["PRODUCT_UI_LOCAL_PREFERENCES:"+stage+":"+state for stage in LOCAL_PREFERENCE_STAGES for state in ("BEGIN","PASS")]:raise ValueError("PREFERENCE_STAGES")
+    if [x for x in lines if x.startswith("PRODUCT_UI_SCOPE:")]!=["PRODUCT_UI_SCOPE:LOCAL_PREFERENCES_ONLY_PASS"]:raise ValueError("SCOPE")
+    if any(x.endswith(":HOLD") or ":HOLD_" in x for x in lines if x.startswith("PRODUCT_UI_")):raise ValueError("HOLD")
+    for stage in ("PREFLIGHT","LAUNCH","INITIAL_CAPTURE","UNCONSENTED_START","SETTINGS_AGENT","SETTINGS_LANGUAGE","PREFERENCE_SAVE","REOPEN","FINAL","CLEANUP"):
+        if lines.count("PRODUCT_UI_STAGE:"+stage+":PASS")!=1:raise ValueError("PRECONDITION")
+    if any(x.startswith(("PRODUCT_UI_STAGE:HISTORY_EMPTY:","PRODUCT_UI_STAGE:FIXTURE:","PRODUCT_UI_STAGE:HISTORY_DETAIL:","PRODUCT_UI_STAGE:SERVER_ORIGIN:","PRODUCT_UI_STAGE:SERVER_TOKEN:","PRODUCT_UI_STAGE:SERVER_SAVE:","PRODUCT_UI_SETTINGS:","PRODUCT_UI_POPUP_HOLD:","PRODUCT_UI_MEDIA_","PRODUCT_UI_LOCAL_EXPORT:","PRODUCT_UI_SETTINGS_EXPORT:")) for x in lines):raise ValueError("WRONG_SCOPE")
+    fields=[x for x in lines if x.startswith("PRODUCT_UI_FIELD:")]
+    if fields!=["PRODUCT_UI_FIELD:AGENT_NAME:"+step+":"+state for step in ("TAP","FOCUS","INPUT","READBACK","IME_DISMISS") for state in ("BEGIN","PASS")]:raise ValueError("FIELD_SCOPE")
+    return LOCAL_PREFERENCE_STAGES
+
 if __name__=='__main__':
     try:
         with Path(sys.argv[1]).open('rb') as f:data=f.read(MAX+1)
-        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2]!='--media-only':raise ValueError('MODE')
-        receipts(data.decode('utf-8'),media_only=len(sys.argv)==3)
-        print('PRODUCT_UI_OBSERVED_RECEIPT:'+('MEDIA_ONLY_PASS' if len(sys.argv)==3 else 'PASS'))
+        if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2] not in ('--media-only','--local-preferences-only'):raise ValueError('MODE')
+        if len(sys.argv)==3 and sys.argv[2]=='--local-preferences-only':
+            preference_only_receipts(data.decode('utf-8'));print('PRODUCT_UI_OBSERVED_RECEIPT:LOCAL_PREFERENCES_ONLY_PASS')
+        else:
+            receipts(data.decode('utf-8'),media_only=len(sys.argv)==3)
+            print('PRODUCT_UI_OBSERVED_RECEIPT:'+('MEDIA_ONLY_PASS' if len(sys.argv)==3 else 'PASS'))
     except (ValueError,OSError,UnicodeError,TypeError,KeyError):raise SystemExit(1)
