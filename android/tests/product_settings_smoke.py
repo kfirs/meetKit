@@ -127,6 +127,35 @@ def readback_fixture(serial,role,name,data,digest,runner=subprocess.run):
     received=media_adb(serial,"shell","-T","run-as",PACKAGE,"head","-c",str(len(data)+1),target,runner=runner)
     transfer_need(received==data,"BYTE_MISMATCH")
 
+def visual_fixture_target(folder,name,data):
+    # Exact synthetic scope only, no caller-supplied directory or filename.
+    transfer_need(folder=="files/meetings/"+FIXTURE_ID and name in {"9f564a10-46bc-4cde-8ce1-004aa0000013.jpg","meeting.json"} and type(data) is bytes and 0<len(data)<16384,"PATH_SCOPE")
+    return folder+"/"+name
+
+def visual_fixture_write(serial,folder,name,data,scope,runner=subprocess.run):
+    target=visual_fixture_target(folder,name,data)
+    scope()
+    for check in (("!","-e",target),("!","-L",target)):
+        transfer_need(media_adb(serial,"shell","-T","run-as",PACKAGE,"test",*check,runner=runner)==b"","PATH_SCOPE")
+    out=media_adb(serial,"shell","-T",f"run-as {PACKAGE} sh -c 'umask 077; set -C; cat > {target}'",data=data,runner=runner)
+    transfer_need(out==b"","WRITE_RECEIPT")
+    scope()
+
+def visual_fixture_read(serial,folder,name,data,scope,runner=subprocess.run,sleep=time.sleep):
+    from product_visual_evidence import exact_fixture_read
+    target=visual_fixture_target(folder,name,data)
+    def checked_scope():
+        scope()
+        for check in (("-f",target),("!","-L",target)):
+            transfer_need(media_adb(serial,"shell","-T","run-as",PACKAGE,"test",*check,runner=runner)==b"","PATH_SCOPE")
+        size=media_adb(serial,"shell","-T","run-as",PACKAGE,"stat","-c","%s",target,runner=runner).strip()
+        transfer_need(re.fullmatch(rb"[0-9]{1,5}",size) is not None and int(size)==len(data),"SIZE_MISMATCH")
+        checksum=media_adb(serial,"shell","-T","run-as",PACKAGE,"sha256sum",target,runner=runner).strip()
+        transfer_need(re.fullmatch(rb"([0-9a-f]{64}) +"+re.escape(target.encode()),checksum) is not None and checksum.split()[0].decode()==hashlib.sha256(data).hexdigest(),"HASH_MISMATCH")
+    # Only an error-free remote shell_v2 read with exact surrounding
+    # size/hash/regular-file receipts may qualify as a strict prefix.
+    return exact_fixture_read(data,lambda:media_adb(serial,"shell","-T","run-as",PACKAGE,"head","-c",str(len(data)+1),target,runner=runner),checked_scope,sleep=sleep)
+
 def last_number(output, label):
     values = re.findall(rf"{label}:\s*(\d+)", output)
     if not values:
@@ -964,13 +993,16 @@ def main():
     scope.add_argument("--local-preferences-only",action="store_true",help="Explicit local preferences only; no export or server setup")
     scope.add_argument("--settings-only",action="store_true",help="Compatibility alias for explicit local-preferences-only; no server setup")
     scope.add_argument("--observe-history",action="store_true",help="Independent actual visual local-history journey; no server setup")
+    scope.add_argument("--observe-visual-only",action="store_true",help="Five synthetic native app screenshots; no recording or preferences writes")
+    parser.add_argument("--visual-output",type=Path)
     scope.add_argument("--observe-media-only",action="store_true",help="Independent actual local-media journey; notes history not re-exercised")
     scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
-    require(args.local_preferences_only or args.settings_only or args.observe_history or args.observe_media_only or args.insets_diagnostic_only,"Choose explicit supported synthetic scope; legacy implicit settings/server route is disabled")
+    require(args.local_preferences_only or args.settings_only or args.observe_history or args.observe_media_only or args.insets_diagnostic_only or args.observe_visual_only,"Choose explicit supported synthetic scope; legacy implicit settings/server route is disabled")
     require(not (args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
     require(not (args.local_preferences_only or args.settings_only) or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact preference-only scope")
+    require(args.observe_visual_only==(args.visual_output is not None) and (not args.observe_visual_only or (args.profile=="phone" and args.synthetic_media_fixture is None)),"Exact visual-only scope")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -1017,7 +1049,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history or args.observe_media_only or args.local_preferences_only or args.settings_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.observe_media_only or args.local_preferences_only or args.settings_only or args.insets_diagnostic_only or args.observe_visual_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1153,6 +1185,173 @@ def main():
                 if read_ime()[0]!='HIDDEN':raise FieldHold('IME_NOT_HIDDEN')
             elif state!='HIDDEN':raise FieldHold('IME_UNKNOWN')
             if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
+
+    def observe_visual_only():
+        from product_visual_evidence import VisualEvidence,VisualHold,exact_fixture_read
+        from product_usability_observer import app_semantic_node,box,source_safe,inside,observed_touch,Hold
+        from dataclasses import asdict
+        def visual_reason(exc):
+            if isinstance(exc,VisualHold):
+                code=str(exc)
+                return code if code in {"VISUAL_EVIDENCE_HOLD","PNG_HEADER_OR_BOUND","PNG_DIMENSIONS","PNG_INCOMPLETE","OUTPUT_PATH","OUTPUT_EXISTS","STAGE_ORDER","WINDOW_BEFORE","CHECKPOINT_BEFORE","WINDOW_AFTER","CHECKPOINT_AFTER","IMAGE_READBACK","RECEIPT_INCOMPLETE","FIXTURE_PAYLOAD_BOUND","FIXTURE_READ_COMMAND","FIXTURE_READ_BOUND","FIXTURE_BYTES_MISMATCH","FIXTURE_PREFIX_SHORT","FIXTURE_SCOPE"} else "VISUAL_EVIDENCE_HOLD"
+            if isinstance(exc,Hold):return "OBSERVED_TOUCH"
+            if isinstance(exc,subprocess.TimeoutExpired):return "TIMEOUT"
+            if isinstance(exc,subprocess.CalledProcessError):return "COMMAND"
+            if isinstance(exc,OSError):return "IO"
+            if isinstance(exc,ET.ParseError):return "XML_PARSE"
+            return "PREDICATE"
+        from contextlib import contextmanager
+        @contextmanager
+        def visual_phase(name):
+            print("PRODUCT_UI_VISUAL_PHASE:"+name+":BEGIN",flush=True)
+            try:yield
+            except Exception as exc:
+                print("PRODUCT_UI_VISUAL_PHASE_HOLD:"+name+":"+visual_reason(exc),flush=True);raise
+            else:print("PRODUCT_UI_VISUAL_PHASE:"+name+":PASS",flush=True)
+        with visual_phase("INIT_PROFILE"):
+            require((width,height,dpi,font,rtl)==(720,1280,320,1.0,False),"Exact 360dp portrait visual profile")
+        with visual_phase("INIT_OUTPUT"):
+            evidence=VisualEvidence(args.visual_output,width,height)
+        def own():return settings_window_evidence(sh("dumpsys","window"))==OWN_SETTINGS_WINDOW
+        def tree():
+            require(own(),"Visual own window");t=raw_tree();require(own(),"Visual own window changed");require(not any(n.get("package","").endswith("permissioncontroller") for n in t.iter("node")),"Visual permission overlay");return t
+        def boundary():
+            offline("visual screenshot",emit=False);require(permissions()==initial,"Permission state changed")
+            require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Capture service unexpectedly running")
+            source_safe(sh("dumpsys","window","displays"),width,height)
+        def shot():return subprocess.check_output(["adb","-s",args.serial,"exec-out","screencap","-p"],stderr=subprocess.PIPE,timeout=5)
+        def node(t,rid,label,desc=False,action=False):return app_semantic_node(t,rid,label,description=desc,action=action)
+        def seen(t,rid,label,desc=False):return node(t,rid,label,desc) is not None
+        def capture(stage,checkpoint,screenshot=shot):
+            with visual_phase({"idle-capture":"IDLE","history-list":"LIST_IMAGE","history-detail":"DETAIL_IMAGE","settings":"SETTINGS_IMAGE","saved-photo":"PHOTO_IMAGE"}[stage]):
+                evidence.take(stage,boundary=boundary,own_window=own,checkpoint=lambda:checkpoint(tree()),screenshot=screenshot)
+            print("PRODUCT_UI_VISUAL:"+stage+":PASS",flush=True)
+        def transition(stage,rid,label,post,desc=False):
+            with visual_phase(stage+"_REVEAL"):reveal(label,action=True)
+            def target(t):
+                n=node(t,rid,label,desc,True);return (box(n.get('bounds','')),(rid,label)) if n is not None else None
+            with visual_phase(stage+"_TOUCH"):
+                obtained=observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:sh("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:sh("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary)
+            print("PRODUCT_UI_OBSERVATION:"+json.dumps(asdict(obtained),separators=(',',':')),flush=True)
+            print("PRODUCT_UI_VISUAL_TOUCH:"+stage+":PASS",flush=True)
+        def above_nav(t,n,min_dp=1):
+            # Geometry qualification is distinct from the privacy-checked
+            # screenshot evidence. Preserve failing screenshots for visual review.
+            if n is None:return False
+            rect=box(n.get('bounds',''));nav=node(t,"nav_capture","Capture")
+            if nav is None:return False
+            nav_bounds=box(nav.get('bounds',''));safe=source_safe(sh("dumpsys","window","displays"),width,height)
+            return rect is not None and nav_bounds is not None and inside(rect,safe) and rect[3]<=nav_bounds[1] and (rect[3]-rect[1])>=min_dp*dpi/160 and (rect[2]-rect[0])>=min_dp*dpi/160
+        def comfort(stage,check):
+            # No gesture or scrolling for a claimed first-viewport pass.
+            # Any missed target is a visual ergonomics HOLD, not proof of success.
+            passed=False
+            for attempt in range(3):
+                try:passed=bool(check(tree()))
+                except Exception:passed=False
+                if passed:break
+                if attempt<2:time.sleep(.4)
+            print("PRODUCT_UI_ERGONOMICS:"+stage+(":PASS" if passed else ":HOLD"),flush=True)
+        # Capture only after the existing denied-consent Start and microphone-off checks.
+        with visual_phase("IDLE_REVEAL"):
+            # Existing denied-consent checks may have scrolled; re-enter the
+            # app-owned, already visible Capture tab; no test search/scroll.
+            t=tree();n=node(t,"nav_capture","Capture",action=True);safe=source_safe(sh("dumpsys","window","displays"),width,height);rect=box(n.get('bounds','')) if n is not None else None
+            require(rect is not None and inside(rect,safe) and rect[3]-rect[1]>=48*dpi/160 and rect[2]-rect[0]>=48*dpi/160,"Exact visible Capture tab")
+            sh("input","tap",str((rect[0]+rect[2])//2),str((rect[1]+rect[3])//2));time.sleep(.4)
+        def idle(t):
+            rows=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('resource-id')==PACKAGE+':id/capture_status' and n.get('visible-to-user')!='false']
+            return len(rows)==1 and rows[0].get('text','')=="Ready · no meeting recording" and seen(t,"nav_meetings","Meetings") and seen(t,"capture_privacy_badge","Local only")
+        def idle_comfort(t):
+            toggle=node(t,"capture_upload_options","Upload options",action=True)
+            hidden=not any(n.get('resource-id')==PACKAGE+':id/capture_upload_consent' and n.get('visible-to-user')!='false' for n in t.iter('node'))
+            return above_nav(t,node(t,"capture_start","Start meeting",action=True),48) and above_nav(t,node(t,"capture_consent","Everyone agrees to recording and photos",action=True),48) and toggle is not None and toggle.get('content-desc')=="Upload options, collapsed" and above_nav(t,toggle,48) and hidden
+        def nav_comfort(t):
+            safe=source_safe(sh("dumpsys","window","displays"),width,height)
+            rows=[]
+            for rid,label in (("nav_capture","Capture"),("nav_meetings","Meetings"),("nav_settings","Settings")):
+                n=node(t,rid,label,action=True)
+                if n is None:return False
+                b=box(n.get("bounds",""))
+                if not inside(b,safe) or min(b[2]-b[0],b[3]-b[1])*160<48*dpi:return False
+                rows.append(b)
+            return rows[0][2]<=rows[1][0] and rows[1][2]<=rows[2][0]
+        comfort("NAV_IDLE",nav_comfort)
+        comfort("IDLE_PRIMARY",idle_comfort)
+        capture("idle-capture",idle)
+        advance("HISTORY_EMPTY")
+        transition("MEETINGS","nav_meetings","Meetings",lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list."))
+        advance("FIXTURE");offline("before synthetic fixture")
+        with visual_phase("FIXTURE_WRITE"):
+            from local_media_fixture import synthetic_photo,media_item,photo_orientation_oracle
+            import tempfile
+            folder="files/meetings/"+FIXTURE_ID
+            photo_id="9f564a10-46bc-4cde-8ce1-004aa0000013"
+            photo_name=photo_id+".jpg";photo_stamp="2026-12-29T10:00:00Z"
+            with tempfile.TemporaryDirectory(prefix="meetmekit-synthetic-photo-") as tmp:
+                p=Path(tmp)/photo_name;synthetic_photo(p,6);photo_bytes=p.read_bytes()
+                m=fixture();m["items"].insert(1,media_item(p,"photo",photo_id,photo_stamp))
+            payload=json.dumps(m).encode();require(0<len(payload)<16384 and 0<len(photo_bytes)<16384,"Fixture bound")
+            shell_v2_required(args.serial)
+            require(media_adb(args.serial,"shell","-T","run-as",PACKAGE,"mkdir",folder)==b"","New exact fixture directory")
+            def fixture_folder_scope():
+                boundary();require(own(),"Exact fixture owner window")
+                for check in (("-d",folder),("!","-L",folder)):
+                    require(media_adb(args.serial,"shell","-T","run-as",PACKAGE,"test",*check)==b"","Exact fixture directory")
+            for name,data in ((photo_name,photo_bytes),("meeting.json",payload)):
+                visual_fixture_write(args.serial,folder,name,data,fixture_folder_scope)
+        with visual_phase("FIXTURE_READ"):
+            def exact_original(name,data):
+                return visual_fixture_read(args.serial,folder,name,data,fixture_folder_scope)
+            print("PRODUCT_UI_FIXTURE_READ:"+exact_original(photo_name,photo_bytes),flush=True)
+            print("PRODUCT_UI_FIXTURE_READ:"+exact_original("meeting.json",payload),flush=True)
+        with visual_phase("LIST_REFRESH"):
+            t=tree();n=node(t,"history_refresh","Refresh local meetings",action=True);require(above_nav(t,n,48),"Visible empty-list Refresh")
+            rect=box(n.get('bounds',''));sh("input","tap",str((rect[0]+rect[2])//2),str((rect[1]+rect[3])//2))
+        description="Open meeting: Synthetic prior meeting"
+        comfort("HISTORY_SINGLE_PAGE",lambda t:above_nav(t,node(t,"history_row",description,True,True),48) and not any(n.get('resource-id') in {PACKAGE+':id/history_prev',PACKAGE+':id/history_next'} and n.get('visible-to-user')!='false' for n in t.iter('node')))
+        # Reveal only AFTER an independently recorded first-viewport result.
+        with visual_phase("LIST_REVEAL"):reveal(description,action=True)
+        capture("history-list",lambda t:seen(t,"history_row",description,True) and not seen(t,"history_selected_heading","Synthetic prior meeting"))
+        advance("HISTORY_DETAIL")
+        transition("OPEN","history_row",description,lambda t:seen(t,"history_selected_heading","Synthetic prior meeting"),True)
+        zone=fixture_locale_and_timezone(sh("am","get-config"),sh("getprop","persist.sys.locale"),sh("getprop","persist.sys.timezone"))
+        def first_note(t):
+            matches=[n for n in t.iter('node') if n.get('package')==PACKAGE and n.get('visible-to-user')!='false' and " ".join(n.get('text','').split())==" ".join(fixture_note_label(1,zone).split())]
+            return len(matches)==1 and above_nav(t,matches[0],28)
+        comfort("DETAIL_FIRST_EVIDENCE",first_note)
+        comfort("DETAIL_ACTIONS",lambda t:above_nav(t,node(t,"history_back","Back to previous meetings",action=True),48) and above_nav(t,node(t,"history_export","Export local ZIP",action=True),48))
+        # All first-viewport checks precede any reveal, scroll or screenshot checkpoint.
+        row_desc="View local photo, Saved local photo, "+photo_stamp
+        comfort("DETAIL_PHOTO_FIRST_VIEW",lambda t:above_nav(t,node(t,"photo_view",row_desc,True,True),48))
+        with visual_phase("DETAIL_REVEAL"):reveal("Synthetic prior meeting")
+        capture("history-detail",lambda t:seen(t,"history_selected_heading","Synthetic prior meeting") and not seen(t,"history_row",description,True))
+        # Selected synthetic saved image only; no camera intent or permission.
+        transition("PHOTO6_OPEN","photo_view",row_desc,lambda t:seen(t,"photo_image","Saved local photo",True),True)
+        def photo_checkpoint(t):
+            n=node(t,"photo_image","Saved local photo",True)
+            if n is None:return False
+            bounds=box(n.get("bounds",""));safe=source_safe(sh("dumpsys","window","displays"),width,height)
+            return inside(bounds,safe) and photo_close_evidence(t,width,height,dpi,safe)=="READY"
+        def photo_shot():
+            t=tree();require(photo_checkpoint(t),"Exact photo viewport")
+            n=node(t,"photo_image","Saved local photo",True)
+            png=shot();require(photo_orientation_oracle(png,box(n.get("bounds","")),6),"Exact synthetic image")
+            require(own(),"Photo window changed")
+            return png
+        capture("saved-photo",photo_checkpoint,photo_shot)
+        transition("PHOTO6_CLOSE","photo_close","Close",lambda t:photo_return_evidence(t,row_desc,"Synthetic prior meeting",width,height) in {"ROW_VISIBLE","HEADER_BACK_VISIBLE"})
+        with visual_phase("ORIGINALS_READ"):
+            exact_original(photo_name,photo_bytes);exact_original("meeting.json",payload)
+        advance("SETTINGS_AGENT")
+        transition("SETTINGS","nav_settings","Settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        comfort("SETTINGS_ADD",lambda t:above_nav(t,node(t,"settings_agent_add","Add named agent",action=True),48) and above_nav(t,node(t,"settings_agent_name","Add agent display name",True),48))
+        comfort("SETTINGS_SAVE",lambda t:above_nav(t,node(t,"settings_save_preferences","Save agent and language preferences",action=True),48))
+        capture("settings",lambda t:seen(t,"settings_agent_name","Add agent display name",True))
+        advance("FINAL");offline("after visual screenshots");boundary()
+        with visual_phase("FINAL_RECEIPT"):receipts=evidence.finish()
+        for r in receipts:print("PRODUCT_UI_VISUAL_IMAGE:"+r['stage']+":"+str(r['width'])+":"+str(r['height'])+":"+r['sha256'],flush=True)
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS",flush=True)
 
     def observe_local_history(media_only=False):
         from dataclasses import asdict
@@ -1467,6 +1666,8 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
+        if args.observe_visual_only:
+            upload_options(False);observe_visual_only();return
         if args.local_preferences_only or args.settings_only:
             local_preferences_only();return
         if args.observe_history or args.observe_media_only:
