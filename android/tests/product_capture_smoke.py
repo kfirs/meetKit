@@ -557,6 +557,115 @@ def wait_permission_evidence(read,sleep=time.sleep,*,expect_denied=False):
         if attempt+1<PERMISSION_READ_ATTEMPTS:sleep(.5)
     raise Hold(last)
 
+# Fresh installation only: existing eight reads remain unchanged for all
+# later live permission checks. Missing evidence never implies denial.
+FRESH_PERMISSION_READ_ATTEMPTS=16
+FRESH_PERMISSION_DEADLINE=28.0
+FRESH_PERMISSION_DIAGNOSTICS=frozenset({"EXPLICIT_FIRST","EXPLICIT_AFTER_RETRY","HOLD_EMPTY","HOLD_REQUESTED_ONLY","HOLD_PACKAGE_NO_STATE","HOLD_PARTIAL","HOLD_NO_STATE","HOLD_READ_UNAVAILABLE"})
+def fresh_permission_gap(raw,code):
+    if code in {"PERMISSION_RECORD_MISSING","PERMISSION_NOTIFY_MISSING"}:return "HOLD_PARTIAL"
+    if not raw.strip():return "HOLD_EMPTY"
+    names={line.strip() for line in raw.splitlines()}
+    if {RECORD,NOTIFY}<=names:return "HOLD_REQUESTED_ONLY"
+    if re.search(r"(?m)^\s*Package \["+re.escape(PACKAGE)+r"\]",raw):return "HOLD_PACKAGE_NO_STATE"
+    return "HOLD_NO_STATE"
+
+def exact_fresh_package_identity(path_receipt,hash_receipt,expected_sha):
+    need_path=path_receipt.strip().splitlines()
+    require(len(need_path)==1 and re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk",need_path[0]),"FRESH_PACKAGE_PATH")
+    path=need_path[0].removeprefix("package:")
+    require(SHA_RE.fullmatch(expected_sha) and re.fullmatch(re.escape(expected_sha)+r"[ \t]+"+re.escape(path),hash_receipt(path).strip()),"FRESH_PACKAGE_HASH")
+    return path
+
+def fresh_user0_denied(raw):
+    """Explicit runtime grant lines only from the sole exact package's User 0.
+    Requested names/absent runtime entries never imply denial. Scope contradictions
+    fail immediately, even if both booleans elsewhere appear denied."""
+    require(isinstance(raw,str) and len(raw)<=262144,"PERMISSION_EVIDENCE_FORMAT")
+    lines=raw.splitlines()
+    def indent(line):
+        expanded=line.expandtabs(8);return len(expanded)-len(expanded.lstrip(" "))
+    def end(index):
+        level=indent(lines[index])
+        for i in range(index+1,len(lines)):
+            if lines[i].strip() and indent(lines[i])<=level:return i
+        return len(lines)
+    target=re.compile(r"^[ \t]*(?:"+re.escape(RECORD)+"|"+re.escape(NOTIFY)+r")[ \t]*:")
+    state_lines=[i for i,line in enumerate(lines) if target.match(line)]
+    for line in lines:
+        for key,field in ((RECORD,"RECORD"),(NOTIFY,"NOTIFY")):
+            if re.match(r"^[ \t]*"+re.escape(key)+r"(?:[ \t]+\S|[ \t]*:)",line) and not target.match(line):
+                raise Hold("PERMISSION_"+field+"_INVALID")
+    package_headers=[i for i,line in enumerate(lines) if re.match(r"^[ \t]*Package[ \t]+\[",line)]
+    users=[i for i,line in enumerate(lines) if re.match(r"^[ \t]*User[ \t]+[0-9]+[ \t]*:",line)]
+    runtime=[i for i,line in enumerate(lines) if re.fullmatch(r"[ \t]*runtime permissions:[ \t]*",line)]
+    require(len(users)<=1 and all(re.match(r"^[ \t]*User[ \t]+0[ \t]*:",lines[i]) is not None for i in users),"FRESH_PERMISSION_USER_SCOPE")
+    require(len(runtime)<=1,"FRESH_PERMISSION_RUNTIME_SCOPE")
+    if not package_headers:
+        require(not state_lines and not users and not runtime,"FRESH_PERMISSION_PACKAGE_SCOPE")
+        raise Hold("FRESH_PERMISSION_SCOPE_MISSING")
+    require(len(package_headers)==1,"FRESH_PERMISSION_PACKAGE_SCOPE")
+    package=package_headers[0]
+    require(re.fullmatch(r"[ \t]*Package[ \t]+\["+re.escape(PACKAGE)+r"\][ \t]*\([0-9a-fA-F]+\):[ \t]*",lines[package]) is not None,"FRESH_PERMISSION_PACKAGE_SCOPE")
+    package_sections=[i for i,line in enumerate(lines) if line.strip()=="Packages:"]
+    require(len(package_sections)==1 and package_sections[0]<package<end(package_sections[0]),"FRESH_PERMISSION_PACKAGE_SCOPE")
+    package_end=end(package)
+    if not users:
+        require(not state_lines and not runtime,"FRESH_PERMISSION_USER_SCOPE")
+        raise Hold("FRESH_PERMISSION_SCOPE_MISSING")
+    require(len(users)==1 and package<users[0]<package_end,"FRESH_PERMISSION_USER_SCOPE")
+    user=users[0]
+    require(re.match(r"^[ \t]*User[ \t]+0[ \t]*:",lines[user]) is not None,"FRESH_PERMISSION_USER_SCOPE")
+    require(re.findall(r"(?:^|[ \t])installed=(true|false)(?=[ \t]|$)",lines[user])==["true"],"FRESH_PERMISSION_USER_SCOPE")
+    user_end=min(end(user),package_end)
+    if not runtime:
+        require(not state_lines,"FRESH_PERMISSION_RUNTIME_SCOPE")
+        raise Hold("FRESH_PERMISSION_SCOPE_MISSING")
+    require(len(runtime)==1 and user<runtime[0]<user_end,"FRESH_PERMISSION_RUNTIME_SCOPE")
+    start=runtime[0];stop=min(end(start),user_end)
+    require(all(start<i<stop for i in state_lines),"FRESH_PERMISSION_RUNTIME_SCOPE")
+    scoped=[lines[i] for i in state_lines]
+    for key in (RECORD,NOTIFY):
+        require(sum(re.match(r"^[ \t]*"+re.escape(key)+r"[ \t]*:",x) is not None for x in scoped)<=1,"FRESH_PERMISSION_DUPLICATE")
+    return permissions("\n".join(scoped),expect_denied=True)
+
+def wait_fresh_permission_evidence(read,read_path,exact_identity,emit_diagnostic,sleep=time.sleep,clock=time.monotonic):
+    """One explicit scoped snapshot, exact same installed identity, bounded
+    wall time incl. commands. Callback timeout is capped at the remaining budget.
+    Missing evidence never implies denial and later checks are unchanged."""
+    deadline=clock()+FRESH_PERMISSION_DEADLINE
+    def remaining():
+        budget=deadline-clock()
+        require(budget>0,"FRESH_PERMISSION_TIMEOUT")
+        return budget
+    expected=exact_identity(remaining())
+    last="PERMISSION_READ_UNAVAILABLE";diagnostic="HOLD_READ_UNAVAILABLE"
+    for attempt in range(FRESH_PERMISSION_READ_ATTEMPTS):
+        if clock()>=deadline:break
+        require(read_path(remaining())==expected,"FRESH_PACKAGE_CHANGED")
+        raw=""
+        try:
+            raw=read(remaining());result=fresh_user0_denied(raw)
+        except Hold as exc:
+            code=str(exc)
+            if code=="COMMAND_HOLD":last="PERMISSION_READ_UNAVAILABLE";diagnostic="HOLD_READ_UNAVAILABLE"
+            elif code in PERMISSION_MISSING_CODES or code=="FRESH_PERMISSION_SCOPE_MISSING":last=code;diagnostic=fresh_permission_gap(raw,code)
+            else:raise
+        else:
+            require(read_path(remaining())==expected and exact_identity(remaining())==expected,"FRESH_PACKAGE_CHANGED")
+            require(clock()<deadline,"FRESH_PERMISSION_TIMEOUT")
+            require(result=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
+            emit_diagnostic("EXPLICIT_FIRST" if attempt==0 else "EXPLICIT_AFTER_RETRY")
+            return result
+        if clock()>=deadline:break
+        require(read_path(remaining())==expected,"FRESH_PACKAGE_CHANGED")
+        if attempt+1<FRESH_PERMISSION_READ_ATTEMPTS and clock()<deadline:sleep(min(.75,deadline-clock()))
+    # No positive result at deadline. Final identity only if budget remains;
+    # failure/timeout cannot authorize launch.
+    if clock()<deadline:require(exact_identity(remaining())==expected,"FRESH_PACKAGE_CHANGED")
+    emit_diagnostic(diagnostic);raise Hold(last)
+
+
 def notification_present(raw):
     # Exact package/id key, no content or notification strings logged.
     keys=[line.strip().split("|") for line in raw.splitlines() if line.strip()]
@@ -814,6 +923,24 @@ def main():
         except ET.ParseError:raise Hold("UI_DUMP_INVALID")
     def focus():return focus_package(sh("dumpsys","window",timeout=5))
     def perm(expect_denied=False):return wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)
+    def fresh_permission():
+        # Install helper already verified bytes. Re-prove exact installed base for
+        # Android user 0 on this fresh guest across bounded permission settling.
+        def path_receipt(budget):return sh("pm","path","--user","0",PACKAGE,timeout=min(4,budget)).strip()
+        def path(budget):
+            lines=path_receipt(budget).splitlines()
+            require(len(lines)==1 and re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk",lines[0]),"FRESH_PACKAGE_PATH")
+            return lines[0].removeprefix("package:")
+        def identity(budget):
+            deadline=time.monotonic()+budget
+            def hashing(file):
+                remaining=deadline-time.monotonic();require(remaining>0,"FRESH_PERMISSION_TIMEOUT")
+                return sh("sha256sum",file,timeout=min(10,remaining))
+            return exact_fresh_package_identity(path_receipt(budget),hashing,a.sha256)
+        def diag(code):
+            require(code in FRESH_PERMISSION_DIAGNOSTICS,"FRESH_PERMISSION_DIAGNOSTIC")
+            print("PRODUCT_CAPTURE_FRESH_PERMISSION:"+code,flush=True)
+        return wait_fresh_permission_evidence(lambda budget:sh("dumpsys","package",PACKAGE,timeout=min(4,budget)),path,identity,diag)
     def op():return appops(sh("cmd","appops","get",PACKAGE,"RECORD_AUDIO",timeout=5))
     def notice(expected):require(notification_present(sh("cmd","notification","list",timeout=5)) is expected,"NOTIFICATION_UNCONFIRMED")
     def assert_op(expected):
@@ -1183,7 +1310,7 @@ def main():
             animation=Evidence(a.animation_folder,expected_size=384)
         stage_begin("INSTALL")
         install_capture_apk(a.serial,a.apk);installed=True
-        require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
+        require(fresh_permission()=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
         require(re.fullmatch(r"[0-9]+",sh("run-as",PACKAGE,"id","-u").strip()) is not None,"DEBUG_ONLY")
         require("files" not in sh("run-as",PACKAGE,"ls","-1",".").splitlines(),"FRESH_DATA")
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity",timeout=20)

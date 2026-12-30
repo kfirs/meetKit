@@ -167,7 +167,65 @@ class ProductCaptureHostTests(unittest.TestCase):
   self.assertEqual(execute(["",denied],True),({RECORD:False,NOTIFY:False},2,[.5]))
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
   self.assertIn('wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)',source)
-  self.assertIn('require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")',source)
+  self.assertIn('require(fresh_permission()=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")',source)
+ def test_fresh_permission_retry_exact_package_identity_and_no_grant_inference(self):
+  from product_capture_smoke import wait_fresh_permission_evidence,exact_fresh_package_identity,fresh_user0_denied,FRESH_PERMISSION_READ_ATTEMPTS,FRESH_PERMISSION_DEADLINE
+  path="/data/app/~~x/com.inpersonmeetkit.app-y/base.apk";digest="a"*64
+  self.assertEqual(exact_fresh_package_identity("package:"+path,lambda p:digest+"  "+p,digest),path)
+  for bad in ("", "package:/other/base.apk","package:"+path+"\npackage:"+path):
+   with self.assertRaisesRegex(Hold,"FRESH_PACKAGE_PATH"):exact_fresh_package_identity(bad,lambda p:digest+"  "+p,digest)
+  with self.assertRaisesRegex(Hold,"FRESH_PACKAGE_HASH"):exact_fresh_package_identity("package:"+path,lambda p:"b"*64+"  "+p,digest)
+  def scoped(states=None,pkg=PACKAGE,user=0,installed="true"):
+   head="Packages:\n  Package ["+pkg+"] (abc012):\n    userId=10123\n    requested permissions:\n      "+RECORD+"\n      "+NOTIFY+"\n    User "+str(user)+": ceDataInode=1 installed="+installed+" hidden=false"
+   return head if states is None else head+"\n      runtime permissions:\n"+"\n".join("        "+x for x in states)
+  both=[RECORD+": granted=false, flags=[ USER_SENSITIVE_WHEN_DENIED ]",NOTIFY+": granted=false, flags=[ ]"]
+  denied=scoped(both);requested=scoped()
+  self.assertEqual(fresh_user0_denied(denied),{RECORD:False,NOTIFY:False})
+  def trial(sequence,*,path_value=path,elapsed=0,identity_delay=0):
+   iterator=iter(sequence);events=[];clock=[0.];budgets=[]
+   def read(budget):
+    budgets.append(budget);x=next(iterator);events.append("read");clock[0]+=min(elapsed,budget)
+    if elapsed>=budget:raise Hold("COMMAND_HOLD")
+    if isinstance(x,Exception):raise x
+    return x
+   def path_check(budget):budgets.append(budget);events.append("path");return path_value
+   def identity(budget):budgets.append(budget);events.append("hash");clock[0]+=min(identity_delay,budget);return path
+   def sleep(sec):events.append("wait");clock[0]+=sec
+   try:result=wait_fresh_permission_evidence(read,path_check,identity,events.append,sleep,lambda:clock[0])
+   except Hold as e:result=str(e)
+   self.assertTrue(all(0<x<=FRESH_PERMISSION_DEADLINE for x in budgets))
+   self.assertLessEqual(clock[0],FRESH_PERMISSION_DEADLINE+0.000001)
+   return result,events
+  result,ev=trial([requested,denied]);self.assertEqual(result,{RECORD:False,NOTIFY:False});self.assertEqual(ev.count("hash"),2);self.assertIn("EXPLICIT_AFTER_RETRY",ev)
+  result,ev=trial([denied]);self.assertEqual(result,{RECORD:False,NOTIFY:False});self.assertIn("EXPLICIT_FIRST",ev)
+  result,ev=trial([requested]*FRESH_PERMISSION_READ_ATTEMPTS);self.assertEqual(result,"FRESH_PERMISSION_SCOPE_MISSING");self.assertIn("HOLD_REQUESTED_ONLY",ev);self.assertEqual(ev.count("read"),FRESH_PERMISSION_READ_ATTEMPTS)
+  result,ev=trial([requested]*FRESH_PERMISSION_READ_ATTEMPTS,elapsed=8);self.assertEqual(result,"PERMISSION_READ_UNAVAILABLE");self.assertLess(ev.count("read"),FRESH_PERMISSION_READ_ATTEMPTS)
+  result,ev=trial([denied],identity_delay=FRESH_PERMISSION_DEADLINE/2+1);self.assertEqual(result,"FRESH_PERMISSION_TIMEOUT");self.assertNotIn("EXPLICIT_FIRST",ev)
+  for raw,reason,category in (("","FRESH_PERMISSION_SCOPE_MISSING","HOLD_EMPTY"),("Packages:\n  Package ["+PACKAGE+"] (abc012):","FRESH_PERMISSION_SCOPE_MISSING","HOLD_PACKAGE_NO_STATE"),(scoped([both[0]]),"PERMISSION_NOTIFY_MISSING","HOLD_PARTIAL"),("unrecognized package receipt","FRESH_PERMISSION_SCOPE_MISSING","HOLD_NO_STATE"),(Hold("COMMAND_HOLD"),"PERMISSION_READ_UNAVAILABLE","HOLD_READ_UNAVAILABLE")):
+   result,ev=trial([raw]*FRESH_PERMISSION_READ_ATTEMPTS);self.assertEqual(result,reason);self.assertIn(category,ev)
+  result,ev=trial([denied],path_value=path+"other");self.assertEqual(result,"FRESH_PACKAGE_CHANGED");self.assertNotIn("read",ev)
+  bad_cases=[
+   (scoped([RECORD+": granted=true"]),"PERMISSION_RECORD_UNEXPECTED_GRANTED"),
+   (scoped(both+[NOTIFY+": granted=true"]),"FRESH_PERMISSION_DUPLICATE"),
+   (scoped(both+[NOTIFY+": granted=false"]),"FRESH_PERMISSION_DUPLICATE"),
+   (scoped([RECORD+": granted=unknown"]),"PERMISSION_RECORD_INVALID"),
+   (scoped([RECORD+" granted=false"]),"PERMISSION_RECORD_INVALID"),
+   (scoped(both,pkg="com.example.foreign"),"FRESH_PERMISSION_PACKAGE_SCOPE"),
+   (denied+"\n  Package [com.example.foreign] (abcd):","FRESH_PERMISSION_PACKAGE_SCOPE"),
+   (denied+"\n  Package ["+PACKAGE+"] (abcd):","FRESH_PERMISSION_PACKAGE_SCOPE"),
+   ("Hidden system packages:\n"+denied.split("\n",1)[1],"FRESH_PERMISSION_PACKAGE_SCOPE"),
+   (scoped(both,user=10),"FRESH_PERMISSION_USER_SCOPE"),
+   ("User 10: installed=true","FRESH_PERMISSION_USER_SCOPE"),
+   ("User 0: installed=true","FRESH_PERMISSION_PACKAGE_SCOPE"),
+   ("runtime permissions:","FRESH_PERMISSION_PACKAGE_SCOPE"),
+   (denied+"\n    User 10: installed=true","FRESH_PERMISSION_USER_SCOPE"),
+   (scoped(both,installed="false"),"FRESH_PERMISSION_USER_SCOPE"),
+   (denied+"\n    install permissions:\n      "+RECORD+": granted=false","FRESH_PERMISSION_RUNTIME_SCOPE"),
+   (denied.replace("runtime permissions:","install permissions:"),"FRESH_PERMISSION_RUNTIME_SCOPE"),
+   (denied+"\n      runtime permissions:","FRESH_PERMISSION_RUNTIME_SCOPE"),
+   (RECORD+": granted=false\n"+NOTIFY+": granted=false","FRESH_PERMISSION_PACKAGE_SCOPE")]
+  for raw,reason in bad_cases:
+   result,ev=trial([raw,denied]);self.assertEqual(result,reason,raw);self.assertEqual(ev.count("read"),1)
  def test_documented_preparing_state_only_and_terminal_diagnostics(self):
   from product_capture_smoke import capture_ui_evidence,startup_journal_evidence,wait_preparing_ui,wait_recording_journal,wait_finished_notification
   def ui(text,pkg=PACKAGE):
