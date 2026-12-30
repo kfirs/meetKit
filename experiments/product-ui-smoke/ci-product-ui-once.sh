@@ -5,23 +5,22 @@ cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-ui-smoke"
 mode=${1:-visual-only}
 [[ $# == 1 && "$mode" == visual-only ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-v3-fallback-visual-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
-[[ "${MEETKIT_APPROVED_PARENT:-}" == 72bc5a174797b0655815700911e99d02b62babe9 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-v3-fallback-narrow-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
+[[ "${MEETKIT_APPROVED_PARENT:-}" == f2f09363a1a7c2e4a8ba75f4793d3fdbb85e007d && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
 e=json.load(open(sys.argv[1]));assert e.get("before")==sys.argv[2] and e.get("after")==sys.argv[3] and not e.get("forced") and not e.get("deleted")
 PY
 expected_paths=$(cat <<'PATHS'
 .github/workflows/meetmekit-product-ui-once.yml
+android/tests/narrow_visual_geometry.py
 android/tests/product_settings_smoke.py
 android/tests/product_visual_evidence.py
-android/tests/test_product_visual_evidence.py
+android/tests/test_narrow_visual_geometry.py
 experiments/product-ui-smoke/README.md
 experiments/product-ui-smoke/ci-product-ui-once.sh
 experiments/product-ui-smoke/run-in-namespace.sh
-experiments/product-ui-smoke/test_v52_visual_scope.py
-experiments/product-ui-smoke/test_visual_artifact_receipt.py
-experiments/product-ui-smoke/test_visual_diagnostics.py
+experiments/product-ui-smoke/test_narrow_visual_scope.py
 experiments/product-ui-smoke/visual_artifact_receipt.py
 experiments/product-ui-smoke/visual_diagnostics.py
 PATHS
@@ -54,7 +53,7 @@ cleanup(){
     [[ -z "$pids" ]] || failed=1
     if ((failed==0)); then timeout -k 2 5 sudo ip netns del "$ns" >/dev/null 2>&1 || failed=1;fi
   fi
-  # Stage only the complete, independently revalidated synthetic five-image set
+  # Stage only the complete, independently revalidated synthetic three-image narrow set
   # after the kernel namespace is gone, before deleting its private scratch.
   if ((failed==0 && rc==0 && qualified==1)) && [[ "$mode" == visual-only ]]; then
     "$fixture_python" "$lane/visual_artifact_receipt.py" "$base/visual-smoke.log" "$base/visual-png" --destination "$RUNNER_TEMP/meetmekit-synthetic-visual" || failed=1
@@ -66,8 +65,8 @@ cleanup(){
     echo "PRODUCT_UI:INSETS_DIAGNOSTIC_ONLY_COMPLETE"
     printf 'MeetMeKit synthetic empty-guest insets diagnostic captured; not UI, media, recording or device qualification. Source %s.\n' "$GITHUB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
   elif ((rc==0 && qualified==1)) && [[ "$mode" == visual-only ]]; then
-    echo "PRODUCT_UI:PHONE_VISUAL_ONLY_NO_MIC_PASS"
-    printf 'MeetMeKit five synthetic native phone screenshots, exact own-app no-mic checkpoints and actual 48dp navigation touches PASS. Saved synthetic photo view only; not audio playback, complete settings flow, physical device or full UI qualification; source %s; APK SHA256 %s.\n' "$GITHUB_SHA" "$digest" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
+    echo "PRODUCT_UI:NARROW_LARGE_VISUAL_NO_MIC_PASS"
+    printf 'MeetMeKit three synthetic 320dp/font1.5 native screenshots, exact own-app no-mic reachable 48dp controls and real Meetings/Settings navigations PASS. Scrolled targets, no first-fold claim; no Start, recording, selected history, media, preference save, agent or physical device qualification; source %s; APK SHA256 %s.\n' "$GITHUB_SHA" "$digest" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
   elif ((rc==0 && qualified==1)) && [[ "$mode" == media-only ]]; then
     echo "PRODUCT_UI:PHONE_OBSERVED_MEDIA_ONLY_NO_MIC_PASS"
     printf 'MeetMeKit synthetic local-media-only playback/EXIF phone smoke PASS; prior notes-history paging and reopen not re-exercised. No microphone, real camera, agent, or physical device qualification; source %s; ephemeral APK SHA256 %s.\n' "$GITHUB_SHA" "$digest" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1

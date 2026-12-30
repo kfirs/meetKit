@@ -1002,7 +1002,7 @@ def main():
     require(args.local_preferences_only or args.settings_only or args.observe_history or args.observe_media_only or args.insets_diagnostic_only or args.observe_visual_only,"Choose explicit supported synthetic scope; legacy implicit settings/server route is disabled")
     require(not (args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
     require(not (args.local_preferences_only or args.settings_only) or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact preference-only scope")
-    require(args.observe_visual_only==(args.visual_output is not None) and (not args.observe_visual_only or (args.profile=="phone" and args.synthetic_media_fixture is None)),"Exact visual-only scope")
+    require(args.observe_visual_only==(args.visual_output is not None) and (not args.observe_visual_only or (args.profile=="narrow-large" and args.synthetic_media_fixture is None)),"Exact visual-only scope")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
         require(args.serial=="emulator-5554","Dedicated disposable emulator serial only")
@@ -1185,6 +1185,79 @@ def main():
                 if read_ime()[0]!='HIDDEN':raise FieldHold('IME_NOT_HIDDEN')
             elif state!='HIDDEN':raise FieldHold('IME_UNKNOWN')
             if field_window()!=OWN_SETTINGS_WINDOW:raise FieldHold('WINDOW_FOREIGN')
+
+    def observe_narrow_large():
+        from product_visual_evidence import VisualEvidence,NARROW_STAGES
+        from product_usability_observer import app_semantic_node,box,source_safe,observed_touch
+        from narrow_visual_geometry import foreign_guard,nav_region,reachable,scroll_points
+        require((width,height,dpi,font,rtl)==(640,1280,320,1.5,False),"Exact 320dp font1.5 profile")
+        print("PRODUCT_UI_NARROW:PROFILE:PASS",flush=True)
+        evidence=VisualEvidence(args.visual_output,width,height,stages=NARROW_STAGES)
+        def own():return settings_window_evidence(sh("dumpsys","window"))==OWN_SETTINGS_WINDOW
+        def tree():
+            require(own(),"Own narrow window");t=raw_tree();require(own(),"Narrow window changed")
+            require(not any(n.get("package","").endswith("permissioncontroller") for n in t.iter("node")),"No permission overlay");foreign_guard(t,safe());return t
+        def boundary():
+            offline("narrow visual",emit=False);require(permissions()==initial,"Permission changed")
+            require("ServiceRecord{" not in sh("dumpsys","activity","services",PACKAGE+"/.CaptureService"),"Unexpected service")
+            source_safe(sh("dumpsys","window","displays"),width,height)
+        def shot():return subprocess.check_output(["adb","-s",args.serial,"exec-out","screencap","-p"],stderr=subprocess.PIPE,timeout=5)
+        def safe():return source_safe(sh("dumpsys","window","displays"),width,height)
+        def geometry(t):return nav_region(t,safe(),dpi)
+        def seen(t,rid,label,desc=False):return app_semantic_node(t,rid,label,description=desc) is not None
+        def phase(name,fn):
+            print("PRODUCT_UI_NARROW:"+name+":BEGIN",flush=True)
+            try:fn()
+            except Exception:print("PRODUCT_UI_NARROW:"+name+":HOLD",flush=True);raise
+            print("PRODUCT_UI_NARROW:"+name+":PASS",flush=True)
+        def reach(rid,label,**kw):
+            # Each target is allowed to need scrolling. No all-above-fold claim.
+            deadline=time.monotonic()+40
+            for direction in ("up","down"):
+                for step in range(6):
+                    require(time.monotonic()<deadline,"Narrow target deadline")
+                    boundary();t=tree();c=geometry(t);r=reachable(t,c,dpi,rid,label,**kw)
+                    if r is not None:
+                        fresh=tree();require(geometry(fresh)==c,"Narrow geometry changed")
+                        require(reachable(fresh,c,dpi,rid,label,**kw)==r,"Narrow target changed")
+                        boundary();return
+                    points=scroll_points(t,c,dpi,direction)
+                    if points is None or step==5:break
+                    fresh=tree();require(geometry(fresh)==c and scroll_points(fresh,c,dpi,direction)==points and own(),"Narrow scroll changed")
+                    sh("input","swipe",*(str(x) for x in points),"250");time.sleep(.25)
+            raise AssertionError("Narrow control not safely reachable")
+        def nav(stage,rid,label,post):
+            def target(t):
+                geometry(t);n=app_semantic_node(t,rid,label,action=True)
+                return (box(n.get("bounds","")),(rid,label)) if n is not None else None
+            observed_touch(stage,width=width,height=height,dpi=dpi,read_insets=lambda:sh("dumpsys","window","displays"),read_own_tree=tree,own_window=own,screenshot=shot,exact_target=target,touch=lambda x,y:sh("input","tap",str(x),str(y)),postcondition=post,check_boundary=boundary)
+        def capture(stage,check):
+            evidence.take(stage,boundary=boundary,own_window=own,checkpoint=lambda:check(tree()) is True,screenshot=shot)
+            print("PRODUCT_UI_VISUAL:"+stage+":PASS",flush=True)
+        advance("INITIAL_CAPTURE")
+        phase("CAPTURE_NAV",lambda:geometry(tree()))
+        phase("LOCAL_BADGE",lambda:reach("capture_privacy_badge","Local only",action=False,minimum_dp=1))
+        phase("CONSENT_UNCHECKED",lambda:reach("capture_consent","Everyone agrees to recording and photos",expected_checked="false"))
+        phase("UPLOAD_COLLAPSED",lambda:reach("capture_upload_options","Upload options",expected_description="Upload options, collapsed"))
+        phase("START_REACHABLE",lambda:reach("capture_start","Start meeting"))
+        capture("idle-capture",lambda t:reachable(t,geometry(t),dpi,"capture_start","Start meeting") is not None)
+        advance("HISTORY_EMPTY")
+        empty=lambda t:seen(t,"history_list_state","No finished meetings in the loaded local list.")
+        phase("MEETINGS_TOUCH",lambda:nav("MEETINGS","nav_meetings","Meetings",empty))
+        phase("HISTORY_NAV",lambda:geometry(tree()))
+        capture("history-list",empty)
+        advance("SETTINGS_AGENT")
+        # The heading is not required to share a viewport with the Save control.
+        def setting(t):return seen(t,"settings_agent_name","Add agent display name",True) or seen(t,"settings_save_preferences","Save agent and language preferences")
+        phase("SETTINGS_TOUCH",lambda:nav("SETTINGS","nav_settings","Settings",setting))
+        phase("SETTINGS_NAV",lambda:geometry(tree()))
+        phase("NAME_REACHABLE",lambda:reach("settings_agent_name","Add agent display name",description=True,action=False))
+        phase("ADD_REACHABLE",lambda:reach("settings_agent_add","Add named agent"))
+        phase("SAVE_REACHABLE",lambda:reach("settings_save_preferences","Save agent and language preferences"))
+        capture("settings",lambda t:reachable(t,geometry(t),dpi,"settings_save_preferences","Save agent and language preferences") is not None)
+        advance("FINAL");boundary()
+        for r in evidence.finish():print("PRODUCT_UI_VISUAL_IMAGE:"+r['stage']+":"+str(r['width'])+":"+str(r['height'])+":"+r['sha256'],flush=True)
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:NARROW_LARGE_VISUAL_PASS",flush=True)
 
     def observe_visual_only():
         from product_visual_evidence import VisualEvidence,VisualHold,exact_fixture_read
@@ -1660,6 +1733,8 @@ def main():
             offline("after diagnostic")
             for row in receipt:print(row,flush=True)
             emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:INSETS_DIAGNOSTIC_ONLY",flush=True);return
+        if args.observe_visual_only and args.profile=="narrow-large":
+            observe_narrow_large();return
         advance("INITIAL_CAPTURE")
         reveal(LABEL)
         upload_options(True);reveal("Agent preference: No default (local only)","contains")

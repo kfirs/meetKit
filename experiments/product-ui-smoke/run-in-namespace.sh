@@ -62,7 +62,7 @@ abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=2
 hw.ramSize=2048
-hw.lcd.width=720
+hw.lcd.width=640
 hw.lcd.height=1280
 hw.lcd.density=320
 hw.keyboard=yes
@@ -156,7 +156,7 @@ setup_step REVOKE_MIC adb_local shell pm revoke "$pkg" android.permission.RECORD
 setup_step REVOKE_NOTIFICATION adb_local shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
 app_uid=$(read_receipt adb_local shell run-as "$pkg" id -u) || { echo "PRODUCT_UI_CHILD:HOLD_RUN_AS";exit 1; }
 [[ "$app_uid" =~ ^[1-9][0-9]{4,}$ ]] || { echo "PRODUCT_UI_CHILD:HOLD_RUN_AS";exit 1; }
-setup_step FONT adb_local shell settings put system font_scale 1.0
+setup_step FONT adb_local shell settings put system font_scale 1.5
 setup_step NAVIGATION adb_local shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
 [[ "$(read_receipt adb_local shell settings get secure navigation_mode)" == 0 ]] || { echo "PRODUCT_UI_CHILD:HOLD_NAVIGATION_MODE";exit 1; }
 setup_step SCREEN_TIMEOUT adb_local shell settings put system screen_off_timeout 600000
@@ -177,7 +177,7 @@ fi
 if [[ "$mode" == visual-only ]];then
   echo "PRODUCT_UI_CHILD:VISUAL_SMOKE_BEGIN"
   set +e
-  timeout -k 5 280 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone --observe-visual-only --visual-output "$base/visual-png" --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/visual-smoke.log" 1048576
+  timeout -k 5 420 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile narrow-large --observe-visual-only --visual-output "$base/visual-png" --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/visual-smoke.log" 1048576
   visual_status=("${PIPESTATUS[@]}")
   set -e
   "$python" "$lane/visual_diagnostics.py" "$base/visual-smoke.log" || true

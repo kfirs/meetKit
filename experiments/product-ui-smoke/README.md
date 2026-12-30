@@ -58,3 +58,9 @@ The exact product base is e07793a3fbdf81705f0bb31e91666e4fd9c5c3f6; product byte
 ### Version 3 fallback exact visual qualification
 
 The dedicated visual-only successor uses exact product commit 72bc5a174797b0655815700911e99d02b62babe9 and tree e5e9653090731bf8fdcbe2c53f7a370ccd9938ab; reuses the reviewed normal 360dp synthetic five-screen route from detail qualification, without modifying product files, package build or capture workflow. The previous actual proof applies only to its previous bytes. Narrow/large-font touch and scroll qualification remain separate, not implied. No model, agent, actual microphone or camera invocation.
+
+### Dedicated narrow and large-text basic scope
+
+Exact product bytes unchanged from version 3 fallback. Fresh separate emulator 640x1280 at density320 (320dp), font1.5 portrait LTR and three-button navigation. No meeting fixture, no Start, consent, preferences, upload, capture, selected history or media action. Verify three nonoverlapping safe pinned tabs plus bounded own-ScrollView reachability of exact 48dp consent (unchecked), collapsed Upload, Start, agent-name/Add/Save fields; actual Meetings and Settings touches and empty history. Three screenshots after target reach, not guaranteed first viewport. Narrow active recorder, selected details/photo/playback, RTL and physical device remain unqualified. Strict no-mic and host external-egress boundary/cleanup unchanged.
+
+At every narrow own-tree read, require every visible (or unknown-visibility) foreign node to have well-formed bounds completely outside the actual system-safe rectangle. In-content or nav overlays hold even when nonclickable or focus remains owned; known system bars disjoint from safe content remain admissible.

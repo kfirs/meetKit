@@ -5,6 +5,7 @@ The caller owns actual trusted own-window, boundary and checkpoint verification.
 import hashlib,json,os,re,stat,struct,zlib,time,subprocess
 from pathlib import Path
 STAGES=('idle-capture','history-list','history-detail','saved-photo','settings')
+NARROW_STAGES=('idle-capture','history-list','settings')
 MAX_PNG=12*1024*1024
 PNG=b'\x89PNG\r\n\x1a\n'
 class VisualHold(ValueError):pass
@@ -49,11 +50,12 @@ def sanitized_png(raw,width,height):
 
 def sha(b):return hashlib.sha256(b).hexdigest()
 class VisualEvidence:
-    def __init__(self,folder,width,height):
+    def __init__(self,folder,width,height,stages=STAGES):
+        need(stages in (STAGES,NARROW_STAGES));self.stages=stages
         self.folder=Path(folder);need(self.folder.is_absolute() and self.folder.name=='visual-png' and self.folder.parent.resolve()==self.folder.parent and self.folder.parent.is_dir(),"OUTPUT_PATH")
         need(not self.folder.exists() and not self.folder.is_symlink(),"OUTPUT_EXISTS");self.folder.mkdir(mode=0o700);self.width=width;self.height=height;self.receipts=[]
     def take(self,stage,*,boundary,own_window,checkpoint,screenshot):
-        need(len(self.receipts)<len(STAGES) and stage==STAGES[len(self.receipts)],"STAGE_ORDER")
+        need(len(self.receipts)<len(self.stages) and stage==self.stages[len(self.receipts)],"STAGE_ORDER")
         # These callbacks must be the existing actual trusted runner checks,
         # not caller-provided fixture text or a synthetic Boolean in production.
         boundary();need(own_window() is True,"WINDOW_BEFORE");need(checkpoint() is True,"CHECKPOINT_BEFORE")
@@ -66,18 +68,19 @@ class VisualEvidence:
         need(path.is_file() and not path.is_symlink() and path.read_bytes()==image,"IMAGE_READBACK")
         self.receipts.append({'stage':stage,'name':name,'width':self.width,'height':self.height,'sha256':sha(image)})
     def finish(self):
-        need(tuple(x['stage'] for x in self.receipts)==STAGES,"RECEIPT_INCOMPLETE")
+        need(tuple(x['stage'] for x in self.receipts)==self.stages,"RECEIPT_INCOMPLETE")
         need(set(p.name for p in self.folder.iterdir())=={x['name'] for x in self.receipts})
         for r in self.receipts:
             path=self.folder/r['name'];need(not path.is_symlink() and stat.S_ISREG(path.stat().st_mode) and sha(path.read_bytes())==r['sha256'])
         return tuple(dict(x) for x in self.receipts)
 
-def valid_set(folder,width,height):
+def valid_set(folder,width,height,stages=STAGES):
+    need(stages in (STAGES,NARROW_STAGES))
     """Revalidate exactly five sanitized PNGs before host artifact copy, no raw files."""
     p=Path(folder);need(p.is_absolute() and p.name=='visual-png' and p.resolve()==p and p.is_dir())
-    need(set(x.name for x in p.iterdir())=={x+'.png' for x in STAGES})
+    need(set(x.name for x in p.iterdir())=={x+'.png' for x in stages})
     result=[]
-    for stage in STAGES:
+    for stage in stages:
         f=p/(stage+'.png');need(not f.is_symlink() and stat.S_ISREG(f.stat().st_mode) and 33<=f.stat().st_size<=MAX_PNG)
         b=f.read_bytes();need(sanitized_png(b,width,height)==b);result.append({'stage':stage,'sha256':sha(b)})
     return tuple(result)

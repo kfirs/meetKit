@@ -3,18 +3,18 @@
 name: One-shot MeetMeKit actual product no-mic smoke
 on:
   push:
-    branches: [codex/meetkit-v3-fallback-visual-qualification]
+    branches: [codex/meetkit-v3-fallback-narrow-qualification]
     paths: ['.github/workflows/meetmekit-product-ui-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-v3-fallback-visual-one-shot
+  group: meetmekit-v3-fallback-narrow-one-shot
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v3-fallback-visual-qualification' && github.event.before == '72bc5a174797b0655815700911e99d02b62babe9'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v3-fallback-narrow-qualification' && github.event.before == 'f2f09363a1a7c2e4a8ba75f4793d3fdbb85e007d'
     env:
-      MEETKIT_APPROVED_PARENT: 72bc5a174797b0655815700911e99d02b62babe9
+      MEETKIT_APPROVED_PARENT: f2f09363a1a7c2e4a8ba75f4793d3fdbb85e007d
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -26,15 +26,13 @@ jobs:
       - name: Actual product isolated no-mic smoke
         shell: bash
         run: bash experiments/product-ui-smoke/ci-product-ui-once.sh visual-only
-      - name: Upload five synthetic app-only screenshots
+      - name: Upload three synthetic narrow app-only screenshots
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: meetmekit-synthetic-native-visual
           path: |
             ${{ runner.temp }}/meetmekit-synthetic-visual/idle-capture.png
             ${{ runner.temp }}/meetmekit-synthetic-visual/history-list.png
-            ${{ runner.temp }}/meetmekit-synthetic-visual/history-detail.png
-            ${{ runner.temp }}/meetmekit-synthetic-visual/saved-photo.png
             ${{ runner.temp }}/meetmekit-synthetic-visual/settings.png
           retention-days: 1
           if-no-files-found: error
