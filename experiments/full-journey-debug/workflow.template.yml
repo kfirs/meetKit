@@ -3,7 +3,7 @@
 name: One-shot MeetMeKit isolated synthetic Hebrew full journey F2
 on:
   push:
-    branches: [codex/meetkit-journeytest-f2-defaultports]
+    branches: [codex/meetkit-journeytest-f2-consoledual]
     paths: ['.github/workflows/meetmekit-journeytest-f2-once.yml']
 permissions:
   contents: read
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   isolated-synthetic-journey:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-journeytest-f2-defaultports' && github.event.before == 'REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-journeytest-f2-consoledual' && github.event.before == 'REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT'
     env:
       MEETKIT_CAPTURE_APPROVED_PARENT: REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT
       MEETKIT_CAPTURE_LAB_RUN_ID: REPLACE_WITH_APPROVED_PASS_RUN_ID

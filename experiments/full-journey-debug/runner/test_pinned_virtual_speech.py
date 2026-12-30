@@ -22,6 +22,22 @@ class Tests(unittest.TestCase):
   self.assertRaises(Hold,verify_listener_receipt,'LISTEN 0 128 127.0.0.1:8554 0.0.0.0:* users:(("qemu",pid=456,fd=8))',123)
   self.assertRaises(Hold,verify_listener_receipt,'LISTEN 0 128 127.0.0.1:8554 0.0.0.0:* users:(("qemu",pid=123,fd=8),("other",pid=456,fd=9))',123)
   self.assertRaises(Hold,verify_listener_receipt,'',123)
+ def test_console_dual_exact_owned_only(self):
+  v4='LISTEN 0 128 127.0.0.1:5554 0.0.0.0:* users:(("qemu-system-x86",pid=123,fd=8))'
+  v6='LISTEN 0 128 [::1]:5554 [::]:* users:(("qemu-system-x86",pid=123,fd=9))'
+  for raw,counts,selected in ((v4,'V4_1:V6_0','127.0.0.1:5554'),(v6,'V4_0:V6_1','[::1]:5554'),(v4+'\n'+v6,'V4_1:V6_1','127.0.0.1:5554,[::1]:5554'),(v6+'\n'+v4,'V4_1:V6_1','127.0.0.1:5554,[::1]:5554')):
+   self.assertEqual(console_listener_observation(raw,123),('HOST_CONSOLE_LISTENERS:'+counts+':OTHER_0:OWNER_MATCH',None,selected))
+   self.assertEqual(verify_fixed_listener(raw,123,5554),selected)
+  cases=((v4+'\n'+v4,'DUPLICATE'),(v6+'\n'+v6,'DUPLICATE'),(v4+'\n'+v6+'\n'+v4,'DUPLICATE'),(v4+'\n'+v6.replace('[::1]','[::]'),'LOOPBACK'),(v4.replace('127.0.0.1','0.0.0.0'),'LOOPBACK'),(v4.replace('127.0.0.1','127.0.0.2'),'LOOPBACK'),(v6.replace('[::1]','[fe80::1]'),'LOOPBACK'),(v4+'\n'+v6.replace('pid=123','pid=124'),'OWNER'),(v4.replace(',fd=8))',',fd=8),("other",pid=123,fd=9))'),'OWNER'),(v4.replace('users:','fake:'),'OWNER'),(v4+' extra','OWNER'),(v4.replace('LISTEN','ESTAB'),'LOOPBACK'),(v4.replace('0.0.0.0:*','malformed-peer'),'LOOPBACK'),(v4.replace('0.0.0.0:*','[::]:*'),'LOOPBACK'),(v6.replace('[::]:*','0.0.0.0:*'),'LOOPBACK'),(v6.replace('[::]:*','*:*'),'LOOPBACK'),(v4.replace('0.0.0.0:*','192.0.2.1:1234'),'LOOPBACK'),(v4.replace('0.0.0.0:*','127.0.0.1:*'),'LOOPBACK'),(v6.replace('[::]:*','[::]:0'),'LOOPBACK'),('', 'ABSENT'))
+  for raw,code in cases:
+   with self.subTest(code=code,raw=raw):
+    receipt,hold,selected=console_listener_observation(raw,123)
+    self.assertEqual(hold,'CONSOLE_LISTENER_'+code);self.assertIsNone(selected)
+    self.assertRegex(receipt,r'^HOST_CONSOLE_LISTENERS:V4_(0|1|2|MANY):V6_(0|1|2|MANY):OTHER_(0|1|2|MANY):OWNER_(NONE|MATCH|FOREIGN|INVALID)$')
+    with self.assertRaisesRegex(Hold,'CONSOLE_LISTENER_'+code):verify_fixed_listener(raw,123,5554)
+  for port in (5555,8554):
+   with self.assertRaisesRegex(Hold,LISTENER_PREFIX[port]+'_LISTENER_DUPLICATE'):
+    verify_fixed_listener((v4+'\n'+v6).replace('5554',str(port)),123,port)
  def test_endpoint_change_rejected_before_rpc(self):
   class Fake:
    __version__='1.76.0'
