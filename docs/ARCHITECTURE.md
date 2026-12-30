@@ -1,0 +1,7 @@
+# Local beta architecture
+
+The exact Android app runs behind MainActivity and a non-exported microphone CaptureService. Visible participant consent and user-initiated recording are required. One owner controls a recording; Pause/Finish release the microphone before durable validation/seal. Atomic meeting manifests keep each segment and its local metadata distinct; interrupted tails are retained as unverified, never silently uploaded. History and selected evidence use bounded views, explicit playback/export and private application storage. Exposed camera writes are treated as uncertain until qualified; stable copies and mutable retained sources remain distinct.
+
+The original app contains a private HTTPS upload client and non-exported UploadJob. No endpoint or credential is bundled; automatic upload is a separate explicit meeting opt-in. Destination/credential changes require confirmation, and historical destination binding is immutable. No server or remote connection is enabled in this baseline. A configured agent display name is not an authenticated agent or sharing grant.
+
+Capture, processing and delivery are independent boundaries. Current transcript/insight UI is explicitly unavailable. No language model, real agent, external transfer, paired remote command or hosted credential is introduced. The preexisting source scaffolds are unactivated, retained byte-for-byte for the exact tested app tree. Later isolated work must be reviewed separately before activation.
