@@ -12,7 +12,11 @@ class MediaIntegration(unittest.TestCase):
         self.assertIn('viewPhoto(found[0],row.label,mid,generation,row.saved)',MAIN)
         self.assertIn('savedMedia.add(known.contains(f.getName()))',MAIN)
         self.assertIn('selected[0]=LocalMediaViewer.decodePhoto(file)',MAIN)
-        self.assertIn('saved?"Saved local photo":"Unverified partial photo. Original retained."',MAIN)
+        photo=MAIN.split('    private void viewPhoto(',1)[1].split('    private void export(',1)[0]
+        self.assertIn('image.setContentDescription(label)',photo)
+        self.assertIn('.setTitle(label).setView(wrap).setPositiveButton("Close",null)',photo)
+        self.assertIn('if(!saved)photoDialog.setMessage("Unverified partial photo. Original retained.");',photo)
+        self.assertEqual(photo.count('.setMessage('),1)
     def test_no_autoplay_and_scoped_controls(self):
         prepare=MAIN.split('        void prepare(){',1)[1].split('        void command(',1)[0]
         self.assertNotIn('.start()',prepare)

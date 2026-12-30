@@ -9,7 +9,7 @@ class Receipt(unittest.TestCase):
  def setup_bundle(self,root):
   folder=root/'visual-png';folder.mkdir();b=image();digest=hashlib.sha256(b).hexdigest()
   for s in STAGES:(folder/(s+'.png')).write_bytes(b)
-  log=root/'visual-smoke.log';text='\n'.join(['PRODUCT_UI_VISUAL:'+s+':PASS' for s in STAGES]+['PRODUCT_UI_VISUAL_TOUCH:'+s+':PASS' for s in ('MEETINGS','OPEN','PHOTO6_OPEN','PHOTO6_CLOSE','SETTINGS')]+['PRODUCT_UI_VISUAL_IMAGE:'+s+':720:1280:'+digest for s in STAGES]+['PRODUCT_UI_ERGONOMICS:'+s+':PASS' for s in ERGONOMIC_STAGES]+['PRODUCT_UI_FIXTURE_READ:EXACT_FIRST','PRODUCT_UI_FIXTURE_READ:EXACT_AFTER_PREFIX','PRODUCT_UI_VISUAL_PHASE:ORIGINALS_READ:PASS','PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS','PRODUCT_UI_STAGE:CLEANUP:PASS'])+'\n';log.write_text(text);return log,folder,text
+  log=root/'visual-smoke.log';text='\n'.join(['PRODUCT_UI_VISUAL:'+s+':PASS' for s in STAGES]+['PRODUCT_UI_VISUAL_TOUCH:'+s+':PASS' for s in ('MEETINGS','OPEN','PHOTO6_OPEN','PHOTO6_CLOSE','SETTINGS')]+['PRODUCT_UI_VISUAL_IMAGE:'+s+':720:1280:'+digest for s in STAGES]+['PRODUCT_UI_ERGONOMICS:'+s+':PASS' for s in ERGONOMIC_STAGES]+['PRODUCT_UI_FIXTURE_READ:EXACT_FIRST','PRODUCT_UI_FIXTURE_READ:EXACT_AFTER_PREFIX','PRODUCT_UI_VISUAL_PHASE:ORIGINALS_READ:PASS','PRODUCT_UI_PHOTO_MODAL_STYLE:PASS','PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS','PRODUCT_UI_STAGE:CLEANUP:PASS'])+'\n';log.write_text(text);return log,folder,text
  def test_exact_copy(self):
   with tempfile.TemporaryDirectory() as temp:
    root=Path(temp).resolve();log,folder,_=self.setup_bundle(root);dest=root/'meetmekit-synthetic-visual'
@@ -19,7 +19,7 @@ class Receipt(unittest.TestCase):
  def test_partial_bad_or_duplicate_receipts(self):
   with tempfile.TemporaryDirectory() as temp:
    root=Path(temp).resolve();log,folder,text=self.setup_bundle(root)
-   for bad in (text.replace('PRODUCT_UI_FIXTURE_READ:EXACT_FIRST',''),text.replace('PRODUCT_UI_VISUAL_PHASE:ORIGINALS_READ:PASS',''),text.replace('PRODUCT_UI_STAGE:CLEANUP:PASS',''),text.replace('PRODUCT_UI_VISUAL_TOUCH:OPEN:PASS',''),text.replace('PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS','PRODUCT_UI_SCOPE:OBSERVED_MEDIA_ONLY_PASS'),text+'PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS\n',text.replace(':720:1280:',':640:1280:'),text+'PRODUCT_UI_VISUAL:other:PASS\n'):
+   for bad in (text.replace('PRODUCT_UI_PHOTO_MODAL_STYLE:PASS',''),text.replace('PRODUCT_UI_FIXTURE_READ:EXACT_FIRST',''),text.replace('PRODUCT_UI_VISUAL_PHASE:ORIGINALS_READ:PASS',''),text.replace('PRODUCT_UI_STAGE:CLEANUP:PASS',''),text.replace('PRODUCT_UI_VISUAL_TOUCH:OPEN:PASS',''),text.replace('PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS','PRODUCT_UI_SCOPE:OBSERVED_MEDIA_ONLY_PASS'),text+'PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS\n',text.replace(':720:1280:',':640:1280:'),text+'PRODUCT_UI_VISUAL:other:PASS\n'):
     log.write_text(bad)
     with self.assertRaises(VisualHold):check(log,folder)
  def test_ergonomics_exact_independent_receipt(self):

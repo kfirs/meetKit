@@ -1,0 +1,12 @@
+<resources>
+    <!-- Selected local photo modal only; no global theme/permission change. -->
+    <style name="MeetMeKitPhotoDialogTheme" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#FFB36E</item>
+        <item name="android:colorBackground">#211C2B</item>
+        <item name="android:colorBackgroundFloating">#211C2B</item>
+        <item name="android:textColorPrimary">#FFF0E7</item>
+        <item name="android:textColorSecondary">#D7CEDF</item>
+        <item name="android:colorControlHighlight">#33D5AEF5</item>
+    </style>
+</resources>

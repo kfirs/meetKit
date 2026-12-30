@@ -5,20 +5,26 @@ cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-ui-smoke"
 mode=${1:-visual-only}
 [[ $# == 1 && "$mode" == visual-only ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-v52-detail-visual-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
-[[ "${MEETKIT_APPROVED_PARENT:-}" == 97bfe87858d5dd3e0339303f9ed25c563a048ad3 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-v52-photo-modal-qualification && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
+[[ "${MEETKIT_APPROVED_PARENT:-}" == 736b553cc1fc9541cb0b98c775b44a0c24b7d956 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
 e=json.load(open(sys.argv[1]));assert e.get("before")==sys.argv[2] and e.get("after")==sys.argv[3] and not e.get("forced") and not e.get("deleted")
 PY
 expected_paths=$(cat <<'PATHS'
 .github/workflows/meetmekit-product-ui-once.yml
-android/app/src/main/java/com/inpersonmeetkit/app/DetailLayoutPolicy.java
 android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java
-android/tests/DetailLayoutPolicyTest.java
-android/tests/test_detail_layout_source.py
+android/app/src/main/res/values/photo_dialog.xml
+android/tests/photo_modal_style_oracle.py
+android/tests/product_settings_smoke.py
+android/tests/test_local_media_integration.py
+android/tests/test_photo_modal_style_oracle.py
+android/tests/test_photo_modal_style_source.py
 experiments/product-ui-smoke/ci-product-ui-once.sh
 experiments/product-ui-smoke/test_v52_visual_scope.py
+experiments/product-ui-smoke/test_visual_artifact_receipt.py
+experiments/product-ui-smoke/visual_artifact_receipt.py
+experiments/product-ui-smoke/visual_diagnostics.py
 PATHS
 )
 [[ "$(git diff --name-only "$MEETKIT_APPROVED_PARENT" HEAD | LC_ALL=C sort)" == "$expected_paths" ]] || { echo "PRODUCT_UI:HOLD_PATH_SCOPE";exit 1; }

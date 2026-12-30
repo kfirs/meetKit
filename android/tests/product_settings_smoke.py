@@ -1193,7 +1193,7 @@ def main():
         def visual_reason(exc):
             if isinstance(exc,VisualHold):
                 code=str(exc)
-                return code if code in {"VISUAL_EVIDENCE_HOLD","PNG_HEADER_OR_BOUND","PNG_DIMENSIONS","PNG_INCOMPLETE","OUTPUT_PATH","OUTPUT_EXISTS","STAGE_ORDER","WINDOW_BEFORE","CHECKPOINT_BEFORE","WINDOW_AFTER","CHECKPOINT_AFTER","IMAGE_READBACK","RECEIPT_INCOMPLETE","FIXTURE_PAYLOAD_BOUND","FIXTURE_READ_COMMAND","FIXTURE_READ_BOUND","FIXTURE_BYTES_MISMATCH","FIXTURE_PREFIX_SHORT","FIXTURE_SCOPE"} else "VISUAL_EVIDENCE_HOLD"
+                return code if code in {"VISUAL_EVIDENCE_HOLD","PNG_HEADER_OR_BOUND","PNG_DIMENSIONS","PNG_INCOMPLETE","OUTPUT_PATH","OUTPUT_EXISTS","STAGE_ORDER","WINDOW_BEFORE","CHECKPOINT_BEFORE","WINDOW_AFTER","CHECKPOINT_AFTER","IMAGE_READBACK","RECEIPT_INCOMPLETE","FIXTURE_PAYLOAD_BOUND","FIXTURE_READ_COMMAND","FIXTURE_READ_BOUND","FIXTURE_BYTES_MISMATCH","FIXTURE_PREFIX_SHORT","FIXTURE_SCOPE","PHOTO_STYLE_TITLE","PHOTO_STYLE_PALETTE"} else "VISUAL_EVIDENCE_HOLD"
             if isinstance(exc,Hold):return "OBSERVED_TOUCH"
             if isinstance(exc,subprocess.TimeoutExpired):return "TIMEOUT"
             if isinstance(exc,subprocess.CalledProcessError):return "COMMAND"
@@ -1328,18 +1328,23 @@ def main():
         capture("history-detail",lambda t:seen(t,"history_selected_heading","Synthetic prior meeting") and not seen(t,"history_row",description,True))
         # Selected synthetic saved image only; no camera intent or permission.
         transition("PHOTO6_OPEN","photo_view",row_desc,lambda t:seen(t,"photo_image","Saved local photo",True),True)
+        from photo_modal_style_oracle import title_bounds,dark_title
         def photo_checkpoint(t):
             n=node(t,"photo_image","Saved local photo",True)
             if n is None:return False
             bounds=box(n.get("bounds",""));safe=source_safe(sh("dumpsys","window","displays"),width,height)
+            title_bounds(t,bounds,safe)
             return inside(bounds,safe) and photo_close_evidence(t,width,height,dpi,safe)=="READY"
         def photo_shot():
             t=tree();require(photo_checkpoint(t),"Exact photo viewport")
-            n=node(t,"photo_image","Saved local photo",True)
+            n=node(t,"photo_image","Saved local photo",True);bounds=box(n.get("bounds",""))
+            title=title_bounds(t,bounds,source_safe(sh("dumpsys","window","displays"),width,height))
             png=shot();require(photo_orientation_oracle(png,box(n.get("bounds","")),6),"Exact synthetic image")
+            require(dark_title(png,title,width,height),"Exact dark photo title")
             require(own(),"Photo window changed")
             return png
         capture("saved-photo",photo_checkpoint,photo_shot)
+        print("PRODUCT_UI_PHOTO_MODAL_STYLE:PASS",flush=True)
         transition("PHOTO6_CLOSE","photo_close","Close",lambda t:photo_return_evidence(t,row_desc,"Synthetic prior meeting",width,height) in {"ROW_VISIBLE","HEADER_BACK_VISIBLE"})
         with visual_phase("ORIGINALS_READ"):
             exact_original(photo_name,photo_bytes);exact_original("meeting.json",payload)

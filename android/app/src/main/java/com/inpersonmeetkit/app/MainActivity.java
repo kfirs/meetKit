@@ -704,7 +704,11 @@ public class MainActivity extends Activity {
             int visibleHeight=getWindow().getDecorView().getHeight();if(visibleHeight<=0)visibleHeight=getResources().getDisplayMetrics().heightPixels;
             image.setMaxHeight(Math.min(dp(420),Math.max(1,visibleHeight/2)));image.setScaleType(ImageView.ScaleType.FIT_CENTER);identify(image,"photo_image");
             ScrollView wrap=new ScrollView(this);wrap.addView(image);
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle(label).setMessage(saved?"Saved local photo":"Unverified partial photo. Original retained.").setView(wrap).setPositiveButton("Close",null).create();
+            int mediaTheme=getResources().getIdentifier("MeetMeKitPhotoDialogTheme","style",getPackageName());
+            AlertDialog.Builder photoDialog=new AlertDialog.Builder(this,mediaTheme!=0?mediaTheme:android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle(label).setView(wrap).setPositiveButton("Close",null);
+            if(!saved)photoDialog.setMessage("Unverified partial photo. Original retained.");
+            AlertDialog dialog=photoDialog.create();
             selectedMediaDialog=dialog;
             dialog.setOnDismissListener(d->{image.setImageDrawable(null);if(selected[0]!=null){selected[0].recycle();selected[0]=null;}if(selectedMediaDialog==dialog)selectedMediaDialog=null;});dialog.show();Button close=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             close.setAllCaps(false);close.setText("Close");close.setContentDescription("Close");close.setMinHeight(dp(48));close.setMinimumHeight(dp(48));close.setMinWidth(dp(64));close.setMinimumWidth(dp(64));identify(close,"photo_close");

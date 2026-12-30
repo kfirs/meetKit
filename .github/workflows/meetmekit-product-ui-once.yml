@@ -3,18 +3,18 @@
 name: One-shot MeetMeKit actual product no-mic smoke
 on:
   push:
-    branches: [codex/meetkit-v52-detail-visual-qualification]
+    branches: [codex/meetkit-v52-photo-modal-qualification]
     paths: ['.github/workflows/meetmekit-product-ui-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-v52-detail-visual-one-shot
+  group: meetmekit-v52-photo-modal-one-shot
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v52-detail-visual-qualification' && github.event.before == '97bfe87858d5dd3e0339303f9ed25c563a048ad3'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v52-photo-modal-qualification' && github.event.before == '736b553cc1fc9541cb0b98c775b44a0c24b7d956'
     env:
-      MEETKIT_APPROVED_PARENT: 97bfe87858d5dd3e0339303f9ed25c563a048ad3
+      MEETKIT_APPROVED_PARENT: 736b553cc1fc9541cb0b98c775b44a0c24b7d956
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

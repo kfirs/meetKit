@@ -14,6 +14,7 @@ def check(log,folder):
  lines=raw.read_text(encoding='utf-8').splitlines(); ergonomics(lines)
  need(sum(x in ('PRODUCT_UI_FIXTURE_READ:EXACT_FIRST','PRODUCT_UI_FIXTURE_READ:EXACT_AFTER_PREFIX') for x in lines)==2)
  need(lines.count('PRODUCT_UI_VISUAL_PHASE:ORIGINALS_READ:PASS')==1)
+ need(lines.count('PRODUCT_UI_PHOTO_MODAL_STYLE:PASS')==1)
  need(lines.count('PRODUCT_UI_SCOPE:VISUAL_ONLY_PASS')==1 and lines.count('PRODUCT_UI_STAGE:CLEANUP:PASS')==1)
  need(tuple(x for x in lines if x.startswith('PRODUCT_UI_VISUAL:'))==tuple('PRODUCT_UI_VISUAL:'+s+':PASS' for s in STAGES))
  need(tuple(x for x in lines if x.startswith('PRODUCT_UI_VISUAL_TOUCH:'))==tuple('PRODUCT_UI_VISUAL_TOUCH:'+s+':PASS' for s in ('MEETINGS','OPEN','PHOTO6_OPEN','PHOTO6_CLOSE','SETTINGS')))
