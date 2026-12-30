@@ -243,6 +243,31 @@ class StockContract(unittest.TestCase):
             local.unlink();local.symlink_to(Path(d)/"absent.xml")
             with self.assertRaisesRegex(H.Hold,"INSTALL_UI_READ_COMMAND"):
                 H.read_install_sample("emulator-5554",0,runner)
+    def test_readonly_inset_diagnostic_is_fixed_and_never_returns_touch(self):
+        r=ET.Element("hierarchy");own=node(S.STOCK,"","android.widget.FrameLayout",b="[0,0][720,1280]")
+        own.append(node(S.STOCK,S.STOCK+":id/shutter_button","android.widget.ImageView","Shutter"));r.append(own)
+        owner=lambda:S.STOCK_COMPONENT
+        diag=lambda raw:S.stock_readonly_inset_diagnostic(lambda:raw,lambda:r,owner)
+        self.assertEqual(diag(RAW),"STOCK_DIAG_SAFE_TARGET_PRESENT")
+        self.assertEqual(diag(RAW.replace("mDisplayId=0","mDisplayId=1")),"STOCK_DIAG_INSETS_DISPLAY")
+        self.assertEqual(diag(RAW.replace("type=mandatorySystemGestures","type=unknown",1)),"STOCK_DIAG_INSETS_FORMAT")
+        no_gesture="\n".join(l for l in RAW.splitlines() if "id=a5 " not in l)
+        self.assertEqual(diag(no_gesture),"STOCK_DIAG_STOCK_INSETS_GESTURES_MISSING")
+        self.assertEqual(diag(RAW.replace("frame=[0,0][720,48]","frame=PRIVATE_TEXT",1)),"STOCK_DIAG_INSETS_SOURCE_ROW")
+        own[0].set("bounds","[100,1170][300,1270]")
+        self.assertEqual(diag(RAW),"STOCK_DIAG_TARGET_NOT_READY")
+        own.set("bounds","[0,0][0,0]")
+        self.assertEqual(diag(RAW),"STOCK_DIAG_STOCK_WINDOW_BOUNDS")
+        self.assertEqual(S.stock_readonly_inset_diagnostic(lambda:RAW,lambda:r,lambda:"other"),"STOCK_DIAG_OWNER")
+        from unittest.mock import patch
+        with patch.object(S,"stock_source_safe",side_effect=S.Hold("PRIVATE_TEXT")):
+            self.assertEqual(diag(RAW),"STOCK_DIAG_UNKNOWN")
+        source=Path(H.__file__).read_text()
+        camera_result=source.split("    def camera_result(",1)[1].split("    def wait_return(",1)[0]
+        self.assertIn("stock_readonly_inset_diagnostic",camera_result)
+        self.assertIn("raise Hold(reason)",camera_result)
+        self.assertNotIn("stock_control(",camera_result)
+        self.assertNotIn("input",camera_result)
     def test_stock_exact_jpeg_decode_and_retained_manifest(self):
         j=record();req=[(P,0x4000),(Q,0x4001)];photo=S.snapshot(enc(j),M,req,"finished")
         self.assertEqual(S.validate_jpeg(JPEG,photo),(160,120))

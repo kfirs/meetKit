@@ -1175,11 +1175,11 @@ def main():
         wait_stock_camera(expected);assert_offline();assert_op(True);notice(True)
         req=C.pending(manifest(meeting),meeting,camera_requests);camera_requests.append(req)
         require(read_photo(meeting,req[0],".camera.tmp")==b"" and photo_absent(meeting,req[0]),"CAMERA_STAGE_NOT_FRESH")
-        stock_control("SHUTTER")
-        # Actual stock review/confirmation or cancellation; never use hidden intent,
-        # Back fallback, blind coordinates or alternate camera permission grant.
-        stock_control("DONE" if accepted else "CANCEL")
-        return req[0]
+        # This exact one-shot is read-only after stock preview opens. Even
+        # valid inset/target evidence is reported as a diagnostic HOLD, not a
+        # completed photo or authorization for any stock control touch.
+        reason=S.stock_readonly_inset_diagnostic(lambda:sh("dumpsys","window","displays",timeout=5),dump,current_component,SCREEN_W,SCREEN_H)
+        raise Hold(reason)
     def wait_return(meeting,accepted):
         deadline=time.monotonic()+12
         while time.monotonic()<deadline:

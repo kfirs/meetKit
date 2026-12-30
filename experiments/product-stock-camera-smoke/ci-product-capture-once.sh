@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Inert until an exact, separately authorized one-shot workflow invokes it.
 set -euo pipefail
-# Scope fixed before any startup; separately reviewed one-shot may select full.
+# Scope fixed before any startup; this exact revision is read-only at stock preview.
 capture_scope=stock-camera
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-stock-camera-smoke"; shared="$repo/experiments/product-ui-smoke"

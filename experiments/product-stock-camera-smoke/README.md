@@ -126,3 +126,18 @@ bounds stable across three fresh observations, current focus and safe bounds.
 No touching reserved edges. If actual shutter still intersects mandatory
 or any active/reserved geometry, it still holds. Source evidence does not
 establish actual bar or gesture state for the prior run.
+
+Run 52642810344 reached PHOTO_SUCCESS:CAMERA_INSETS_UNCONFIRMED with ACTIVE
+and cleanup INACTIVE, but the wrapper collapsed the exact underlying parser
+reason. This next-wave one-shot is explicitly diagnostic-only after the
+normal fresh synthetic product opens the stock preview. It does not touch
+shutter, Review, location prompt, or any camera control. At the same exact
+stock Activity and fresh pending staging proof, one authoritative stock
+insets input is passed to the unchanged parser. Only a fixed reason enum
+from that parser is emitted; on valid display proof, existing safe-tree,
+owner-root and exact shutter predicate may categorize readiness read-only.
+Unknown errors, owner changes and foreign/overlay state hold. No raw
+geometry, IDs, text, screenshot, or hierarchy leaves the isolated guest.
+Even SAFE_TARGET_PRESENT is still PHOTO_SUCCESS:HOLD, no photo captured
+and no stock capability claim. Existing finally removes the synthetic
+product/guest, with microphone inactivity proof or explicit UNKNOWN.

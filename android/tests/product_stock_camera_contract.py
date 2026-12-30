@@ -260,6 +260,40 @@ def stock_window_safe(tree,display_safe,width=720,height=1280):
     need(U.inside(safe,display_safe) and U.inside(safe,b),"STOCK_WINDOW_BOUNDS")
     return safe
 
+# Fixed diagnostic vocabulary from the existing reviewed parser; never
+# serialize source rows, arbitrary errors, coordinates, or hierarchy text.
+STOCK_INSET_FAILURES=frozenset({
+ "INSETS_BOUNDED","INSETS_DISPLAY","INSETS_CONTROLLER","INSETS_STATE_HEADER",
+ "INSETS_STATE_END","INSETS_SCREEN_MISSING_OR_DUPLICATE","INSETS_SCREEN_FORMAT",
+ "INSETS_SCREEN","INSETS_SOURCE_ROW","INSETS_CONFLICT","INSETS_FORMAT",
+ "INSETS_FRAME","INSETS_NONEDGE","STOCK_INSETS_BARS","STOCK_INSETS_BAR_EDGE",
+ "STOCK_INSETS_GESTURES_MISSING","STOCK_INSETS_GESTURES_EMPTY","INSETS_SAFE",
+ "STOCK_WINDOW_ROOT","STOCK_WINDOW_BOUNDS",
+})
+def stock_readonly_inset_diagnostic(read_insets,read_tree,own_component,width=720,height=1280):
+    """One current stock-camera observation, no action or coordinate returned."""
+    if own_component()!=STOCK_COMPONENT:return "STOCK_DIAG_OWNER"
+    raw=read_insets()
+    if own_component()!=STOCK_COMPONENT:return "STOCK_DIAG_OWNER"
+    try:display_safe=stock_source_safe(raw,width,height)
+    except Hold as exc:
+        return "STOCK_DIAG_"+str(exc) if str(exc) in STOCK_INSET_FAILURES else "STOCK_DIAG_UNKNOWN"
+    if own_component()!=STOCK_COMPONENT:return "STOCK_DIAG_OWNER"
+    tree=read_tree()
+    if own_component()!=STOCK_COMPONENT:return "STOCK_DIAG_OWNER"
+    try:
+        tree=C.safe_tree(tree,STOCK,display_safe)
+        safe=stock_window_safe(tree,display_safe,width,height)
+    except C.CameraHold:return "STOCK_DIAG_TREE_OVERLAY_OR_FOREIGN"
+    except Hold as exc:
+        return "STOCK_DIAG_"+str(exc) if str(exc) in STOCK_INSET_FAILURES else "STOCK_DIAG_UNKNOWN"
+    # The existing parser and selector are unchanged. Even positively ready
+    # evidence is diagnostic only and does not authorize touching the shutter.
+    try:ready=stock_target(tree,safe,"SHUTTER") is not None
+    except Hold:return "STOCK_DIAG_TARGET_HOLD"
+    if own_component()!=STOCK_COMPONENT:return "STOCK_DIAG_OWNER"
+    return "STOCK_DIAG_SAFE_TARGET_PRESENT" if ready else "STOCK_DIAG_TARGET_NOT_READY"
+
 def validate_zip(data,stored,meeting,expected):
     need(0<len(data)<=MAX_ZIP,"CAMERA_ZIP_LIMIT")
     j,ids=C.journal(stored,meeting)
