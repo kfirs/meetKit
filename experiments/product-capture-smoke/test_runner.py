@@ -32,6 +32,22 @@ class CaptureRunnerTest(unittest.TestCase):
                 safe,bad=r.collect("\n".join(lines));self.assertFalse(r.verified(safe,bad))
         safe,bad=r.collect("\n".join(good*4));self.assertTrue(bad);self.assertLessEqual(len(safe),r.MAX_MARKERS)
 
+    def test_recovered_command_diagnostic_does_not_mask_terminal_hold(self):
+        good=passing("full");insert=good.index("PRODUCT_CAPTURE:RESUME:PASS")
+        transient="PRODUCT_CAPTURE_RECOVERED_COMMAND:RESUME:OTHER"
+        good.insert(insert,transient)
+        safe,bad=r.collect("\n".join(good));self.assertTrue(r.verified(safe,bad,"full"))
+        for lines in (good+["PRODUCT_CAPTURE_HOLD:RESUME:COMMAND_OTHER"],
+                      [x.replace("PRODUCT_CAPTURE:RESUME:PASS","PRODUCT_CAPTURE:RESUME:HOLD") for x in good],
+                      [x for x in good if x!="PRODUCT_CAPTURE:FINISH:PASS"],
+                      good+["PRODUCT_CAPTURE_CLEANUP:UNKNOWN"]):
+            safe,bad=r.collect("\n".join(lines));self.assertFalse(r.verified(safe,bad,"full"))
+        # Guard against classifying a command recovered before required
+        # boundary/actual stage completion or dropping fatal details.
+        source=(REPO/"android/tests/product_capture_smoke.py").read_text()
+        self.assertIn('assert_offline();command_diagnostics(True);emit(stage,"PASS")',source)
+        self.assertIn('command_diagnostics(False);emit(stage,"HOLD")',source)
+        self.assertIn('else:pending_command_diagnostics.add(kind)',source)
     def test_exact_full_and_core_scopes_cannot_mix(self):
         for scope in ("core","full"):
             good=passing(scope);safe,bad=r.collect("\n".join(good))
@@ -160,7 +176,7 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Only exact parent/pinned lab substitutions and the reviewed synthetic screenshot step are allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","c6a95ec57ddcf22be18d2d0e8ed1c38b9f3070e3")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","fe5298267e3a1a6b5655b9608dc038fa72e096f9")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             expected=expected.replace('      MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48\n',"      MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48\n      MEETKIT_CAPTURE_ANIMATION_PROOF: '1'\n")

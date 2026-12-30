@@ -795,7 +795,7 @@ def main():
     parser.add_argument("--scope",choices=("core","full"),required=True)
     parser.add_argument("--animation-folder",type=Path)
     a=parser.parse_args();include_notes=a.scope=="full";animation=None
-    stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set();observed_start_id=""
+    stage="ISOLATION";installed=False;journey_complete=False;topology_unavailable_reported=False;radio_reported=set();observed_start_id="";pending_command_diagnostics=set()
     def adb(*args,timeout=8):
         try:return run_cmd(["adb","-s",a.serial,*args],timeout=timeout)
         except Hold as exc:
@@ -803,7 +803,7 @@ def main():
                 pair=args[:3]
                 kind="WINDOW" if pair==("shell","dumpsys","window") else "IME" if pair==("shell","dumpsys","input_method") else "INPUT" if args[:2]==("shell","input") else "APPOPS" if pair==("shell","cmd","appops") else "NOTIFICATION" if pair==("shell","cmd","notification") else "JOURNAL" if args[:2]==("shell","run-as") else "DUMP" if pair==("shell","uiautomator","dump") else "OTHER"
                 if stage=="NOTE":print("PRODUCT_CAPTURE_NOTE_COMMAND_HOLD:"+kind,flush=True)
-                else:print("PRODUCT_CAPTURE_HOLD:"+stage+":COMMAND_"+kind,flush=True)
+                else:pending_command_diagnostics.add(kind)
             raise
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
     def dump(timeout=8):
@@ -1107,9 +1107,18 @@ def main():
         except VisualHold as exc:
             code=str(exc);raise Hold(code if re.fullmatch(r"[A-Z_]+",code) else "ANIMATION_HOLD") from None
         print("PRODUCT_CAPTURE_ANIMATION:"+phase.upper()+(":TERMINAL_SCREENSHOTS" if phase=="finished" else ":PASS"),flush=True)
+    def command_diagnostics(recovered):
+        # Low-level commands may be caught by optional guest probes. They
+        # are classified recovered only after the complete stage and its
+        # mandatory boundary succeed; a terminating exception stays HOLD.
+        for kind in sorted(pending_command_diagnostics):
+            marker=("PRODUCT_CAPTURE_RECOVERED_COMMAND:"+stage+":"+kind if recovered else "PRODUCT_CAPTURE_HOLD:"+stage+":COMMAND_"+kind)
+            print(marker,flush=True)
+        pending_command_diagnostics.clear()
     def stage_begin(value):
-        nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
-    def stage_pass():assert_offline();emit(stage,"PASS")
+        nonlocal stage;require(not pending_command_diagnostics,"COMMAND_DIAGNOSTIC_UNFLUSHED");stage=value;emit(stage,"BEGIN");assert_offline()
+    def stage_pass():
+        assert_offline();command_diagnostics(True);emit(stage,"PASS")
     try:
         print("PRODUCT_CAPTURE_SCOPE:"+("FULL_NOTE_AND_CORE" if include_notes else "CORE_ONLY_NOTE_NOT_EXERCISED"),flush=True)
         emit(stage,"BEGIN")
@@ -1282,11 +1291,11 @@ def main():
             for name,digest in animation.finish():print("PRODUCT_CAPTURE_ANIMATION_IMAGE:"+name+":"+digest,flush=True)
         stage_begin("COMPLETE");journey_complete=True;return 0
     except Hold as exc:
-        emit(stage,"HOLD")
+        command_diagnostics(False);emit(stage,"HOLD")
         code=str(exc);print("PRODUCT_CAPTURE_HOLD:"+stage+":"+(code if re.fullmatch(r"[A-Z_]+",code) else "CONTRACT_HOLD"),flush=True)
         return 1
     except (KeyError,ValueError,UnicodeError,ET.ParseError,OSError,subprocess.SubprocessError,TypeError,ImportError):
-        emit(stage,"HOLD");print("PRODUCT_CAPTURE_HOLD:"+stage+":CONTRACT_HOLD",flush=True)
+        command_diagnostics(False);emit(stage,"HOLD");print("PRODUCT_CAPTURE_HOLD:"+stage+":CONTRACT_HOLD",flush=True)
         return 1
     finally:
         if installed:
