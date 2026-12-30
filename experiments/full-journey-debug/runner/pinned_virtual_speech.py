@@ -21,20 +21,31 @@ def verify_grpc_argv(args):
     need(type(args) is list and all(type(a) is str for a in args),'GRPC_ARGV')
     flags=[a for a in args if a.startswith('-grpc') or a.startswith('-gnss-grpc')]
     need(flags==['-grpc-use-token'],'GRPC_FLAGS')
+    need(not any(a=='-port' or a=='-ports' or a.startswith('-port=') or a.startswith('-ports=') for a in args),'FIXED_PORT_OVERRIDE')
     need(not set(args)&{'-qemu','-audio','-audio-in','-audio-out','-audiodev','-allow-host-audio','-webcam'},'MEDIA_OVERRIDE')
     return True
 
-def verify_listener_receipt(raw,pid):
-    """Require one literal loopback socket at the fixed port, exact owner.
-    Unrecognized, wildcard, foreign, duplicate and ambiguous receipts HOLD.
+LISTENER_PREFIX={5554:'CONSOLE',5555:'ADB',8554:'GRPC'}
+LISTENER_SUFFIXES=('ABSENT','DUPLICATE','LOOPBACK','OWNER','READ')
+LISTENER_CODES=frozenset(prefix+'_LISTENER_'+suffix for prefix in LISTENER_PREFIX.values() for suffix in LISTENER_SUFFIXES)
+
+def verify_fixed_listener(raw,pid,port):
+    """Only one literal loopback listener per pinned default endpoint.
+    A bounded finite reason, never raw socket output, is returned on HOLD.
     """
-    need(type(raw) is str and len(raw)<=65536 and type(pid) is int and pid>1,'GRPC_LISTENER_READ')
+    need(type(port) is int and port in LISTENER_PREFIX,'GRPC_LISTENER_READ')
+    prefix=LISTENER_PREFIX[port]+'_LISTENER_'
+    need(type(raw) is str and len(raw)<=65536 and type(pid) is int and pid>1,prefix+'READ')
     rows=[x.strip() for x in raw.splitlines() if x.strip()]
-    need(len(rows)==1,'GRPC_LISTENER_COUNT')
+    need(bool(rows),prefix+'ABSENT')
+    need(len(rows)==1,prefix+'DUPLICATE')
     line=rows[0];columns=line.split()
-    need(len(columns)>=6 and columns[0]=='LISTEN' and columns[3] in {'127.0.0.1:'+str(PORT),'[::1]:'+str(PORT)},'GRPC_LISTENER_LOOPBACK')
-    need(re.findall(r'pid=([0-9]+)',line)==[str(pid)],'GRPC_LISTENER_OWNER')
+    need(len(columns)>=6 and columns[0]=='LISTEN' and columns[3] in {'127.0.0.1:'+str(port),'[::1]:'+str(port)},prefix+'LOOPBACK')
+    need(re.findall(r'pid=([0-9]+)',line)==[str(pid)],prefix+'OWNER')
     return columns[3]
+
+def verify_listener_receipt(raw,pid):
+    return verify_fixed_listener(raw,pid,PORT)
 
 def verify_exact_listener(pid):
     try:raw=subprocess.check_output(['ss','-H','-ltnp','sport = :8554'],text=True,stderr=subprocess.PIPE,timeout=5)

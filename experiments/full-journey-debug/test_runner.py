@@ -157,9 +157,9 @@ decoder_setup_host /unused
         self.assertIn('--require-pass --scope "$capture_scope"',inner)
         self.assertEqual(inner.count('audio_capture=True'),2)
         self.assertEqual(inner.count('print("HOST_BOUNDARY_HOLD:"+exc.code,file=sys.stderr)'),2)
-        self.assertIn("HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ENV_FORMAT|ENV_PATHS|ENV_AUDIO|ENV_OVERRIDE|ENV_LIBRARY|ENV_ENGINE|ADB_OVERRIDE|HOST_NETWORK|GRPC_LISTENER_COUNT|GRPC_LISTENER_LOOPBACK|GRPC_LISTENER_OWNER|GRPC_LISTENER_READ)",outer)
+        self.assertIn("HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ENV_FORMAT|ENV_PATHS|ENV_AUDIO|ENV_OVERRIDE|ENV_LIBRARY|ENV_ENGINE|ADB_OVERRIDE|HOST_NETWORK|CONSOLE_LISTENER_ABSENT|CONSOLE_LISTENER_DUPLICATE|CONSOLE_LISTENER_LOOPBACK|CONSOLE_LISTENER_OWNER|CONSOLE_LISTENER_READ|ADB_LISTENER_ABSENT|ADB_LISTENER_DUPLICATE|ADB_LISTENER_LOOPBACK|ADB_LISTENER_OWNER|ADB_LISTENER_READ|GRPC_LISTENER_ABSENT|GRPC_LISTENER_DUPLICATE|GRPC_LISTENER_LOOPBACK|GRPC_LISTENER_OWNER|GRPC_LISTENER_READ)",outer)
         host_reason_filter=next(line.split("'")[1] for line in outer.splitlines() if "grep -E" in line and "HOST_BOUNDARY_HOLD:" in line)
-        host_codes=("IDENTITY","NAMESPACE","PRIVILEGE","EXECUTABLE","ARGV","MEDIA","ENVIRONMENT","ADB_OVERRIDE","HOST_NETWORK","GRPC_LISTENER_COUNT","GRPC_LISTENER_LOOPBACK","GRPC_LISTENER_OWNER","GRPC_LISTENER_READ")
+        host_codes=("IDENTITY","NAMESPACE","PRIVILEGE","EXECUTABLE","ARGV","MEDIA","ENVIRONMENT","ADB_OVERRIDE","HOST_NETWORK","CONSOLE_LISTENER_ABSENT","CONSOLE_LISTENER_DUPLICATE","CONSOLE_LISTENER_LOOPBACK","CONSOLE_LISTENER_OWNER","CONSOLE_LISTENER_READ","ADB_LISTENER_ABSENT","ADB_LISTENER_DUPLICATE","ADB_LISTENER_LOOPBACK","ADB_LISTENER_OWNER","ADB_LISTENER_READ","GRPC_LISTENER_ABSENT","GRPC_LISTENER_DUPLICATE","GRPC_LISTENER_LOOPBACK","GRPC_LISTENER_OWNER","GRPC_LISTENER_READ")
         finite=["HOST_BOUNDARY_HOLD:"+code for code in host_codes]
         malformed=["HOST_BOUNDARY_HOLD:UNRECOGNIZED","HOST_BOUNDARY_HOLD:NAMESPACE extra","prefix HOST_BOUNDARY_HOLD:ARGV","HOST_BOUNDARY_HOLD:ENVIRONMENT=/private","raw host detail"]
         output=subprocess.run(["grep","-E",host_reason_filter],input="\n".join(finite+malformed)+"\n",capture_output=True,text=True,check=True,timeout=5)
@@ -187,11 +187,12 @@ decoder_setup_host /unused
             self.assertEqual((len(parent),len(run),len(lab)),(1,1,1))
             expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT",parent[0]).replace("REPLACE_WITH_APPROVED_PASS_RUN_ID",run[0]).replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX",lab[0])
             self.assertEqual(actual,expected)
-        exact="refs/heads/codex/meetkit-journeytest-f2-loopback"
+        exact="refs/heads/codex/meetkit-journeytest-f2-defaultports"
         self.assertEqual(outer.count(exact),2)
         self.assertEqual((ROOT/"runner/product_capture_smoke.py").read_text().count(exact),1)
         self.assertIn('capture_scope=core',outer);self.assertIn('animation_proof=0',outer)
-        self.assertIn('-port 5554 -grpc-use-token',inner)
+        self.assertIn('-camera-front none -grpc-use-token',inner)
+        self.assertNotRegex(inner,r'(?m)(?:^|\s)-ports?(?:[=\s])')
         self.assertNotIn('-grpc 8554',inner)
         self.assertIn('journey_receipt.py',outer);self.assertIn('journey_receipt.py',inner)
         self.assertNotIn('legacy-audio-installation-v1',inner)

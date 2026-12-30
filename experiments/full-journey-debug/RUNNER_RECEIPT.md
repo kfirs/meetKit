@@ -16,3 +16,6 @@ Serial run 52770726144 passed all SDK pins and exact executable APK package but 
 ## Prior author checks
 
 Original-compatible capture parser 33, active view 12, note observer parser 9, animation 10, package/gRPC scope 2; synthetic post-Finish/voice hooks 20; outer static guard 6; exact journey receipt 2; animation/viewport wrapper receipt 2 = **96 passed**. Bash syntax and capability index pass. Combined prior full API35 source compile and actual bare-resource AAPT package/network verification passed. No executable combined APK install/emulator runtime occurred during runner preparation. Independent final exact review and one bounded actual hosted run remain required.
+
+## Inert default-port correction (source only)
+Against product SQLite base 91e3c5a0a0edb1e7fc1b185941f09ea59bbea8f7, remove explicit ADB/telnet emulator port selection, which can suppress the official default gRPC listener. Keep explicit token authorization only. Require one exact owned literal-loopback listener each at 5554, 5555 and 8554; absent, duplicate, wildcard or foreign listeners fail with finite labels, before RPC or capture. No physical media, guest root, network or token guard changes. The one-shot template stays inert and old workflows untouched. No hosted run, APK runtime or real capture result claimed.

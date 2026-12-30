@@ -4,6 +4,9 @@ class Tests(unittest.TestCase):
  def test_valid_scope(self): self.assertTrue(verify_grpc_argv(['emulator','-grpc-use-token']))
  def test_no_token(self): self.assertRaises(Hold,verify_grpc_argv,['emulator'])
  def test_other_port(self): self.assertRaises(Hold,verify_grpc_argv,['emulator','-grpc',str(PORT),'-grpc-use-token'])
+ def test_explicit_default_ports_rejected(self):
+  for flag in ('-port','-ports','-port=5554','-ports=5554,5555'):
+   self.assertRaises(Hold,verify_grpc_argv,['emulator',flag,'-grpc-use-token'])
  def test_override(self): self.assertRaises(Hold,verify_grpc_argv,['emulator','-grpc-use-token','-allow-host-audio'])
  def test_extra_flag(self): self.assertRaises(Hold,verify_grpc_argv,['emulator','-grpc-use-token','-grpc-tls-key','x'])
  def test_exact_format_and_chunks(self): self.assertEqual(FORMAT,b'\x08\xc4\xd8\x02\x18\x01'); self.assertEqual(packet(b'\x00\x00',True),b'\x0a\x06'+FORMAT+b'\x1a\x02\x00\x00');self.assertEqual(packet(b'\x00\x00'),b'\x1a\x02\x00\x00')
