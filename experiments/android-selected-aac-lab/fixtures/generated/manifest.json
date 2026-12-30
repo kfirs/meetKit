@@ -1,0 +1,92 @@
+{
+  "scope": "Synthetic generated Noa/ReNikud voice only; no person/meeting audio",
+  "source_sha256": "b92abc43cd82afbb9bb8a876690cfcfc0c1ddd1e3123ac3cf6b7876d1715a838",
+  "encoder": "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "fixtures": {
+    "short.m4a": {
+      "sha256": "97243abbb19ea7ea29a044575aecde12347133a47c66e1f21bc61c86151177f7",
+      "bytes": 105413,
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "aac",
+            "sample_rate": "16000",
+            "channels": 1,
+            "duration": "15.925000"
+          }
+        ],
+        "format": {
+          "duration": "15.925000"
+        }
+      },
+      "recipe": "exact WAV"
+    },
+    "long-a.m4a": {
+      "sha256": "59b5b27431be78c22a1dad5c91d2563f15b8e982782b754657915315c426b438",
+      "bytes": 425644,
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "aac",
+            "sample_rate": "16000",
+            "channels": 1,
+            "duration": "63.698000"
+          }
+        ],
+        "format": {
+          "duration": "63.698000"
+        }
+      },
+      "recipe": "exact WAV; repeated four times"
+    },
+    "long-b.m4a": {
+      "sha256": "6186cd20f5cad8d4127e5bd4a2a770d66c48f6f0d7cd5692f3a8f4aaeb7eb6fc",
+      "bytes": 424915,
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "aac",
+            "sample_rate": "16000",
+            "channels": 1,
+            "duration": "64.098000"
+          }
+        ],
+        "format": {
+          "duration": "64.098000"
+        }
+      },
+      "recipe": "exact WAV; repeated four times"
+    },
+    "silence.m4a": {
+      "sha256": "4525f85b23ea2dabf3162a67b39140b3eeb9b741c2d9b03be625bbb78e52e1e6",
+      "bytes": 1126,
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "aac",
+            "sample_rate": "16000",
+            "channels": 1,
+            "duration": "5.000000"
+          }
+        ],
+        "format": {
+          "duration": "5.000000"
+        }
+      },
+      "recipe": "-f"
+    },
+    "malformed.m4a": {
+      "sha256": "c2fd1506c09d5723b429f5d933ba0e82399552f0c5ef104639b80717d12282f3",
+      "bytes": 55,
+      "expected": "reject container; not a native audio result"
+    }
+  }
+}

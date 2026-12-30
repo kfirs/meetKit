@@ -1,0 +1,27 @@
+# Inert outside .github/workflows. Separate exact authorization required.
+name: One-shot MeetMeKit native x86 selected synthetic Hebrew AAC lab
+on:
+  push:
+    branches: [codex/meetkit-selected-aac-x86-qualification]
+    paths: ['.github/workflows/meetmekit-selected-aac-x86-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-selected-aac-x86-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-native-x86-selected-aac:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-selected-aac-x86-qualification' && github.event.before == '7f7ebf03ab52b85793911acd12ece3414c829c9c'
+    env:
+      MEETKIT_APPROVED_PARENT: 7f7ebf03ab52b85793911acd12ece3414c829c9c
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Permissionless isolated synthetic selected Hebrew AAC runtime
+        shell: bash
+        run: bash experiments/android-selected-aac-lab/ci-selected-aac-once.sh
