@@ -1,5 +1,5 @@
 import unittest
-from product_settings_smoke import verify_grpc_socket,apk_identity,PACKAGE,ACTIVITY
+from product_settings_smoke import verify_grpc_socket,apk_identity,PACKAGE,ACTIVITY,HostBoundaryHold
 from product_capture_smoke import note_own_window,PERMISSION_DIALOGS,RECORD,NOTIFY
 
 class JourneyScope(unittest.TestCase):
@@ -16,7 +16,9 @@ class JourneyScope(unittest.TestCase):
     def test_exact_grpc_owner_listener(self):
         good='LISTEN 0 128 127.0.0.1:8554 0.0.0.0:* users:(("qemu-system",pid=73,fd=55))'
         v6=good.replace('127.0.0.1:8554','[::1]:8554')
-        self.assertTrue(verify_grpc_socket(good,73));self.assertTrue(verify_grpc_socket(good+'\n'+v6,73))
-        for bad in ('',v6,good.replace('127.0.0.1','0.0.0.0'),good.replace('pid=73','pid=74'),good+'\n'+good,good.replace('pid=73','pid=73,pid=74')):
-            with self.assertRaises(AssertionError):verify_grpc_socket(bad,73)
+        self.assertEqual(verify_grpc_socket(good,73),'127.0.0.1:8554');self.assertEqual(verify_grpc_socket(v6,73),'[::1]:8554')
+        cases=[('', 'GRPC_LISTENER_COUNT'),(good+'\n'+v6,'GRPC_LISTENER_COUNT'),(good.replace('127.0.0.1','0.0.0.0'),'GRPC_LISTENER_LOOPBACK'),(v6.replace('[::1]','[::]'),'GRPC_LISTENER_LOOPBACK'),(good.replace('pid=73','pid=74'),'GRPC_LISTENER_OWNER'),(good+'\n'+good,'GRPC_LISTENER_COUNT'),(good.replace('pid=73','pid=73,pid=74'),'GRPC_LISTENER_OWNER')]
+        for bad,code in cases:
+            with self.assertRaises(HostBoundaryHold) as caught:verify_grpc_socket(bad,73)
+            self.assertEqual(caught.exception.code,code)
 if __name__=='__main__':unittest.main()

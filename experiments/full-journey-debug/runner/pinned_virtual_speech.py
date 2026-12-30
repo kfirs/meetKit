@@ -15,34 +15,29 @@ def need(ok,code):
 
 def verify_grpc_argv(args):
     """Additional predicate after existing host-process safety verifier.
-    Only reviewed exact authenticated local gRPC flag/port; no media override.
+    Require default loopback listener with explicit token authorization.
+    An explicit -grpc port requests wildcard binding and is forbidden.
     """
     need(type(args) is list and all(type(a) is str for a in args),'GRPC_ARGV')
     flags=[a for a in args if a.startswith('-grpc') or a.startswith('-gnss-grpc')]
-    need(sorted(flags)==['-grpc','-grpc-use-token'] and args.count('-grpc')==1 and args.count('-grpc-use-token')==1,'GRPC_FLAGS')
-    i=args.index('-grpc');need(i+1<len(args) and args[i+1]==str(PORT),'GRPC_PORT')
+    need(flags==['-grpc-use-token'],'GRPC_FLAGS')
     need(not set(args)&{'-qemu','-audio','-audio-in','-audio-out','-audiodev','-allow-host-audio','-webcam'},'MEDIA_OVERRIDE')
     return True
 
 def verify_listener_receipt(raw,pid):
-    """Parse only fixed-port LISTEN rows after exact host kernel namespace proof.
-    Port must be strictly local and owned by the same verified emulator PID.
-    Unknown or wildcard receipts hold even in an isolated namespace.
+    """Require one literal loopback socket at the fixed port, exact owner.
+    Unrecognized, wildcard, foreign, duplicate and ambiguous receipts HOLD.
     """
     need(type(raw) is str and len(raw)<=65536 and type(pid) is int and pid>1,'GRPC_LISTENER_READ')
-    selected=[]
-    for line in raw.splitlines():
-        columns=line.split()
-        if len(columns)<5 or columns[0]!='LISTEN':continue
-        local=columns[3]
-        if not local.endswith(':'+str(PORT)):continue
-        need(local in {'127.0.0.1:'+str(PORT),'[::1]:'+str(PORT)},'GRPC_LISTENER_LOOPBACK')
-        observed=re.findall(r'pid=([0-9]+)',line);need(observed==[str(pid)],'GRPC_LISTENER_OWNER');selected.append(local)
-    need('127.0.0.1:'+str(PORT) in selected and len(selected)==len(set(selected)) and len(selected)<=2,'GRPC_LISTENER_MISSING')
-    return True
+    rows=[x.strip() for x in raw.splitlines() if x.strip()]
+    need(len(rows)==1,'GRPC_LISTENER_COUNT')
+    line=rows[0];columns=line.split()
+    need(len(columns)>=6 and columns[0]=='LISTEN' and columns[3] in {'127.0.0.1:'+str(PORT),'[::1]:'+str(PORT)},'GRPC_LISTENER_LOOPBACK')
+    need(re.findall(r'pid=([0-9]+)',line)==[str(pid)],'GRPC_LISTENER_OWNER')
+    return columns[3]
 
 def verify_exact_listener(pid):
-    try:raw=subprocess.check_output(['ss','-H','-ltnp'],text=True,stderr=subprocess.PIPE,timeout=5)
+    try:raw=subprocess.check_output(['ss','-H','-ltnp','sport = :8554'],text=True,stderr=subprocess.PIPE,timeout=5)
     except (OSError,subprocess.SubprocessError):raise Hold('GRPC_LISTENER_READ') from None
     return verify_listener_receipt(raw,pid)
 
@@ -86,11 +81,14 @@ class SpeechInjection:
     positive capture only after ordinary recorder/AppOps/notice evidence. Do not
     fall back to physical input or fabricate a seal if registration fails.
     """
-    def __init__(self,grpc,token,boundary,pcm):
+    def __init__(self,grpc,token,boundary,pcm,endpoint):
+        need(endpoint in {'127.0.0.1:'+str(PORT),'[::1]:'+str(PORT)},'GRPC_LISTENER_LOOPBACK');self.endpoint=endpoint
         need(grpc.__version__=='1.76.0' and type(token) is str and len(token)>=16,'GRPC_CLIENT');self.grpc=grpc;self._token=token;self.boundary=boundary;self.pcm=pcm;self.active=threading.Event();self.stop=threading.Event();self.completed=threading.Event();self.error=None;self.total=0;self._thread=None
         need(14*RATE*2<=len(pcm)<=18*RATE*2 and len(pcm)%2==0,'FIXTURE_PCM')
     def _connect(self):
-        self.boundary();return self.grpc.insecure_channel('127.0.0.1:'+str(PORT),options=[('grpc.enable_retries',0)])
+        self._assert_endpoint();return self.grpc.insecure_channel(self.endpoint,options=[('grpc.enable_retries',0)])
+    def _assert_endpoint(self):
+        need(self.boundary()==self.endpoint,'GRPC_LISTENER_CHANGED')
     def preflight(self):
         with self._connect() as c:
             call=c.unary_unary(PREFIX+'getMicrophoneState',request_serializer=lambda b:b,response_deserializer=lambda b:b)
@@ -98,13 +96,13 @@ class SpeechInjection:
             except self.grpc.RpcError as e:need(e.code() in {self.grpc.StatusCode.UNAUTHENTICATED,self.grpc.StatusCode.PERMISSION_DENIED},'GRPC_AUTH_UNKNOWN')
             try:verify_state(call(b'',timeout=3,metadata=(('authorization','Bearer '+self._token),)))
             except self.grpc.RpcError:raise Hold('GRPC_AUTH_OR_MIC') from None
-        self.boundary()
+        self._assert_endpoint()
     def start(self):
         self.preflight();need(self._thread is None,'GRPC_ALREADY_STARTED')
         def stream():
             yield packet(bytes(CHUNK),True)
             if not self.active.wait(25) or self.stop.is_set():raise Hold('CAPTURE_NOT_CONFIRMED')
-            self.boundary()
+            self._assert_endpoint()
             # Exact blocking mode, 20ms bounded packets; offset/bytes counted.
             for i in range(0,len(self.pcm),CHUNK):
                 if self.stop.is_set():raise Hold('INJECTION_STOPPED')
@@ -114,14 +112,14 @@ class SpeechInjection:
                 with self._connect() as c:
                     call=c.stream_unary(PREFIX+'injectAudio',request_serializer=lambda b:b,response_deserializer=lambda b:b)
                     raw=call(stream(),timeout=60,metadata=(('authorization','Bearer '+self._token),));need(raw==b'' and self.total==len(self.pcm),'INJECTION_INCOMPLETE')
-                self.boundary();self.error=None
+                self._assert_endpoint();self.error=None
             except (Hold,self.grpc.RpcError):self.error='INJECTION_HOLD'
             except Exception:self.error='INJECTION_UNKNOWN'
             finally:self.completed.set()
         self._thread=threading.Thread(target=run,name='synthetic-speech',daemon=True);self._thread.start()
     def capture_confirmed(self,positive_recorder):
-        self.boundary();need(self._thread is not None and not self.completed.is_set() and positive_recorder() is True,'CAPTURE_NOT_CONFIRMED');self.active.set()
+        self._assert_endpoint();need(self._thread is not None and not self.completed.is_set() and positive_recorder() is True,'CAPTURE_NOT_CONFIRMED');self.active.set()
     def await_complete(self):
-        need(self.completed.wait(45) and self.error is None and self.total==len(self.pcm),'INJECTION_HOLD');self.boundary()
+        need(self.completed.wait(45) and self.error is None and self.total==len(self.pcm),'INJECTION_HOLD');self._assert_endpoint()
     def close(self):
-        self.stop.set();self.active.set();need(self._thread is None or self.completed.wait(65),'INJECTION_CLEANUP_HOLD');self.boundary()
+        self.stop.set();self.active.set();need(self._thread is None or self.completed.wait(65),'INJECTION_CLEANUP_HOLD');self._assert_endpoint()

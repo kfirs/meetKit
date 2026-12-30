@@ -776,7 +776,7 @@ def verify_ui_external_boundary(host,inventory,sh,probe):
     require(classification in GUEST_TOPOLOGY_STATES and radio in GUEST_RADIO_STATES,"Unknown diagnostic classification")
     return classification,radio
 
-HOST_BOUNDARY_CODES=frozenset({'IDENTITY','NAMESPACE','PRIVILEGE','EXECUTABLE','ARGV','MEDIA','ENVIRONMENT','ENV_FORMAT','ENV_PATHS','ENV_AUDIO','ENV_OVERRIDE','ENV_LIBRARY','ENV_ENGINE','ADB_OVERRIDE','HOST_NETWORK'})
+HOST_BOUNDARY_CODES=frozenset({'IDENTITY','NAMESPACE','PRIVILEGE','EXECUTABLE','ARGV','MEDIA','ENVIRONMENT','ENV_FORMAT','ENV_PATHS','ENV_AUDIO','ENV_OVERRIDE','ENV_LIBRARY','ENV_ENGINE','ADB_OVERRIDE','HOST_NETWORK','GRPC_LISTENER_COUNT','GRPC_LISTENER_LOOPBACK','GRPC_LISTENER_OWNER','GRPC_LISTENER_READ'})
 
 
 class HostBoundaryHold(Exception):
@@ -855,16 +855,13 @@ def _host_executable(executable,sdk):
 
 
 def verify_grpc_socket(text,pid):
-    # Fixed gRPC over token-authenticated IPv4 loopback, exact owning emulator.
-    # Forbid wildcard, foreign process, duplicate/socket ambiguity.
-    rows=[x.strip() for x in text.splitlines() if x.strip()]
-    require(1<=len(rows)<=2,"gRPC listener count")
-    local=[]
-    for line in rows:
-        fields=line.split();require(len(fields)>=6 and fields[0]=='LISTEN' and fields[3] in {'127.0.0.1:8554','[::1]:8554'},"gRPC local scope")
-        require(re.findall(r"pid=([0-9]+)",line)==[str(pid)],"gRPC listener owner");local.append(fields[3])
-    require('127.0.0.1:8554' in local and len(set(local))==len(local),"gRPC loopback scope")
-    return True
+    # Single strict parser for the host gate and each pre-RPC proof.
+    from pinned_virtual_speech import verify_listener_receipt,Hold as ListenerHold
+    try:return verify_listener_receipt(text,pid)
+    except ListenerHold as exc:
+        code=str(exc)
+        if code not in {'GRPC_LISTENER_COUNT','GRPC_LISTENER_LOOPBACK','GRPC_LISTENER_OWNER','GRPC_LISTENER_READ'}:code='GRPC_LISTENER_READ'
+        raise HostBoundaryHold(code) from None
 
 
 def verify_host_emulator(pid,netns,avd,serial,sdk,*,audio_capture=False):
@@ -887,8 +884,7 @@ def verify_host_emulator(pid,netns,avd,serial,sdk,*,audio_capture=False):
         require(Path(args[0]).resolve()==executable,"Engine argv0 mismatch")
         for flag,value in (('-avd',avd),('-port','5554'),('-camera-back','none'),('-camera-front','none')):
             require(args.count(flag)==1 and args.index(flag)+1<len(args) and args[args.index(flag)+1]==value,"Emulator argument mismatch")
-        require(args.count('-grpc')==1 and args.index('-grpc')+1<len(args) and args[args.index('-grpc')+1]=='8554' and args.count('-grpc-use-token')==1,"gRPC launch scope")
-        require(not any((x.startswith('-grpc') or x.startswith('-gnss-grpc')) and x not in {'-grpc','-grpc-use-token'} for x in args),"gRPC override")
+        require([x for x in args if x.startswith('-grpc') or x.startswith('-gnss-grpc')]==['-grpc-use-token'],"gRPC default-loopback launch scope")
         stage='MEDIA';require(args.count('-no-audio')==(0 if audio_capture else 1) and not set(args).intersection({'-qemu','-audio','-audio-in','-audio-out','-audiodev','-allow-host-audio','-webcam'}),"Media override")
         require(not Path('/dev/snd').exists() and not list(Path('/dev').glob('video*')),"Unexpected host media device")
         stage='ENVIRONMENT'
@@ -898,6 +894,7 @@ def verify_host_emulator(pid,netns,avd,serial,sdk,*,audio_capture=False):
         stage='HOST_NETWORK';output=lambda *a:subprocess.check_output(['ip',*a],text=True,timeout=5)
         links=output('-o','link','show');require(len(network_lines(links,'host links'))==1,"Host only loopback")
         verify_isolated_network(links,output('-o','-4','addr','show'),output('-o','-6','addr','show'),output('-o','-4','route','show','table','all'),output('-o','-6','route','show','table','all'))
+        stage='GRPC_LISTENER_READ'
         verify_grpc_socket(subprocess.check_output(['ss','-H','-ltnp','sport = :8554'],text=True,timeout=5),pid)
         return True
     except (AssertionError,OSError,UnicodeError,ValueError,subprocess.SubprocessError):raise HostBoundaryHold(stage) from None

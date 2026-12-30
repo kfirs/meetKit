@@ -95,7 +95,7 @@ inventory=$(read_receipt timeout -k 2 5 adb devices) || { echo "PRODUCT_VIRTUAL_
 mkfifo "$base/emulator-log.pipe"
 "$python" "$shared/bounded_log.py" "$base/emulator.log" 1048576 <"$base/emulator-log.pipe" &
 sinkpid=$!
-env -i HOME="$HOME" PATH="$PATH" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio LANG=C.UTF-8 TMPDIR="$base/tmp" "$ANDROID_HOME/emulator/emulator" -avd MeetMeKitVirtualCapture -no-metrics -no-window -accel on -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -port 5554 -grpc 8554 -grpc-use-token >"$base/emulator-log.pipe" 2>&1 &
+env -i HOME="$HOME" PATH="$PATH" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio LANG=C.UTF-8 TMPDIR="$base/tmp" "$ANDROID_HOME/emulator/emulator" -avd MeetMeKitVirtualCapture -no-metrics -no-window -accel on -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -port 5554 -grpc-use-token >"$base/emulator-log.pipe" 2>&1 &
 epid=$!
 boot=0
 for _ in $(seq 1 45); do

@@ -20,13 +20,13 @@ class Hooks:
     def install_model(self):self.boundary();self.ext.install_model();self.boundary()
     def _verified_grpc(self):
         need(self.host_boundary() is True,'HOOK_HOST_BOUNDARY')
-        proc=pathlib.Path('/proc')/str(self.pid);withargs=(proc/'cmdline').read_bytes().decode('utf-8','strict').rstrip('\x00').split('\x00');verify_grpc_argv(withargs);verify_exact_listener(self.pid)
+        proc=pathlib.Path('/proc')/str(self.pid);withargs=(proc/'cmdline').read_bytes().decode('utf-8','strict').rstrip('\x00').split('\x00');verify_grpc_argv(withargs);endpoint=verify_exact_listener(self.pid)
         proto=pathlib.Path(os.environ['ANDROID_HOME'])/'emulator/lib/emulator_controller.proto';need(proto.is_file() and hashlib.sha256(proto.read_bytes()).hexdigest()==PROTO_SHA,'GRPC_PROTO_HASH')
-        need(self.host_boundary() is True,'HOOK_HOST_BOUNDARY')
+        need(self.host_boundary() is True,'HOOK_HOST_BOUNDARY');return endpoint
     def start_speech(self):
-        need(self.injection is None,'INJECTION_DUPLICATE');self.boundary();self._verified_grpc();import grpc
+        need(self.injection is None,'INJECTION_DUPLICATE');self.boundary();endpoint=self._verified_grpc();import grpc
         info=pathlib.Path(os.environ['ANDROID_USER_HOME'])/'avd/running'/f'pid_{self.pid}_info.ini';need(info.parent.parent.parent.stat().st_mode&0o077==0,'GRPC_HOME_SCOPE');token=private_token(info,self.pid)
-        pcm=load_pcm(self.repo/'experiments/product-transcription-smoke/assets/aac/short.m4a');self.injection=SpeechInjection(grpc,token,self._verified_grpc,pcm);self.injection.start();self.stage('GRPC_AUTH_MIC_OFF')
+        pcm=load_pcm(self.repo/'experiments/product-transcription-smoke/assets/aac/short.m4a');self.injection=SpeechInjection(grpc,token,self._verified_grpc,pcm,endpoint);self.injection.start();self.stage('GRPC_AUTH_MIC_OFF')
     def actual_first_segment(self,positive_recorder):
         need(self.injection is not None,'INJECTION_MISSING');self.boundary();self.injection.capture_confirmed(positive_recorder);self.injection.await_complete();self.stage('SYNTHETIC_INJECTION_COMPLETE');self.injection.close();self.boundary()
     def validate_first_audio(self,recorded_tmp,expected_sha):
