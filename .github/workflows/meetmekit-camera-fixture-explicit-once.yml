@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-camera-fixture-explicit-qualification' && github.event.before == 'd0587b583d00014187120ba55cbf3f7b2714e9bd'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-camera-fixture-explicit-qualification' && github.event.before == '55d99e0091cb221115648bb910162076326cbf8c'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: d0587b583d00014187120ba55cbf3f7b2714e9bd
+      MEETKIT_CAPTURE_APPROVED_PARENT: 55d99e0091cb221115648bb910162076326cbf8c
       MEETKIT_CAPTURE_LAB_RUN_ID: 52578727686
       MEETKIT_CAPTURE_LAB_SHA: 9284f29d1524a78cf42a129dd71727654f7553e2
     runs-on: ubuntu-24.04

@@ -238,6 +238,27 @@ class Contract(unittest.TestCase):
         self.assertIn('CAMERA_FIXTURE_LIVENESS_READY',child);self.assertIn('CAMERA_FIXTURE_LIVENESS_COMPLETE',child)
         self.assertNotIn('am start ',child)
 
+    def test_camera_history_requires_exact_recovery_presentation(self):
+        j,_=fixture_export()
+        text="Finished local record\nStarted: Dec 29, 2026, 10:00 AM\nFinished: Dec 29, 2026, 10:03 AM\nElapsed: 3m 0s (includes breaks)\nLocal only · recovery required"
+        self.assertTrue(H.verify_history_timing(enc(j),text))
+        for bad in (text.replace("Local only · recovery required","Stored locally"),text+"\nStored locally",text.replace("Finished local record","Other meeting"),text.replace("Elapsed: 3m","Elapsed: 4m")):
+            with self.assertRaises(H.Hold):H.verify_history_timing(enc(j),bad)
+        for key,value in (("recovery_required",False),("delivery","local"),("automatic_upload",True),("retained_camera_sources",[]),("state","paused")):
+            wrong=dict(j);wrong[key]=value
+            with self.assertRaises(H.Hold):H.verify_history_timing(enc(wrong),text)
+        source=(Path(__file__).resolve().parent/"product_camera_provider_smoke.py").read_text()
+        self.assertIn('find("Camera source retained privately · local only. Safe cleanup not yet available.",first_line=True)',source)
+        self.assertIn('find("Send to agent",enabled="false")',source)
+
+    def test_history_oracle_exact_one_shot_guard_paths(self):
+        # Exact five-path component manifest; the guard itself is changed too.
+        lane=Path(__file__).resolve().parents[2]/"experiments/product-camera-provider-smoke"
+        outer=(lane/"ci-product-capture-once.sh").read_text()
+        paths=outer.split("expected_paths=$(cat <<'MEETKIT_CAMERA_PATHS'\n",1)[1].split("\nMEETKIT_CAMERA_PATHS\n)",1)[0].splitlines()
+        expected=[".github/workflows/meetmekit-camera-fixture-explicit-once.yml","android/tests/product_camera_provider_smoke.py","android/tests/test_product_camera_provider_contract.py","experiments/product-camera-provider-smoke/README-explicit-variant.md","experiments/product-camera-provider-smoke/ci-product-capture-once.sh"]
+        self.assertEqual(paths,sorted(set(expected)))
+
     def test_exact_receipt(self):
         import importlib.util
         p=Path(__file__).resolve().parents[2]/"experiments/product-camera-provider-smoke/receipt_filter.py"

@@ -608,11 +608,12 @@ def verify_history_timing(raw, text):
     try:
         stored=json.loads(raw)
         require(isinstance(stored,dict),"HISTORY_JOURNAL")
+        require(stored.get("state")=="finished" and stored.get("delivery")=="local (recovery)" and stored.get("recovery_required") is True and stored.get("automatic_upload") is False and isinstance(stored.get("retained_camera_sources"),list) and len(stored["retained_camera_sources"])==2,"HISTORY_RECOVERY_JOURNAL")
         expected=(datetime.fromisoformat(stored["ended_at"].replace("Z","+00:00"))-datetime.fromisoformat(stored["started_at"].replace("Z","+00:00"))).total_seconds()
     except (KeyError,ValueError,UnicodeError,TypeError,AttributeError):
         raise Hold("HISTORY_JOURNAL_TIMING") from None
     lines=text.splitlines()
-    require("Stored locally" in lines,"HISTORY_LOCAL")
+    require(len(lines)==5 and lines[0]=="Finished local record" and lines[-1]=="Local only · recovery required" and "Stored locally" not in lines,"HISTORY_LOCAL")
     started=[x for x in lines if x.startswith("Started: ")]
     finished=[x for x in lines if x.startswith("Finished: ")]
     require(len(started)==len(finished)==1 and all("Time not verified" not in x and not x.endswith("Z") for x in started+finished),"HISTORY_LOCAL_TIME")
@@ -1335,6 +1336,7 @@ def main():
                     if len([x for x in seen_audio if x.startswith("control:")])==2 and seen_text==({"note","highlight"} if include_notes else set()):break
                     if not scroll(tree,direction):break
             require(len([x for x in seen_audio if x.startswith("control:")])==2 and seen_text==({"note","highlight"} if include_notes else set()),"HISTORY_EVIDENCE")
+            find("Camera source retained privately · local only. Safe cleanup not yet available.",first_line=True)
             find("Send to agent",enabled="false")
             # Exact saved-photo row belongs to the sealed synthetic record.
             item=C.snapshot(stored,meeting,camera_requests,"finished");row_desc="View local photo, Saved local photo, "+item["captured_at"]

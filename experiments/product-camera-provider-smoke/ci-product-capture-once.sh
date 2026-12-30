@@ -18,13 +18,6 @@ android/tests/product_camera_provider_smoke.py
 android/tests/test_product_camera_provider_contract.py
 experiments/product-camera-provider-smoke/README-explicit-variant.md
 experiments/product-camera-provider-smoke/ci-product-capture-once.sh
-experiments/product-camera-provider-smoke/fixture/AndroidManifest.xml
-experiments/product-camera-provider-smoke/fixture/FixtureLiveness.java
-experiments/product-camera-provider-smoke/fixture/SyntheticCameraActivity.java
-experiments/product-camera-provider-smoke/fixture/build.sh
-experiments/product-camera-provider-smoke/receipt_filter.py
-experiments/product-camera-provider-smoke/run-in-namespace.sh
-experiments/product-camera-provider-smoke/test_fixture_route_overlay.py
 MEETKIT_CAMERA_PATHS
 )
 actual_paths=$(git diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)
