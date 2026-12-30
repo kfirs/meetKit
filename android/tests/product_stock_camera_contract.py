@@ -143,7 +143,7 @@ def validate_jpeg(data,item):
         return w,h
 
 def stock_source_safe(raw,width,height):
- """Exact authoritative API35 parser, reserve even observed hidden stock-camera bars conservatively."""
+ """Exact stock immersive insets; only positively hidden bars cease occluding."""
  box,valid,inside=U.box,U.valid,U.inside
  need(type(raw) is str and 0<len(raw)<=2000000,"INSETS_BOUNDED")
  # API35 AOSP InsetsState.dump uses Rect.toString for display frame,
@@ -174,13 +174,13 @@ def stock_source_safe(raw,width,height):
  short=r"\[-?\d+,-?\d+\]\[-?\d+,-?\d+\]"
  long=r"Rect\(-?\d+, -?\d+ - -?\d+, -?\d+\)"
  bounds=r"(?:null|\[(?:"+long+r"(?:, "+long+r")*)?\])"
- pattern=r"InsetsSource id=([0-9a-f]{1,8}) type=([A-Za-z]+) frame=("+short+r")(?: visibleFrame=("+short+r"))? visible=(true|false) flags=[A-Z_|]* sideHint=(?:NONE|LEFT|TOP|RIGHT|BOTTOM|UNKNOWN:-?\d+) boundingRects="+bounds
+ pattern=r"InsetsSource id=([0-9a-f]{1,8}) type=([A-Za-z]+) frame=("+short+r")(?: visibleFrame=("+short+r"))? visible=(true|false) flags=[A-Z_|]* sideHint=(NONE|LEFT|TOP|RIGHT|BOTTOM|UNKNOWN:-?\d+) boundingRects="+bounds
  for line in state:
   if not line.strip().startswith("InsetsSource"):continue
   need(line.startswith(source_prefix),"INSETS_SOURCE_ROW")
   m=re.fullmatch(pattern,line[len(state_prefix)+4:])
   need(m is not None,"INSETS_SOURCE_ROW")
-  identity,kind,frame,visible_frame,v=m.groups();b=box(frame)
+  identity,kind,frame,visible_frame,v,hint=m.groups();b=box(frame)
   need(b is not None and identity not in rows,"INSETS_CONFLICT")
   occluding={"statusBars","navigationBars","displayCutout","ime","captionBar","windowDecor","systemOverlays"}
   non_occluding={"systemGestures","mandatorySystemGestures","tappableElement"}
@@ -190,21 +190,39 @@ def stock_source_safe(raw,width,height):
   # or representing a non-occluding system gesture/tappable source.
   need(b[0]<=b[2] and b[1]<=b[3],"INSETS_FRAME")
   if v=="true" and kind in occluding:need(valid(b),"INSETS_FRAME")
+  if valid(b):need(inside(b,full),"INSETS_FRAME")
   if visible_frame is not None:
    visible_box=box(visible_frame)
    need(visible_box is not None and visible_box[0]<=visible_box[2] and visible_box[1]<=visible_box[3],"INSETS_FRAME")
-   if v=="true" and kind in occluding:need(valid(visible_box) and inside(visible_box,b),"INSETS_FRAME")
+   if valid(visible_box):need(inside(visible_box,b) and inside(visible_box,full),"INSETS_FRAME")
+   if v=="true" and kind in occluding:need(valid(visible_box),"INSETS_FRAME")
   if kind in {"captionBar","windowDecor","systemOverlays"} and v=="true":
    raise Hold("INSETS_NONEDGE")
-  rows[identity]=(kind,b,v=="true")
- # Stock immersive mode can hide bars; reserve their actual authoritative
- # frames even when hidden. Missing/empty/inverted bars still HOLD.
- bars=[(k,b,v) for k,b,v in rows.values() if k in {"statusBars","navigationBars"}]
- need(len(bars)==2 and {k for k,_,_ in bars}=={"statusBars","navigationBars"} and all(valid(b) for _,b,_ in bars),"STOCK_INSETS_BARS")
- visible=[(k,b) for k,b,v in rows.values() if k in {"statusBars","navigationBars","displayCutout","ime"} and (v or k in {"statusBars","navigationBars"}) and valid(b)]
- need({"statusBars","navigationBars"}<={k for k,_ in visible},"INSETS_BARS_MISSING")
+  rows[identity]=(kind,b,v=="true",hint)
+ # Both exact bar sources must be present even when positively hidden.
+ # The API35 InsetsSource visible inset returns none for mVisible=false.
+ bars=[(k,b,v,h) for k,b,v,h in rows.values() if k in {"statusBars","navigationBars"}]
+ need(len(bars)==2 and {k for k,_,_,_ in bars}=={"statusBars","navigationBars"} and all(valid(b) for _,b,_,_ in bars),"STOCK_INSETS_BARS")
+ # Validate every bar before any visibility filtering. Hidden geometry is
+ # still authoritative state evidence and cannot be malformed/interior.
+ for kind,fr,_visible,hint in bars:
+  need(inside(fr,full),"INSETS_FRAME")
+  x1,y1,x2,y2=fr
+  if kind=="statusBars":
+   need(y1==0 and y2<height and hint=="TOP","STOCK_INSETS_BAR_EDGE")
+  elif x2-x1>=width//2:
+   need(y2==height and y1>0 and hint=="BOTTOM","STOCK_INSETS_BAR_EDGE")
+  else:
+   need((x1==0 and x2<width and hint=="LEFT") or (x2==width and x1>0 and hint=="RIGHT"),"STOCK_INSETS_BAR_EDGE")
+ # Do not infer a gesture exclusion from missing evidence. Reserve EVERY
+ # nonempty gesture/tappable/cutout frame independently of bar visibility.
+ gesture={"mandatorySystemGestures","systemGestures","tappableElement"}
+ for kind in gesture:
+  need(sum(k==kind for k,_,_,_ in rows.values())>=2,"STOCK_INSETS_GESTURES_MISSING")
+ need(any(k=="mandatorySystemGestures" and valid(b) for k,b,_,_ in rows.values()),"STOCK_INSETS_GESTURES_EMPTY")
+ reserved=[(k,b,h) for k,b,v,h in rows.values() if valid(b) and ((k in {"statusBars","navigationBars","ime"} and v) or k in gesture|{"displayCutout"})]
  l,t,r,b=full
- for kind,fr in visible:
+ for kind,fr,hint in reserved:
   need(inside(fr,full),"INSETS_FRAME");x1,y1,x2,y2=fr
   edges=[]
   if y1==0:edges.append(("top",y2))
@@ -215,6 +233,10 @@ def stock_source_safe(raw,width,height):
   elif kind=="ime":edges=[e for e in edges if e[0]=="bottom"]
   elif kind=="navigationBars":
    edges=[e for e in edges if e[0]=="bottom"] if x2-x1>=width//2 else [e for e in edges if e[0] in ("left","right")]
+  elif kind in gesture:
+   # A nonempty system interception/gesture region requires its exact
+   # authoritative side hint and geometric edge to agree.
+   edges=[e for e in edges if e[0].upper()==hint]
   else:
    if edges:edges=[min(edges,key=lambda e:{"top":e[1],"bottom":height-e[1],"left":e[1],"right":width-e[1]}[e[0]])]
   need(len(edges)==1,"INSETS_NONEDGE")
@@ -225,6 +247,18 @@ def stock_source_safe(raw,width,height):
   else:r=min(r,limit)
  safe=(l,t,r,b);need(inside(safe,full) and safe!=full,"INSETS_SAFE")
  return safe
+
+def stock_window_safe(tree,display_safe,width=720,height=1280):
+    # Current native hierarchy must provide exactly one visible owner window
+    # root, whose actual bounds constrain the already observed display safe area.
+    need(tree.tag=="hierarchy" and U.inside(display_safe,(0,0,width,height)),"STOCK_WINDOW_ROOT")
+    roots=[n for n in tree if n.tag=="node" and n.get("package")==STOCK and n.get("visible-to-user")!="false"]
+    need(len(roots)==1,"STOCK_WINDOW_ROOT")
+    b=U.box(roots[0].get("bounds",""))
+    need(U.inside(b,(0,0,width,height)),"STOCK_WINDOW_BOUNDS")
+    safe=(max(b[0],display_safe[0]),max(b[1],display_safe[1]),min(b[2],display_safe[2]),min(b[3],display_safe[3]))
+    need(U.inside(safe,display_safe) and U.inside(safe,b),"STOCK_WINDOW_BOUNDS")
+    return safe
 
 def validate_zip(data,stored,meeting,expected):
     need(0<len(data)<=MAX_ZIP,"CAMERA_ZIP_LIMIT")

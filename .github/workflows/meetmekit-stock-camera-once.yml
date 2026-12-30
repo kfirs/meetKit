@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-stock-camera-qualification' && github.event.before == '6eb0d308e22857483c4697108b0c486e72a016be'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-stock-camera-qualification' && github.event.before == '33d1490d0acf1c43e41660cef398d1d1e0d7aba0'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: 6eb0d308e22857483c4697108b0c486e72a016be
+      MEETKIT_CAPTURE_APPROVED_PARENT: 33d1490d0acf1c43e41660cef398d1d1e0d7aba0
       MEETKIT_CAPTURE_LAB_RUN_ID: 52578727686
       MEETKIT_CAPTURE_LAB_SHA: 9284f29d1524a78cf42a129dd71727654f7553e2
     runs-on: ubuntu-24.04

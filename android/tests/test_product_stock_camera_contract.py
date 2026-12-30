@@ -67,6 +67,41 @@ class StockContract(unittest.TestCase):
         self.assertEqual(S.stock_source_safe(hidden,720,1280),safe)
         for bad in (hidden.replace("type=statusBars","type=unknown"),hidden.replace("frame=[0,0][720,48]","frame=[0,0][0,0]",1),hidden.replace("mDisplayId=0","mDisplayId=1"),hidden.replace("    Control map:","        InsetsSource id=beef type=systemOverlays frame=[0,0][720,100] visible=true flags= sideHint=TOP boundingRects=null\n    Control map:")):
             with self.assertRaises(S.Hold):S.stock_source_safe(bad,720,1280)
+    def test_stock_immersive_bars_only_release_positive_nonoccluded_area(self):
+        hidden=RAW.replace("type=statusBars frame=[0,0][720,48] visible=true","type=statusBars frame=[0,0][720,48] visible=false").replace("visible=true flags=SUPPRESS_SCRIM","visible=false flags=SUPPRESS_SCRIM")
+        # Nonempty independent mandatory/tappable sources still reserve edges
+        # even though bars are hidden, including if those sources are invisible.
+        self.assertEqual(S.stock_source_safe(hidden,720,1280),(0,48,720,1184))
+        for bad in (hidden.replace("type=statusBars frame=[0,0][720,48]","type=statusBars frame=[50,100][600,150]"),
+                    hidden.replace("type=statusBars frame=[0,0][720,48] visible=false flags= sideHint=TOP","type=statusBars frame=[0,0][720,48] visible=false flags= sideHint=BOTTOM"),
+                    hidden.replace("type=navigationBars frame=[0,1184][720,1280] visibleFrame=[0,1184][720,1280]","type=navigationBars frame=[50,100][600,150] visibleFrame=[50,100][600,150]"),
+                    hidden.replace("visible=false flags=SUPPRESS_SCRIM sideHint=BOTTOM","visible=false flags=SUPPRESS_SCRIM sideHint=TOP")):
+            with self.assertRaisesRegex(S.Hold,"STOCK_INSETS_BAR_EDGE"):S.stock_source_safe(bad,720,1280)
+        h=hidden.replace("mandatorySystemGestures frame=[0,0][720,48] visible=true","mandatorySystemGestures frame=[0,0][720,24] visible=false").replace("mandatorySystemGestures frame=[0,1184][720,1280] visible=true","mandatorySystemGestures frame=[0,1248][720,1280] visible=true").replace("tappableElement frame=[0,0][720,48]","tappableElement frame=[0,0][720,24]").replace("tappableElement frame=[0,1184][720,1280]","tappableElement frame=[0,1248][720,1280]")
+        self.assertEqual(S.stock_source_safe(h,720,1280),(0,24,720,1248))
+        # Visible bar is always reserved even when gesture areas are smaller.
+        visible=h.replace("type=statusBars frame=[0,0][720,48] visible=false","type=statusBars frame=[0,0][720,48] visible=true").replace("visible=false flags=SUPPRESS_SCRIM","visible=true flags=SUPPRESS_SCRIM")
+        self.assertEqual(S.stock_source_safe(visible,720,1280),(0,48,720,1184))
+        for bad in (h.replace("type=mandatorySystemGestures","type=unknown",1),
+                    h.replace("mandatorySystemGestures frame=[0,0][720,24] visible=false flags= sideHint=TOP","mandatorySystemGestures frame=[0,0][720,24] visible=false flags= sideHint=BOTTOM"),
+                    h.replace("mandatorySystemGestures frame=[0,0][720,24]","mandatorySystemGestures frame=[0,0][721,24]"),
+                    h.replace("visibleFrame=[0,1184][720,1280]","visibleFrame=[0,100][720,1280]")):
+            with self.assertRaises(S.Hold):S.stock_source_safe(bad,720,1280)
+        # An observed foreign overlay or IME remains blocking/reserved.
+        ime=h.replace("type=ime frame=[0,0][0,0] visible=false flags= sideHint=NONE","type=ime frame=[0,800][720,1280] visible=true flags= sideHint=BOTTOM")
+        self.assertEqual(S.stock_source_safe(ime,720,1280),(0,24,720,800))
+        unsafe=ET.Element("hierarchy")
+        unsafe.append(node(S.STOCK,S.STOCK+":id/shutter_button","android.widget.ImageView","Shutter",b="[100,1150][300,1270]"))
+        self.assertIsNone(S.stock_target(unsafe,S.stock_source_safe(h,720,1280),"SHUTTER"))
+        unsafe[0].set("bounds","[100,1120][300,1230]")
+        self.assertEqual(S.stock_target(unsafe,S.stock_source_safe(h,720,1280),"SHUTTER"),(100,1120,300,1230))
+    def test_stock_current_owner_root_clips_safe_area(self):
+        r=ET.Element("hierarchy");own=node(S.STOCK,"","android.widget.FrameLayout",b="[0,50][720,1190]")
+        r.append(own);self.assertEqual(S.stock_window_safe(r,(0,24,720,1248)),(0,50,720,1190))
+        r.append(ET.fromstring(ET.tostring(own)))
+        with self.assertRaises(S.Hold):S.stock_window_safe(r,(0,24,720,1248))
+        r.remove(r[-1]);own.set("package","other")
+        with self.assertRaises(S.Hold):S.stock_window_safe(r,(0,24,720,1248))
     def test_decline_location_only(self):
         safe=(0,48,720,1184);root=ET.Element("hierarchy")
         root.append(node(S.STOCK,"android:id/alertTitle","android.widget.TextView",text="Remember photo locations?"))

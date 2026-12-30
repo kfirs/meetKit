@@ -15,6 +15,7 @@ PY
 expected_paths=$(cat <<'MEETKIT_CAMERA_PATHS'
 .github/workflows/meetmekit-stock-camera-once.yml
 android/tests/product_stock_camera_contract.py
+android/tests/product_stock_camera_smoke.py
 android/tests/test_product_stock_camera_contract.py
 experiments/product-stock-camera-smoke/README.md
 experiments/product-stock-camera-smoke/ci-product-capture-once.sh

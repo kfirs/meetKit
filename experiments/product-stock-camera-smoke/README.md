@@ -39,10 +39,9 @@ uses shutter_button ("Shutter"), done_button ("Review done"), cancel_button
 https://android.googlesource.com/platform/packages/apps/Camera2/+/refs/tags/android-8.1.0_r22/res/layout/bottom_bar_contents.xml
 https://android.googlesource.com/platform/packages/apps/Camera2/+/2eb8298/src/com/android/camera/ButtonManager.java
 https://android.googlesource.com/platform/packages/apps/Camera2/+/5d241fcb2e86a6a36ba1906894064550e45a0e80/res/values/strings.xml
-No blind or text-only camera fallback. For stock immersive camera only, exact
-authoritative API35 observed insets parser conservatively RESERVES actual valid
-status/navigation bar frames even when hidden; missing, empty, malformed or
-foreign overlays do not qualify. Existing no-camera shared proof unchanged.
+No blind or text-only camera fallback. For stock immersive camera only, exact authoritative API35 insets and
+current owner root window geometry determine the safe area; missing, malformed
+or foreign overlay evidence does not qualify. Shared no-camera proof unchanged.
 
 Exact current product photo journal and retained-source request receipt; actual
 canonical JPEG and retained staging source bytes initially match exact manifest
@@ -106,3 +105,24 @@ source-backed candidate, not a runtime identity claim. Other classes or
 resources still hold. All description, enabled, clickable, exact owner,
 48dp, complete current safe bounds and fresh native dialog guards remain
 unchanged. DONE/CANCEL selectors remain unchanged, no fallback touch.
+
+Run 52641353355 reached STOCK_SHUTTER_UNSAFE_INSETS after all preceding
+shutter properties passed. The earlier conservative parser reserved status
+and navigation bar frames even when authoritative mVisible=false. Android
+API35 InsetsSource.calculateVisibleInsets uses visibility and returns no
+insets for hidden sources; immersive mode can temporarily reveal bars:
+https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android-15.0.0_r1/core/java/android/view/InsetsSource.java
+https://developer.android.com/develop/ui/views/layout/immersive
+https://developer.android.com/reference/android/view/WindowInsets.Type
+The revised stock-only parser still requires both exact valid bar sources,
+reserves every positively visible bar/IME and all nonempty systemGesture,
+mandatorySystemGesture, tappableElement and cutout frames (including hidden
+gesture/tappable sources), requires positive gesture source inventory and
+exact edge hints; missing, malformed, unexpected sources/overlays hold.
+It intersects actual current own-root window bounds with display safe area.
+Every stock touch retains exact semantic selector, unique current owner,
+48dp minimum (native special location decline remains 32dp), full target
+bounds stable across three fresh observations, current focus and safe bounds.
+No touching reserved edges. If actual shutter still intersects mandatory
+or any active/reserved geometry, it still holds. Source evidence does not
+establish actual bar or gesture state for the prior run.

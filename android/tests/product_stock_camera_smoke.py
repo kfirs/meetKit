@@ -1074,6 +1074,7 @@ def main():
         require(current_component()==component,"CAMERA_NATIVE_OWNER")
         safe=observed_safe();tree=C.safe_tree(dump(),pkg,safe)
         require(current_component()==component,"CAMERA_NATIVE_OWNER")
+        if component==S.STOCK_COMPONENT:safe=S.stock_window_safe(tree,safe,SCREEN_W,SCREEN_H)
         return tree,safe
     def real_native_touch(pkg,component,selector,min_dp,*,initial=None):
         # Both observations are fresh, same full rectangle, same actual safe
@@ -1083,7 +1084,13 @@ def main():
         require(one is not None,"CAMERA_TARGET_MISSING")
         fresh,safe2=native_tree(pkg,component);two=selector(fresh,safe2)
         point=C.stable_bounds(one,two,safe,safe2,min_dp,DPI)
-        require(observed_safe()==safe2 and current_component()==component,"CAMERA_FINAL_TARGET_OWNER")
+        if component==S.STOCK_COMPONENT:
+            # Recheck full current tree + actual root window and insets just
+            # before touching, including dialogs appearing between samples.
+            final,safe3=native_tree(pkg,component)
+            require(safe3==safe2 and selector(final,safe3)==two and current_component()==component,"CAMERA_FINAL_TARGET_OWNER")
+        else:
+            require(observed_safe()==safe2 and current_component()==component,"CAMERA_FINAL_TARGET_OWNER")
         sh("input","tap",str(point[0]),str(point[1]),timeout=5)
     def modal_action(label,pkg,resource=None,*,title=None,component=None,proof=lambda _t:True,min_dp=32):
         owner=component or C.PRODUCT_COMPONENT
