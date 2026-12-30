@@ -164,8 +164,8 @@ decoder_setup_host /unused
         malformed=["HOST_BOUNDARY_HOLD:UNRECOGNIZED","HOST_BOUNDARY_HOLD:NAMESPACE extra","prefix HOST_BOUNDARY_HOLD:ARGV","HOST_BOUNDARY_HOLD:ENVIRONMENT=/private","raw host detail"]
         output=subprocess.run(["grep","-E",host_reason_filter],input="\n".join(finite+malformed)+"\n",capture_output=True,text=True,check=True,timeout=5)
         self.assertEqual(output.stdout.splitlines(),finite)
-        console_filter=next(line.split("'")[1] for line in outer.splitlines() if "grep -E" in line and "HOST_CONSOLE_LISTENERS:" in line)
-        finite_console=["HOST_CONSOLE_LISTENERS:V4_1:V6_1:OTHER_0:OWNER_MATCH","HOST_CONSOLE_LISTENERS:V4_0:V6_2:OTHER_MANY:OWNER_INVALID"]
+        console_filter=next(line.split("'")[1] for line in outer.splitlines() if "grep -E" in line and "HOST_(CONSOLE|ADB)_LISTENERS:" in line)
+        finite_console=["HOST_CONSOLE_LISTENERS:V4_1:V6_1:OTHER_0:OWNER_MATCH","HOST_CONSOLE_LISTENERS:V4_0:V6_2:OTHER_MANY:OWNER_INVALID","HOST_ADB_LISTENERS:V4_1:V6_1:OTHER_0:OWNER_MATCH"]
         console_bad=[finite_console[0]+" pid=123","HOST_CONSOLE_LISTENERS:V4_3:V6_1:OTHER_0:OWNER_MATCH","HOST_CONSOLE_LISTENERS:V4_1:V6_1:OTHER_0:OWNER_qemu","HOST_CONSOLE_LISTENERS:V4_1:V6_1:OTHER_0:OWNER_MATCH /private", "users:((raw,token=SECRET))"]
         observed=subprocess.run(["grep","-E",console_filter],input="\n".join(finite_console+console_bad)+"\n",capture_output=True,text=True,check=True,timeout=5)
         self.assertEqual(observed.stdout.splitlines(),finite_console)
@@ -192,7 +192,7 @@ decoder_setup_host /unused
             self.assertEqual((len(parent),len(run),len(lab)),(1,1,1))
             expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT",parent[0]).replace("REPLACE_WITH_APPROVED_PASS_RUN_ID",run[0]).replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX",lab[0])
             self.assertEqual(actual,expected)
-        exact="refs/heads/codex/meetkit-journeytest-f2-consoledual"
+        exact="refs/heads/codex/meetkit-journeytest-f2-adbdual"
         self.assertEqual(outer.count(exact),2)
         self.assertEqual((ROOT/"runner/product_capture_smoke.py").read_text().count(exact),1)
         self.assertIn('capture_scope=core',outer);self.assertIn('animation_proof=0',outer)

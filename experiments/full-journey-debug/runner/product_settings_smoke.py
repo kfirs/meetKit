@@ -856,9 +856,10 @@ def _host_executable(executable,sdk):
 
 def verify_control_socket(text,pid,port):
     # Single strict parser for the host gate and each pre-RPC proof.
-    from pinned_virtual_speech import verify_fixed_listener,console_listener_observation,Hold as ListenerHold
-    if port==5554:
-        print(console_listener_observation(text,pid)[0],flush=True)
+    from pinned_virtual_speech import verify_fixed_listener,dual_listener_observation,Hold as ListenerHold
+    if port in (5554,5555):
+        import sys
+        print(dual_listener_observation(text,pid,port)[0],file=sys.stderr,flush=True)
     try:return verify_fixed_listener(text,pid,port)
     except ListenerHold as exc:
         code=str(exc)

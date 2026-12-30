@@ -32,43 +32,48 @@ LISTENER_CODES=frozenset(prefix+'_LISTENER_'+suffix for prefix in LISTENER_PREFI
 # Exact emulator 17302827 source 380d155cdad3474398a59ebbef25122b5eddcfa5,
 # android/android-emu/android/console.cpp: android_console_start opens both
 # socket_loopback4_server and socket_loopback6_server independently.
-_CONSOLE_OWNED=re.compile(r'users:\(\("[A-Za-z0-9_.-]{1,64}",pid=([1-9][0-9]*),fd=[0-9]+\)\)')
+# Same exact pinned source android/android-emu/android/emulation/AdbHostListener.cpp
+# uses createTcpLoopbackServer with kIPv4AndOptionalIPv6 (or IPv6 only).
+_DUAL_LOOPBACK_OWNED=re.compile(r'users:\(\("[A-Za-z0-9_.-]{1,64}",pid=([1-9][0-9]*),fd=[0-9]+\)\)')
 
-def console_listener_observation(raw,pid):
+def dual_listener_observation(raw,pid,port):
     """Return finite redacted receipt, hold code (or None), selected address(es).
     No diagnostic contains addresses, PIDs, process names, or raw socket text.
     """
+    need(type(port) is int and port in (5554,5555),'GRPC_LISTENER_READ')
+    label=LISTENER_PREFIX[port]
+    ipv4,ipv6=f'127.0.0.1:{port}',f'[::1]:{port}'
     if type(raw) is not str or len(raw)>65536 or type(pid) is not int or pid<=1:
-        return 'HOST_CONSOLE_LISTENERS:V4_0:V6_0:OTHER_0:OWNER_INVALID','CONSOLE_LISTENER_READ',None
+        return f'HOST_{label}_LISTENERS:V4_0:V6_0:OTHER_0:OWNER_INVALID',label+'_LISTENER_READ',None
     rows=[x.strip() for x in raw.splitlines() if x.strip()]
     addresses=[];owners=[];other=0
     for row in rows:
         columns=row.split(maxsplit=5)
-        if len(columns)!=6 or columns[0]!='LISTEN' or not all(re.fullmatch(r'[0-9]+',x) for x in columns[1:3]) or (columns[3],columns[4]) not in {('127.0.0.1:5554','0.0.0.0:*'),('[::1]:5554','[::]:*')}:
+        if len(columns)!=6 or columns[0]!='LISTEN' or not all(re.fullmatch(r'[0-9]+',x) for x in columns[1:3]) or (columns[3],columns[4]) not in {(ipv4,'0.0.0.0:*'),(ipv6,'[::]:*')}:
             other+=1
         else:
             addresses.append(columns[3])
-        owner=_CONSOLE_OWNED.fullmatch(columns[5]) if len(columns)==6 else None
+        owner=_DUAL_LOOPBACK_OWNED.fullmatch(columns[5]) if len(columns)==6 else None
         owners.append('MATCH' if owner and owner.group(1)==str(pid) else 'FOREIGN' if owner else 'INVALID')
-    v4=addresses.count('127.0.0.1:5554');v6=addresses.count('[::1]:5554')
+    v4=addresses.count(ipv4);v6=addresses.count(ipv6)
     owner='NONE' if not rows else 'INVALID' if 'INVALID' in owners else 'FOREIGN' if 'FOREIGN' in owners else 'MATCH'
     count=lambda n:str(n) if n<=2 else 'MANY'
-    receipt=f'HOST_CONSOLE_LISTENERS:V4_{count(v4)}:V6_{count(v6)}:OTHER_{count(other)}:OWNER_{owner}'
-    code=('CONSOLE_LISTENER_ABSENT' if not rows else
-          'CONSOLE_LISTENER_DUPLICATE' if len(rows)>2 or v4>1 or v6>1 else
-          'CONSOLE_LISTENER_LOOPBACK' if other else
-          'CONSOLE_LISTENER_OWNER' if owner!='MATCH' else None)
+    receipt=f'HOST_{label}_LISTENERS:V4_{count(v4)}:V6_{count(v6)}:OTHER_{count(other)}:OWNER_{owner}'
+    code=(label+'_LISTENER_ABSENT' if not rows else
+          label+'_LISTENER_DUPLICATE' if len(rows)>2 or v4>1 or v6>1 else
+          label+'_LISTENER_LOOPBACK' if other else
+          label+'_LISTENER_OWNER' if owner!='MATCH' else None)
     return receipt,code,None if code else ','.join(sorted(addresses))
 
 def verify_fixed_listener(raw,pid,port):
-    """Console permits one exact owned literal listener per address family.
-    All other pinned default endpoints still require a singleton.
+    """Console and ADB permit one exact owned literal listener per family.
+    gRPC still requires a singleton.
     A bounded finite reason, never raw socket output, is returned on HOLD.
     """
     need(type(port) is int and port in LISTENER_PREFIX,'GRPC_LISTENER_READ')
     prefix=LISTENER_PREFIX[port]+'_LISTENER_'
-    if port==5554:
-        _,code,selected=console_listener_observation(raw,pid)
+    if port in (5554,5555):
+        _,code,selected=dual_listener_observation(raw,pid,port)
         need(code is None,code)
         return selected
     need(type(raw) is str and len(raw)<=65536 and type(pid) is int and pid>1,prefix+'READ')

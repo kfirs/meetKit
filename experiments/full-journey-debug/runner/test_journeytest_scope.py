@@ -26,13 +26,9 @@ class JourneyScope(unittest.TestCase):
             good=f'LISTEN 0 128 127.0.0.1:{port} 0.0.0.0:* users:(("qemu",pid=73,fd=55))'
             self.assertEqual(verify_control_socket(good,73,port),f'127.0.0.1:{port}')
             v6=good.replace('127.0.0.1:', '[::1]:').replace('0.0.0.0:*','[::]:*').replace('fd=55','fd=56')
-            if port==5554:
-                self.assertEqual(verify_control_socket(good+'\n'+v6,73,port),'127.0.0.1:5554,[::1]:5554')
-                with self.assertRaises(HostBoundaryHold) as caught:verify_control_socket(good+'\n'+v6.replace('pid=73','pid=74'),73,port)
-                self.assertEqual(caught.exception.code,'CONSOLE_LISTENER_OWNER')
-            else:
-                with self.assertRaises(HostBoundaryHold) as caught:verify_control_socket(good+'\n'+v6,73,port)
-                self.assertEqual(caught.exception.code,'ADB_LISTENER_DUPLICATE')
+            self.assertEqual(verify_control_socket(good+'\n'+v6,73,port),f'127.0.0.1:{port},[::1]:{port}')
+            with self.assertRaises(HostBoundaryHold) as caught:verify_control_socket(good+'\n'+v6.replace('pid=73','pid=74'),73,port)
+            self.assertEqual(caught.exception.code,prefix+'_LISTENER_OWNER')
             for bad,suffix in (('', 'ABSENT'),(good+'\n'+good,'DUPLICATE'),(good.replace('127.0.0.1','0.0.0.0'),'LOOPBACK'),(good.replace('pid=73','pid=74'),'OWNER')):
                 with self.assertRaises(HostBoundaryHold) as caught:verify_control_socket(bad,73,port)
                 self.assertEqual(caught.exception.code,prefix+'_LISTENER_'+suffix)
