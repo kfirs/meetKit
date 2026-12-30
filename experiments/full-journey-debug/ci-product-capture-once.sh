@@ -8,7 +8,7 @@ animation_proof=0
 [[ "$animation_proof" == 0 || "$animation_proof" == 1 ]] || exit 1
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/full-journey-debug"; shared="$repo/experiments/product-ui-smoke"
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-journeytest-f2 && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-journeytest-f2-serial && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
 [[ "${MEETKIT_CAPTURE_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_CAPTURE_APPROVED_PARENT" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_CAPTURE_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
@@ -55,20 +55,9 @@ cleanup(){
   exit "$rc"
 }
 trap cleanup EXIT
-download(){
-  local url=$1 out=$2 checksum=$3
-  curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 280 "$url" -o "$out"
-  printf '%s  %s\n' "$checksum" "$out" | sha1sum -c --status
-}
-# Exact official fixed SHA1 pins reused from checked-in recorder lab.
-download https://dl.google.com/android/repository/platform-35_r02.zip "$base/tools/platform.zip" 0bb560a90a7a2cbd0dd8348224d518b638fe7949 & p1=$!
-download https://dl.google.com/android/repository/build-tools_r35_linux.zip "$base/tools/buildtools.zip" 2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc & p2=$!
-download https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar "$base/tools/ecj.jar" da787c5669578ffd5324bf29c18b361904a5a1bb & p3=$!
-download https://dl.google.com/android/repository/emulator-linux_x64-17302827.zip "$base/emulator.zip" 353722f5ea175d007df3dab42df06b362f51bead & p4=$!
-download https://dl.google.com/android/repository/platform-tools_r37.0.4-linux.zip "$base/platform-tools.zip" ea47cb02c83c6194957d618fe62c3d68bccd7f38 & p5=$!
-download https://dl.google.com/android/repository/sys-img/android/x86_64-35_r02.zip "$base/image.zip" 2d857d170c0d1b827149565da34b3383e5306f7f & p6=$!
-ok=1; for p in "$p1" "$p2" "$p3" "$p4" "$p5" "$p6"; do wait "$p" >/dev/null 2>&1 || ok=0; done
-((ok)) || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SDK";exit 1; }
+# Serialize official pin acquisition. One bounded 429 retry, never fallback.
+python "$lane/test_download_pinned_sdk.py" >/dev/null 2>&1 || { echo "JOURNEYTEST_PREFLIGHT:HOLD_SERIAL_SDK_PARSER";exit 1; }
+python "$lane/download_pinned_sdk.py" "$base" || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SDK";exit 1; }
 echo "PRODUCT_VIRTUAL_CAPTURE:SDK_PINNED"
 unzip -q "$base/emulator.zip" -d "$ANDROID_HOME"
 unzip -q "$base/platform-tools.zip" -d "$ANDROID_HOME"
@@ -148,7 +137,7 @@ echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 1040 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-journeytest-f2 bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" "$animation_proof" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 1040 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-journeytest-f2-serial bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" "$animation_proof" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.

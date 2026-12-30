@@ -167,7 +167,11 @@ decoder_setup_host /unused
         for required in ('https://archive.ubuntu.com/ubuntu/','https://security.ubuntu.com/ubuntu/','Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg','noble-updates','noble-security','APT::Get::AllowUnauthenticated=false','ffmpeg=$version','--no-upgrade'):
             self.assertIn(required,helper)
         pins=lambda s:set(re.findall(r"^download (https://\S+).*?\b([0-9a-f]{40})\b",s,re.M))
-        self.assertEqual(pins(outer),pins((REPO/"experiments/product-ui-smoke/ci-product-ui-once.sh").read_text()))
+        from download_pinned_sdk import PINNED
+        self.assertEqual({(a.url,a.digest) for a in PINNED},pins((REPO/"experiments/product-ui-smoke/ci-product-ui-once.sh").read_text()))
+        self.assertEqual(len(PINNED),6)
+        self.assertIn('python "$lane/download_pinned_sdk.py" "$base"',outer)
+        self.assertNotRegex(outer,r"(?m)^download ")
         t=(ROOT/"workflow.template.yml").read_text()
         for token in ("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","REPLACE_WITH_APPROVED_PASS_RUN_ID","REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","timeout-minutes: 30","persist-credentials: false","contents: read"):
             self.assertIn(token,t)
@@ -183,7 +187,7 @@ decoder_setup_host /unused
             self.assertEqual((len(parent),len(run),len(lab)),(1,1,1))
             expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT",parent[0]).replace("REPLACE_WITH_APPROVED_PASS_RUN_ID",run[0]).replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX",lab[0])
             self.assertEqual(actual,expected)
-        exact="refs/heads/codex/meetkit-journeytest-f2"
+        exact="refs/heads/codex/meetkit-journeytest-f2-serial"
         self.assertEqual(outer.count(exact),2)
         self.assertEqual((ROOT/"runner/product_capture_smoke.py").read_text().count(exact),1)
         self.assertIn('capture_scope=core',outer);self.assertIn('animation_proof=0',outer)
