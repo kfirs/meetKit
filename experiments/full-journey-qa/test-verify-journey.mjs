@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {verifyJourney} from './verify-journey.mjs';
+const hex=c=>c.repeat(64);
+const c={meeting:"b6a732d3-98da-4400-aeda-5375fbb27c55",seal:hex("1"),manifest:hex("2"),source:hex("3"),normal_finish:true,actual_audio:true,mic_released:true};
+const t={meeting:c.meeting,seal:c.seal,source:c.source,version:hex("4"),digest:hex("5"),model:hex("6"),runtime:hex("7"),language:"he",actual_native:true,ready:true,critical_literals:true};
+const s={meeting:c.meeting,seal:c.seal,version:t.version,digest:t.digest,request:"1e390ed2-6622-4d08-b42d-810a5cea7b2e",recipient:hex("8"),consent:true,scope:"transcript_only",verified:true,retrieved:true};
+const a={meeting:c.meeting,seal:c.seal,version:t.version,request:s.request,recipient:s.recipient,revision:hex("9"),digest:hex("a"),review_required:true,actual_analysis:false,confirmed:true};
+const q={new_process:true,meeting:c.meeting,seal:c.seal,source:c.source,manifest:c.manifest,transcript_version:t.version,transcript_digest:t.digest,result_revision:a.revision,result_digest:a.digest,result_count:1};
+const r={schema:1,mode:"synthetic_protocol",sha:"f".repeat(40),apk:hex("b"),signer:hex("c"),capture:c,transcript:t,share:s,result:a,reopen:q,negative:Object.fromEntries("cancel_no_ready|mutation_denied|unconfirmed_share_denied|wrong_recipient_denied|wrong_meeting_denied|expired_denied|revoked_denied|raw_media_denied|retry_idempotent|conflict_denied|invalid_return_denied".split("|").map(k=>[k,true])),cleanup:{inactive:true,source_unchanged:true,namespace_torn_down:true,no_unintended_network:true}};
+const tests=[
+["F2 synthetic",x=>{},true],["F3 actual",x=>{x.mode="actual_agent";x.result.actual_analysis=true},true],["F3 fake",x=>{x.mode="actual_agent"},false],["mutated seal",x=>{x.share.seal=hex("d")},false],["wrong recipient",x=>{x.result.recipient=hex("d")},false],["source changed",x=>{x.reopen.source=hex("d")},false],["stale revision",x=>{x.reopen.result_revision=hex("d")},false],["duplicate result",x=>{x.reopen.result_count=2},false],["unverified recipient",x=>{x.share.verified=false},false],["no actual speech",x=>{x.transcript.actual_native=false},false],["extra text",x=>{x.transcript.text="fixture"},false],["raw audio scope",x=>{x.share.scope="audio"},false],["missing negative",x=>{delete x.negative.expired_denied},false],["failed cleanup",x=>{x.cleanup.inactive=false},false]];
+for(const [name,change,ok] of tests){const x=structuredClone(r);change(x);if(ok)assert.equal(verifyJourney(x),x.mode==="actual_agent"?"F3_CONTRACT_MATCH":"F2_CONTRACT_MATCH",name);else assert.throws(()=>verifyJourney(x),undefined,name);}
+console.log("QA receipt-contract cases:",tests.length,"passed (fixture-only)");
