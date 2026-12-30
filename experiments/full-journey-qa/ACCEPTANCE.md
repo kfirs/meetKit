@@ -1,0 +1,41 @@
+# Complete meeting journey — independent qualification contract
+
+Test-only acceptance plan. Base product `72bc5a174797b0655815700911e99d02b62babe9` (signed v3 source). No product behavior changes, CI trigger, user handset, real meeting, credentials or hosted activation.
+
+## Scope and evidence levels
+
+- F0: actual null-audio recorder journey; existing exact v3 run 52658287044, job 162959968547. Reuse capture runner and diagnostic chain. Null audio can establish silence and correct error/status, not speech accuracy.
+- F1: actual inference on a selected sealed synthetic AAC speech fixture that entered through the supported explicit product intake path, or through a separately validated virtual speech capture path. Never replace bytes of an actual sealed meeting to manufacture a positive transcript. Previous isolated V7 lab run 52655371310, job 162950402759 is independent model evidence only.
+- F2: product local authenticated synthetic responder accepts exact transcript, returns a bounded deterministic fixture, then app persists and reopens it. This is protocol/UI evidence, not actual agent intelligence or wake.
+- F3: actual authorized configured agent retrieves exact shared test meeting through authenticated scoped endpoint (manual agent pull is acceptable), performs analysis, and returns an actual bounded insight revision; app persists and reopens. No user-forwarded files; no synthetic hardcoded insights. Do not claim F3 when only F2 passed.
+- F4: separately qualified real asynchronous agent wake and physical phone. Not needed for F3; no implied approval. Camera, English/mixed speech and speaker attribution have their own gates.
+
+A complete F3 claim requires a single continuous meeting identity and exact content version across product capture/intake, actual local inference and actual analysis. F0, F1 and F2 as separate runs only establish the respective subsystems; they do not establish the complete journey. If intentional selected fixture intake does not exist or cannot be qualified, hold F1 instead of injecting a fabricated sealed result. A separately selected supported fixture can establish F1 but not recorder-to-speech correlation. For a first synthetic full flow with actual speech from the recorder, use a verified virtual source only after independent admission and isolation review.
+
+## Exact runner and prerequisites
+
+Read `android/PRODUCT_TEST_QUALIFICATION.md`. Reuse `experiments/product-capture-smoke/ci-product-capture-once.sh`, `android/tests/product_capture_smoke.py`, and the separate V7 native selected-AAC workflow under `experiments/android-v7-store-lab/`. The existing capture runner validates one-shot context, exact parent/revision, APK digest and signer, fresh API35 x86_64 KVM, no host devices, loopback-only host namespace, bounded logs, and teardown. Do not loosen any guard. Add a separate reviewed test-only journey runner if needed. Synthetic responder runs only within the disposable trusted loopback namespace; require exact endpoint identity and teardown proof. Before any connected real agent endpoint test, agree explicit owner/test authorization and separate endpoint/credential boundaries. Never export raw fixture files via public CI artifacts.
+
+Use exact tested candidate commit/tree, APK SHA256 and signer, pinned AAR/modeled file digests (do not claim installed/private file loading from bundled asset test), exact fixture source SHA, isolated emulator version/profile, actual stage markers, and independent proof of persistence across a genuinely new app process. Generate a bounded receipt containing enums/hashes/lengths/timings/booleans only; no raw transcript, tokens, raw media, private endpoints/credentials or meeting contents in logs/artifacts. The raw data under test stays exclusively in the fresh disposable workspace. Record separate model load/inference timings. Test exact UI labels/resource IDs when product contract lands; never tap ambiguous or foreign UI. Existing geometry helper requires current own app and visible relevant action.
+
+## Stages
+
+| Stage | Positive case and observable pass | Hold / negative |
+|---|---|---|
+| PRECHECK | Exact candidate, pinned package, fresh disposable isolation, fixture source and approved diagnostic | Missing identity, stale APK, uncertain network or physical capabilities means HOLD before touching UI |
+| CAPTURE | Unconsented Start does not touch mic; explicit consent, recorder confirmation, note, pause, actual mic released during break, resume, normal Finish, exact selected history | Permission denial/interrupt remains local; never force recording or seal unknown bytes |
+| SEALED | Committed ordered media list SHA/size/duration and original bytes pass strict independent AAC decode; exact manifest and seal digests; mic released, no live/open journal | Corrupt/unverified/recovered/tampered bytes never produce READY; original unchanged |
+| LOCAL_TRANSCRIPT | Tap exact product `Transcribe saved audio (Hebrew)` after explicit local opt-in. Actual native engine verifies installed/private/model/runtime pins. Select one short clear artificial Hebrew spoken fixture; compare normalized transcript to independent expected text and critical literal set. Also normal null capture returns silence/empty honestly. | Cancellation releases native resources and leaves no READY; malformed/mutated seal fails; no source original modification, no automatic network; real speaker attribution unknown |
+| TRANSCRIPT_REOPEN | Cold app process; same meeting, exact READY version, seal digest, source order/hash and text; actual decoder/rate/frame provenance | Old/different version or stale selected meeting cannot silently share |
+| AGENT_CONFIG | Deliberately select verified configured agent; separate auth proof and owner scope independent of typed display name | No verified connection means disabled share/no credentials in logs; prior display name not identity |
+| SHARE | Explicit postseal confirmation with exact chosen transcript version, owner, recipient, scope and selected evidence; UI identifies destination and status | Cancel/decline produces no grant/network; default local only; absent raw audio/photo/note scope remains unreadable |
+| REQUEST | ID-only delivery, exact request and selection commitment, immutable recipient/meeting/version bound; recipient claim and retrieve only selected artifact using scoped auth | Foreign/wrong recipient, stale grant, expired/revoked grants and cross-meeting retrieval denied; no opportunistic widening |
+| RETURN | Actual authorized bounded returned insight tied same request, seal and transcript version, review-required with exact evidence references. F2 fixed fixture is explicitly synthetic; F3 actual analysis required. | Malformed, oversized, conflicting content, incorrect recipient/meeting/request, stale/expired/revoked/unselected evidence denied; untrusted content cannot trigger external actions |
+| RESULT_REOPEN | Cold app and actual owner history show same confirmed result revision once, not pending/progress and not another meeting. Rechecking original source hashes proves unchanged; app survives restart. | Lost response retry same request/result idempotent; conflicting duplicates rejected; cancellation/expiry never shown as success |
+| CLEANUP | No active capture or service/notification, bounded alerts, no unintended media read/upload, no unintended network, success-only sanitized screenshots, emulator and namespace teardown | Missing cleanup counts as HOLD even if UI earlier worked |
+
+## Execution and attribution
+
+First independently exercise each completed branch through actual product entry points and record exact SHA. After integration run the positive sequence again on one exact candidate and all negative cases. Use deterministic local controls/fixtures; independently inspect the actual sealed-source/transcript/result receipt and bound IDs, not author report alone. Verify no model or callback fake in F1/F3. Include all qualified vs pending levels in status; no claim of pilot readiness, hardware behavior or autonomous agent wake until corresponding proof.
+
+Wiki: no capability behavior changed, test-only contract; current cards remain source of existing behavior. Update as implementation lands; structural validator is not semantic validation.
