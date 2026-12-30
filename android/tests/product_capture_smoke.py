@@ -598,6 +598,23 @@ def verify_manifest(data,meeting,state,expected_audio,*,include_notes=True):
         require(i.get("filename")==i["id"]+".m4a" and i.get("mime")=="audio/mp4" and type(i.get("size_bytes")) is int and 0<i["size_bytes"]<=MAX_SEGMENT and isinstance(i.get("sha256"),str) and SHA_RE.fullmatch(i["sha256"]),"MEDIA_METADATA")
     return audio
 
+D1_INSTALLATION="43431db0-604b-4933-b77a-1313f12c380b"
+D1_DOMAIN="meetmekit.legacy.verified-audio-completion.v1"
+
+def verify_d1_completion(data,meeting,audio):
+    obj=json.loads(data);receipt=obj.get("audio_completion_v1")
+    require(type(receipt) is dict and set(receipt)=={"schema_version","domain","installation_id","meeting_id","ordered_audio","audio_seal_sha256"},"D1_RECEIPT_MISSING")
+    require(type(receipt["schema_version"]) is int and receipt["schema_version"]==1 and receipt["domain"]==D1_DOMAIN and receipt["installation_id"]==D1_INSTALLATION and receipt["meeting_id"]==meeting,"D1_SCOPE")
+    rows=receipt["ordered_audio"];require(type(rows) is list and len(rows)==len(audio)==2,"D1_ORDER")
+    payload=[D1_DOMAIN,D1_INSTALLATION,meeting]
+    for row,item in zip(rows,audio):
+        require(type(row) is dict and set(row)=={"id","filename","sha256","size_bytes","decoded_frames","sample_rate","channels"},"D1_ROW")
+        require(all(row[k]==item[k] for k in ("id","filename","sha256","size_bytes")),"D1_ORDER")
+        require(type(row["decoded_frames"]) is int and 0<row["decoded_frames"]<=180*44100 and type(row["sample_rate"]) is int and row["sample_rate"]==44100 and type(row["channels"]) is int and row["channels"]==1,"D1_FORMAT")
+        payload.extend(str(row[k]) for k in ("id","filename","sha256","size_bytes","decoded_frames","sample_rate","channels"))
+    require(receipt["audio_seal_sha256"]==hashlib.sha256(("\n".join(payload)+"\n").encode()).hexdigest(),"D1_DIGEST")
+    return rows
+
 def verify_resumed_recording(data,meeting,paused,*,include_notes):
     require(type(data) is bytes and 0<len(data)<=MAX_MANIFEST,"RESUME_JOURNAL")
     verify_manifest(paused,meeting,"paused",1,include_notes=include_notes)
@@ -1154,6 +1171,9 @@ def main():
         require("files" not in sh("run-as",PACKAGE,"ls","-1",".").splitlines(),"FRESH_DATA")
         sh("am","start","-W","-n",PACKAGE+"/.MainActivity",timeout=20)
         wait_status("Microphone not observed")
+        # Fresh disposable debug app only, no migration/backfill or product provisioning.
+        sh("run-as",PACKAGE,"sh","-c",f"test ! -e no_backup/legacy-audio-installation-v1 && mkdir -p no_backup && printf %s {D1_INSTALLATION} > no_backup/legacy-audio-installation-v1")
+        require(adb("exec-out","run-as",PACKAGE,"cat","no_backup/legacy-audio-installation-v1")==D1_INSTALLATION.encode(),"D1_FIXTURE_PROVISION")
         stage_pass()
         stage_begin("UNCONSENTED")
         require(find("Everyone agrees to recording and photos").get("checked")=="false","CONSENT_DEFAULT")
@@ -1247,6 +1267,7 @@ def main():
         finish_receipt(True);animation_capture("finished",meeting);print("PRODUCT_CAPTURE_FINISH_UI:SAVED_PASS",flush=True);stage_pass()
         stage_begin("SEALED")
         stored=manifest(meeting);audio=verify_manifest(stored,meeting,"finished",2,include_notes=include_notes)
+        d1_rows=verify_d1_completion(stored,meeting,audio)
         assert_offline();stage_pass()
         stage_begin("MEDIA")
         intervals=[(first_last-first_active,first_release-start_tap),(second_last-second_active,second_release-second_start)]
@@ -1256,6 +1277,7 @@ def main():
                 require(len(data)==item["size_bytes"] and hashlib.sha256(data).hexdigest()==item["sha256"],"MEDIA_DIGEST")
                 src=Path(d)/"synthetic.m4a";src.write_bytes(data)
                 ms=validate_audio(src,item,*intervals[i],Path(d))
+                require(abs(d1_rows[i]["decoded_frames"]-ms*44100/1000)<=4096,"D1_DECODE_DURATION")
                 print("PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:"+str(ms),flush=True)
                 src.unlink()
         stage_pass()

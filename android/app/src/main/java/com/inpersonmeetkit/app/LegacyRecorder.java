@@ -21,7 +21,7 @@ final class LegacyRecorder {
     private HandlerThread events;
     private LegacyStopFence stopFence;
     private boolean createUnknown;
-    private volatile boolean stopRequested;
+    private volatile boolean stopRequested,drainVerified;
     private FutureTask<MediaRecorder> pendingCreate;
     LegacyRecorder(Context c,String meeting,String generation,Consumer<LegacyRecorder> reportFault){this.context=c;this.meeting=meeting;this.generation=generation;signals=new LegacyInputSignals(g->{diagnostic.record(fromInput(g.reason()));reportFault.accept(this);});}
     Code failureCode(){return diagnostic.first();}
@@ -75,9 +75,10 @@ final class LegacyRecorder {
         else if(nativeRecorder!=null)try{nativeRecorder.release();nativeRecorder=null;}catch(RuntimeException unknown){/* release remains unconfirmed */}
         if(released()){signals.close();if(events!=null)events.quitSafely();}
     }
+    synchronized boolean verifiedRelease(){return drainVerified&&released()&&cleanStop()&&!signals.faulted();}
     boolean drainedClean()throws InterruptedException{
         HandlerThread t; synchronized(this){if(!released()||!cleanStop())return false;t=events;}
         if(t!=null){t.join(3000);if(t.isAlive()){signals.fail(LegacyInputSignals.Cause.DRAIN_TIMEOUT);return false;}}
-        return signals.drain(3000)&&!signals.faulted();
+        boolean confirmed=signals.drain(3000)&&!signals.faulted();if(confirmed)drainVerified=true;return confirmed;
     }
 }
