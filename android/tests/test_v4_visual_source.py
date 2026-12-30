@@ -22,5 +22,5 @@ class VisualV4(unittest.TestCase):
   self.assertIn('setMinimumHeight(dp(52))',S);self.assertIn('navGlyph(captureNav,"capture",tab==0)',S)
   render=S.split('private void renderEvidence()',1)[1].split('private void openSelectedMedia(',1)[0];self.assertIn('new MeetingGlyph(r.kind',render);self.assertIn('typeGlyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO)',render)
   for forbidden in ('decodePhoto','MediaPlayer','FileInputStream'):self.assertNotIn(forbidden,render)
-  self.assertIn('Uniform decorative ticks, never audio amplitude',O)
+  self.assertIn('Fixed decorative starburst lobes, never audio amplitude',O)
 if __name__=='__main__':unittest.main()
