@@ -12,7 +12,7 @@ public final class SelectedTranscriptProjectionTest {
    SelectedTranscriptProjection first=SelectedTranscriptProjection.fromCurrent(r,r.key,Collections.singletonList(A));
    SelectedTranscriptProjection second=SelectedTranscriptProjection.fromCurrent(r,r.key,Collections.singletonList(B));
    SelectedTranscriptProjection both=SelectedTranscriptProjection.fromCurrent(r,r.key,Arrays.asList(A,B));
-   yes(!r.shareable&&!r.wholeMeetingComplete&&first.language.equals("he")&&first.meeting.equals(r.meeting));
+   yes(!r.shareable&&!r.wholeMeetingComplete&&first.language.equals("he")&&first.meeting.equals(r.meeting)&&first.installation.equals(r.installation));
    yes(!first.version.equals(second.version)&&!first.version.equals(both.version)&&first.seal.equals(both.seal));
    yes(both.text.equals("synthetic text\n\nsynthetic text")&&both.segmentIds.equals(Arrays.asList(A,B)));
    yes(first.same(SelectedTranscriptProjection.fromCurrent(r,r.key,Collections.singletonList(A))));

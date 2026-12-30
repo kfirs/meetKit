@@ -14,7 +14,7 @@ import java.util.function.BooleanSupplier;
 final class AgentInsightPanel extends LinearLayout {
     private final Activity activity;private final AgentTranscriptHandoff.Selection selection;
     private final AgentTranscriptHandoff.Connection connection;private final AgentTranscriptHandoff.Authority authority;
-    private final AgentTranscriptHandoff.Transport transport;private final AgentTranscriptHandoff.Store store;
+    private final AgentTranscriptHandoff.Transport transport;private final AgentTranscriptHandoff.DurableStore store;
     private final Executor worker;private final BooleanSupplier current;
     private final AgentTranscriptHandoff.PublicationGate gate;
     private final AgentTranscriptHandoff.PublicationFence publication=new AgentTranscriptHandoff.PublicationFence();
@@ -23,7 +23,7 @@ final class AgentInsightPanel extends LinearLayout {
     private JSONObject receipt;private AlertDialog previewDialog;
     AgentInsightPanel(Activity activity,AgentTranscriptHandoff.Selection selection,AgentTranscriptHandoff.Connection connection,
                       AgentTranscriptHandoff.Authority authority,AgentTranscriptHandoff.Transport transport,
-                      AgentTranscriptHandoff.Store store,Executor worker,BooleanSupplier current,
+                      AgentTranscriptHandoff.DurableStore store,Executor worker,BooleanSupplier current,
                       AgentTranscriptHandoff.PublicationGate gate){
         super(activity);this.activity=activity;this.selection=selection;this.connection=connection;this.authority=authority;
         this.transport=transport;this.store=store;this.worker=worker;this.current=current;this.gate=gate;setOrientation(VERTICAL);
@@ -64,7 +64,7 @@ final class AgentInsightPanel extends LinearLayout {
                 r=store.readReceipt(selection,connection,authority);boolean pending=store.pending(selection,connection,authority);
                 if(Boolean.TRUE.equals(authorized)){if(r!=null||pending||!publication.valid())throw new java.io.IOException();r=AgentTranscriptHandoff.send(selection,connection,AgentTranscriptHandoff.Consent.explicit(selection,connection,true),authority,transport,store);}
                 if(r!=null){value=load?store.read(selection,connection,r,authority):authorized==null?AgentTranscriptHandoff.pull(selection,connection,r,authority,transport,store):null;}
-                pending=store.pending(selection,connection,authority);maySend=r==null&&!pending;message=value!=null?"AI-generated insights · review required":r!=null?"Request accepted · check for agent insights":pending?"Request status unknown · sharing blocked until reconciled":"Ready to share selected transcript only";
+                pending=store.pending(selection,connection,authority);maySend=r==null&&!pending;message=value!=null?"Agent-returned insights · review required":r!=null?"Request accepted · check for agent insights":pending?"Request status unknown · sharing blocked until reconciled":"Ready to share selected transcript only";
             }catch(Exception unavailable){r=null;value=null;maySend=false;message="Agent handoff unavailable or request status unknown. Local meeting retained.";}
             JSONObject nextReceipt=r,nextValue=value;String nextMessage=message;boolean offer=maySend;
             activity.runOnUiThread(()->publish(()->{running=false;receipt=nextReceipt;status.setText(nextMessage);send.setEnabled(offer);check.setEnabled(receipt!=null);insights.setText("");if(nextValue!=null){StringBuilder text=new StringBuilder(nextValue.optString("summary"));JSONArray rows=nextValue.optJSONArray("entries");if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null)text.append("\n\n").append(row.optString("kind")).append(": ").append(row.optString("text"));}insights.setText(text);}}));

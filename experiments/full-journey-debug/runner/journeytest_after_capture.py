@@ -81,7 +81,7 @@ def projection(t,selected):
     payload=b''.join(field(x) for x in ('meetmekit.explicit-transcript-projection.v1',seal,t.key,'he'))+struct.pack('>i',len(rows))
     payload+=b''.join(field(r.id)+field(sha(r.text.encode('utf-8'))) for r in rows)+field(text)
     version=sha(payload)
-    return dict(schema='meetmekit.synthetic-journey-selection.v1',meeting_id=t.meeting,seal_digest=seal,transcript_version_digest=version,language='he',synthetic_text_sha256=sha(text.encode('utf-8')),selected_segment_ids=list(selected),review_required=True)
+    return dict(schema='meetmekit.synthetic-journey-selection.v2',installation_id=t.install,meeting_id=t.meeting,seal_digest=seal,transcript_version_digest=version,language='he',synthetic_text_sha256=sha(text.encode('utf-8')),selected_segment_ids=list(selected),review_required=True)
 
 class JourneyExtension:
     """Adapter methods are mandatory exact wrappers from isolated runner:
@@ -120,8 +120,8 @@ class JourneyExtension:
         u.tap('Send transcript to agent');u.dialog('Share this transcript only','Cancel');pairer.assert_no_request();self.mark('CONSENT_CANCEL_NO_REQUEST')
         u.tap('Send transcript to agent');u.dialog('Share this transcript only','Share transcript');u.wait('Request accepted · check for agent insights')
         receipt=pairer.resolve_and_return(meta);need(receipt.get('scope')=='transcript_only' and receipt.get('transcript_version_digest')==meta['transcript_version_digest'] and receipt.get('seal_digest')==meta['seal_digest'] and receipt.get('meeting_id')==meeting and hexid(receipt.get('result_digest')),'RETURN_RECEIPT');self.mark('AGENT_SCOPED_RETURN')
-        u.tap('Check agent insights');u.wait('AI-generated insights · review required');u.verify_rendered_and_persisted_result(receipt);self.mark('INSIGHTS_DISPLAYED')
+        u.tap('Check agent insights');u.wait('Agent-returned insights · review required');u.verify_rendered_and_persisted_result(receipt);self.mark('INSIGHTS_DISPLAYED')
         u.tap('Close test agent session');u.cold_reopen(meeting);u.tap('Reopen verified Hebrew transcript');u.wait('Verified saved-audio result (Hebrew) · local only',first_line=True)
-        need(u.private_read(path,300032)==raw,'TRANSCRIPT_CHANGED');select_and_check();u.tap('Open synthetic agent pairing');u.wait('Exact synthetic test pairing verified. Explicit consent required.');u.wait('AI-generated insights · review required');u.verify_rendered_and_persisted_result(receipt);pairer.assert_same_request_and_result(receipt);self.mark('COLD_INSIGHTS_REOPEN')
+        need(u.private_read(path,300032)==raw,'TRANSCRIPT_CHANGED');select_and_check();u.tap('Open synthetic agent pairing');u.wait('Exact synthetic test pairing verified. Explicit consent required.');u.wait('Agent-returned insights · review required');u.verify_rendered_and_persisted_result(receipt);pairer.assert_same_request_and_result(receipt);self.mark('COLD_INSIGHTS_REOPEN')
         need(u.private_read('files/meetings/'+meeting+'/meeting.json',1024*1024)==manifest_raw,'SOURCE_MANIFEST_CHANGED');u.verify_original_audio_bytes();self.mark('ORIGINALS_UNCHANGED')
         return {'meeting_id':meeting,'seal_digest':meta['seal_digest'],'transcript_version_digest':meta['transcript_version_digest'],'result_digest':receipt['result_digest']}
