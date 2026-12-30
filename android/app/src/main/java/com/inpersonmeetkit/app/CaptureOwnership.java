@@ -62,6 +62,7 @@ final class CaptureOwnership {
     }
     static void reserve(Context c,Mode mode,String id)throws Exception{
         synchronized(MeetingStore.class){
+            LocalAudioProcessingGate.requireCaptureAdmission();
             require(mode!=Mode.NONE,"invalid_owner_mode");uuid(id);Owner old=current(c);
             require(old.mode==Mode.NONE&&!old.abandoned.contains(id),"capture_owner_unavailable");
             write(c,new Owner(mode,id,old.abandoned));

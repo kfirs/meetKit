@@ -35,3 +35,5 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 See the [architecture](../../docs/ARCHITECTURE.md) and [validation](../../docs/VALIDATION.md) for planned hosting and remaining gates. Structural validator: `python scripts/check_capabilities.py`.
 
 Cards use the [canonical starter](../../.agents/skills/okf-capabilities/templates/card.md). Source paths are root-relative in backticks under **Open these files**; wiki and decision links are Markdown relative paths. Keep cards concise and update the index for new or superseded entries. Never include actual meeting media, data, credentials or production access links.
+
+| [Native selected transcript to returned insights seam](native-transcript-agent-handoff.md) | disabled exact legacy consent, handoff and result binding |

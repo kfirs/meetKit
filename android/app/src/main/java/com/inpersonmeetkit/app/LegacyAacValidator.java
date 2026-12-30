@@ -7,12 +7,22 @@ import java.nio.ByteBuffer;
 /** Bounded, file-only pre-seal decode verification. No permanent PCM output. */
 final class LegacyAacValidator {
     private static void need(boolean b,String error)throws IOException{if(!b)throw new IOException(error);}
-    static long validate(File file)throws Exception{
+    static long validate(File file)throws Exception{return observed(file,null).duration;}
+    static final class Validation{final long duration;final LegacyAudioSealPlatform.Decoded decoded;final String originalDigest;private Validation(long duration,LegacyAudioSealPlatform.Decoded decoded,String originalDigest){this.duration=duration;this.decoded=decoded;this.originalDigest=originalDigest;}}
+    // Optional same-descriptor proof uses the exact existing validated decoder.
+    // Failure of optional identity/extra hash does not erase an otherwise valid
+    // ordinary recording; a decoder/core duration failure still interrupts.
+    static Validation observed(File file,File trustedProofTarget)throws Exception{
 
         need(file.isFile()&&file.length()>16&&file.length()<=64L*1024*1024,"invalid_audio");
         long expectedBytes=file.length(),expectedModified=file.lastModified();
         MediaExtractor x=new MediaExtractor();MediaCodec codec=null;boolean started=false;
         try(FileInputStream in=new FileInputStream(file)){
+            LegacyAudioSealPlatform.Before before=null;
+            if(trustedProofTarget!=null){
+                try{if(file.getCanonicalFile().equals(trustedProofTarget))before=LegacyAudioSealPlatform.before(trustedProofTarget,in,expectedBytes);}catch(Exception unavailable){before=null;}
+                in.getChannel().position(0);
+            }
             byte[] header=new byte[12];need(in.read(header)==12&&header[4]=='f'&&header[5]=='t'&&header[6]=='y'&&header[7]=='p',"not_mp4");
             x.setDataSource(in.getFD(),0,expectedBytes);
             need(x.getTrackCount()==1,"unexpected_track_count");
@@ -86,7 +96,10 @@ final class LegacyAacValidator {
             long duration=decodedUs/1000L;
             need(duration>0,"empty_duration");
             need(file.length()==expectedBytes&&file.lastModified()==expectedModified,"media_changed_during_validation");
-            return duration;
+            LegacyAudioSealPlatform.Decoded decoded=null;
+            if(before!=null)try{decoded=LegacyAudioSealPlatform.after(before,in,frames,outputRate,1);}catch(Exception unavailable){decoded=null;}
+            need(file.length()==expectedBytes&&file.lastModified()==expectedModified,"media_changed_during_validation");
+            return new Validation(duration,decoded,before==null?null:before.sha);
         }
         finally{try{if(codec!=null){try{if(started)codec.stop();}finally{codec.release();}}}finally{x.release();}}
     }
