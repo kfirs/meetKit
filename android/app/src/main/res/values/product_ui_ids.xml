@@ -9,6 +9,8 @@
     <item name="capture_note" type="id"/>
     <item name="capture_save_note" type="id"/>
     <item name="capture_title" type="id"/>
+    <item name="capture_title_error" type="id"/>
+    <item name="capture_meeting_info" type="id"/>
     <item name="capture_consent" type="id"/>
     <item name="capture_upload_consent" type="id"/>
     <item name="nav_capture" type="id"/>
