@@ -166,6 +166,8 @@ packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PROD
 # Harness alone installs the exact package from fresh state and uses visible
 # consent plus OS permission dialogs. No install -g, no pm grant, no pregrant.
 adb_local shell settings put system font_scale 1.0
+adb_local shell settings put global animator_duration_scale 1.0
+[[ "$(read_receipt adb_local shell settings get global animator_duration_scale)" =~ ^1(\.0)?$ ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_ANIMATOR_SCALE";exit 1; }
 adb_local shell settings put system screen_off_timeout 600000
 adb_local shell wm dismiss-keyguard >/dev/null
 [[ "$(read_receipt adb_local shell settings get system screen_off_timeout)" == 600000 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_SCREEN_TIMEOUT";exit 1; }
@@ -196,16 +198,16 @@ grep -Fx 'PRODUCT_CAPTURE_RESUME_TOUCH:SENT' "$base/capture.log" | head -1 || tr
 grep -E '^PRODUCT_CAPTURE_RECOVERED_COMMAND:(RESUME|FINISH):(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)$' "$base/capture.log" | sort -u || true
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/capture.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/capture.log" | sort -u || true
-if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass --scope "$capture_scope" --require-viewport >/dev/null; then
+if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass --scope "$capture_scope" --require-viewport --require-adaptive >/dev/null; then
   "$python" - "$lane" "$base/capture.log" <<'PYRECEIPT'
 import sys,pathlib,re
 sys.path.insert(0,sys.argv[1])
-from receipt_filter import collect,VIEWPORT_MARKERS
+from receipt_filter import collect,VIEWPORT_MARKERS,ADAPTIVE_MARKERS
 text=pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 safe,invalid=collect(text)
 if invalid:raise SystemExit(1)
 for line in text.splitlines():
-    if line in safe or line in VIEWPORT_MARKERS:print(line)
+    if line in safe or line in VIEWPORT_MARKERS or line in ADAPTIVE_MARKERS:print(line)
 PYRECEIPT
   if [[ "$animation_proof" == 1 ]];then
     grep -E '^PRODUCT_CAPTURE_ANIMATION:(RECORDING:PASS|PAUSED:PASS|FINISHED:TERMINAL_SCREENSHOTS)$|^PRODUCT_CAPTURE_ANIMATION_IMAGE:[a-z]+-[12]\.png:[0-9a-f]{64}$' "$base/capture.log" || exit 1

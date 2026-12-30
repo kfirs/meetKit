@@ -87,6 +87,29 @@ class Tests(unittest.TestCase):
             with self.assertRaises(NoteSnapshotHold):parse(receipt(bad),active=True)
             with self.assertRaises(NoteSnapshotHold):parse(receipt(t))
         with self.assertRaises(NoteSnapshotHold):parse(receipt(tree()),active=True)
+    def test_adaptive_mode_only_caption_two_exact_synthetic_badges(self):
+        from test_product_active_ergonomics import fixture
+        t=fixture()
+        for n in t:
+            for k,v in {"content-desc":"","focused":"false","focusable":"false","scrollable":"false"}.items():n.attrib.setdefault(k,v)
+        def add(text,desc,bounds):
+            return ET.SubElement(t,"node",{"package":PACKAGE,"resource-id":"","class":"android.widget.TextView","text":text,"content-desc":desc,"visible-to-user":"true","clickable":"false","enabled":"true","focused":"false","focusable":"false","scrollable":"false","bounds":bounds})
+        cap=add("Meeting elapsed (includes breaks)","","[20,520][700,550]")
+        a=add("Note\n+00:12","Persisted note entry, meeting elapsed 12 seconds including breaks","[20,180][140,270]")
+        b=add("Mark\nTime ?","Persisted highlight entry, meeting elapsed unavailable","[580,180][700,270]")
+        self.assertEqual(len(parse(receipt(t),active=True,adaptive=True)),10)
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(args);return types.SimpleNamespace(stdout=receipt(t),stderr=b"")
+        read("emulator-5554",lambda:True,run,active=True,adaptive=True)
+        self.assertIn("adaptive",calls[0])
+        with self.assertRaises(NoteSnapshotHold):parse(receipt(t),active=True)
+        for n,key,value in ((cap,"text","Private caption"),(a,"text","Note\n+99:99"),(b,"content-desc","Persisted photo entry, meeting elapsed unavailable"),(a,"package","foreign"),(a,"clickable","true")):
+            old=n.get(key);n.set(key,value)
+            with self.assertRaises(NoteSnapshotHold):parse(receipt(t),active=True,adaptive=True)
+            n.set(key,old)
+        t.append(ET.fromstring(ET.tostring(a)))
+        with self.assertRaises(NoteSnapshotHold):parse(receipt(t),active=True,adaptive=True)
     def test_active_finite_retry_only_after_exact_owned_settling(self):
         from note_snapshot import ACTIVE_FAILURES
         for code in ACTIVE_FAILURES:

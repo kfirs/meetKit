@@ -7,7 +7,8 @@ ACTIVE_FAILURES=frozenset({"ACTIVE_MISSING","ACTIVE_SETTLING","ACTIVE_BOUND","AC
 class NoteSnapshotHold(Exception):pass
 def need(ok,code):
     if not ok:raise NoteSnapshotHold(code)
-def parse(raw,active=False):
+def parse(raw,active=False,adaptive=False):
+    need(not adaptive or active,"SCOPE")
     need(type(raw) is bytes and 0<len(raw)<=24576,"OUTPUT")
     try:lines=raw.decode("ascii").splitlines()
     except UnicodeError:raise NoteSnapshotHold("ENCODING") from None
@@ -24,7 +25,7 @@ def parse(raw,active=False):
     need(0<len(b)<=16384 and b"<!DOCTYPE" not in b and b"<!ENTITY" not in b,"SCHEMA")
     try:root=ET.fromstring(b)
     except ET.ParseError:raise NoteSnapshotHold("SCHEMA") from None
-    need(root.tag=="hierarchy" and not root.attrib and len(root)==(7 if active else 1),"SCHEMA")
+    need(root.tag=="hierarchy" and not root.attrib and (8<=len(root)<=10 if adaptive else len(root)==(7 if active else 1)),"SCHEMA")
     region=root[0];seen=set()
     def shape(n):
         need(n.tag=="node" and set(n.attrib)==ATTRS and n.get("package")==PACKAGE and n.get("visible-to-user")=="true","SCOPE")
@@ -33,8 +34,22 @@ def parse(raw,active=False):
         need(m is not None,"GEOMETRY");x,y,z,w=map(int,m.groups());need(0<=x<z<=720 and 0<=y<w<=1280,"GEOMETRY")
     if active:
         labels={"capture_photo":"Take photo","capture_add_note":"Add note","capture_mark":"Mark important moment","capture_pause":"Pause microphone","capture_finish":"Finish meeting"}
+        extras=set()
         for n in root:
             shape(n);rid=n.get("resource-id");key=rid.removeprefix(PACKAGE+":id/")
+            if adaptive and rid=="":
+                txt=n.get("text");desc=n.get("content-desc")
+                need(len(n)==0 and n.get("class")=="android.widget.TextView" and n.get("clickable")=="false","SCOPE")
+                if txt=="Meeting elapsed (includes breaks)":
+                    need(desc=="" and "caption" not in extras,"VALUE");extras.add("caption");continue
+                m=re.fullmatch(r"Persisted (note|highlight) entry, meeting elapsed (unavailable|(?:0|[1-9][0-9]{0,5}) seconds including breaks)",desc)
+                need(m is not None and m[1] not in extras,"VALUE");extra_type="Note" if m[1]=="note" else "Mark"
+                if m[2]=="unavailable":want=extra_type+"\nTime ?"
+                else:
+                    seconds=int(m[2].split()[0]);need(seconds<360000,"VALUE")
+                    offset=f"{seconds//60:02d}:{seconds%60:02d}" if seconds<3600 else f"{seconds//3600}h{seconds%3600//60:02d}m"
+                    want=extra_type+"\n+"+offset
+                need(txt==want,"VALUE");extras.add(m[1]);continue
             need(len(n)==0 and rid==PACKAGE+":id/"+key and key not in seen,"SCOPE");seen.add(key)
             txt=n.get("text");desc=n.get("content-desc");cls=n.get("class")
             if key=="capture_status":
@@ -43,7 +58,7 @@ def parse(raw,active=False):
                 need(cls=="android.widget.TextView" and re.fullmatch(r"(?:[0-9]{2,}:)?[0-5][0-9]:[0-5][0-9]",txt) and desc=="Meeting elapsed (includes breaks): "+txt,"VALUE")
             else:
                 need(key in labels and cls=="android.widget.Button" and desc=="" and (txt==labels[key] or key=="capture_pause" and txt=="Resume recording"),"VALUE")
-        need(seen==set(labels)|{"capture_status","capture_elapsed"},"SCOPE")
+        need(seen==set(labels)|{"capture_status","capture_elapsed"} and (not adaptive or "caption" in extras),"SCOPE")
         return root
     shape(region);need(region.get("class")=="android.widget.ScrollView" and region.get("scrollable") in {"true","false"} and region.get("resource-id")==region.get("text")==region.get("content-desc")=="" and len(region)<=4,"SCOPE")
     for n in region:
@@ -51,15 +66,16 @@ def parse(raw,active=False):
         need(len(n)==0 and rid==PACKAGE+":id/"+k and k in IDS and k not in seen,"SCOPE");seen.add(k)
         cls,text,desc=IDS[k];need(n.get("class")==cls and n.get("text") in text and n.get("content-desc")==desc,"VALUE")
     return root
-def read(serial,own,runner=subprocess.run,*,active=False):
+def read(serial,own,runner=subprocess.run,*,active=False,adaptive=False):
+    need(not adaptive or active,"SCOPE")
     need(serial=="emulator-5554" and own() is True,"WINDOW")
-    cmd=["adb","-s",serial,"shell","-T","am","instrument","-w","-r"]+(["-e","mode","active"] if active else [])+[HELPER+"/.NoteSnapshot"]
+    cmd=["adb","-s",serial,"shell","-T","am","instrument","-w","-r"]+(["-e","mode","adaptive" if adaptive else "active"] if active else [])+[HELPER+"/.NoteSnapshot"]
     try:r=runner(cmd,input=b"",stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=8)
     except subprocess.TimeoutExpired:raise NoteSnapshotHold("TIMEOUT") from None
     except subprocess.CalledProcessError:raise NoteSnapshotHold("COMMAND") from None
     except OSError:raise NoteSnapshotHold("READ") from None
     need(not r.stderr,"STDERR")
-    tree=parse(r.stdout,active=active);need(own() is True,"WINDOW")
+    tree=parse(r.stdout,active=active,adaptive=adaptive);need(own() is True,"WINDOW")
     return tree
 
 def read_fresh(serial,own,*,reader=read,sleep=time.sleep,on_retry=lambda _:None,active=False):

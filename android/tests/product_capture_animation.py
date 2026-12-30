@@ -16,7 +16,7 @@ def ring_delta(a,b,bounds,expected_size=352):
     """Compare only the native frame annulus, excluding changing center timer/text."""
     need(len(a)==len(b)==FRAME_BYTES,"ANIMATION_FRAME")
     x,y,x2,y2=bounds
-    need(0<=x<x2<=WIDTH and 0<=y<y2<=HEIGHT and type(expected_size) is int and expected_size in {320,352} and x2-x==y2-y==expected_size,"ANIMATION_BOUNDS")
+    need(0<=x<x2<=WIDTH and 0<=y<y2<=HEIGHT and type(expected_size) is int and expected_size in {320,352,384} and x2-x==y2-y==expected_size,"ANIMATION_BOUNDS")
     size=x2-x;cx=x+size/2;cy=y+size/2
     lo=(size*.33)**2;hi=(size*.43)**2
     changed=0;total=0
@@ -32,7 +32,7 @@ def ring_delta(a,b,bounds,expected_size=352):
 class Evidence:
     def __init__(self,folder,expected_size=352):
         self.path=Path(folder);need(self.path.is_absolute() and self.path.name=="animation-png" and self.path.parent.resolve()==self.path.parent and self.path.parent.is_dir() and not self.path.exists(),"ANIMATION_PATH")
-        need(expected_size in {320,352},"ANIMATION_BOUNDS");self.expected_size=expected_size;self.path.mkdir(mode=0o700);self.receipts=[]
+        need(expected_size in {320,352,384},"ANIMATION_BOUNDS");self.expected_size=expected_size;self.path.mkdir(mode=0o700);self.receipts=[]
     def take(self,phase,*,boundary,checkpoint,own_window,screenshot,sleep=time.sleep):
         index=len(self.receipts);need(index in (0,2,4) and NAMES[index].startswith(phase+"-"),"ANIMATION_ORDER")
         boundary();before=checkpoint();need(before is not None if phase!="finished" else before=="FINISHED","ANIMATION_CHECKPOINT")

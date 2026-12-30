@@ -983,7 +983,7 @@ def main():
         def current_owner():
             authority();return own_window()
         try:
-            return read_fresh(a.serial,current_owner,reader=lambda serial,owner:read(serial,owner,active=True),active=True)
+            return read_fresh(a.serial,current_owner,reader=lambda serial,owner:read(serial,owner,active=True,adaptive=True),active=True)
         except NoteSnapshotHold as exc:
             code=str(exc)
             require(code in {"OUTPUT","ENCODING","RECEIPT_COUNT","HELPER_UNKNOWN","HELPER_CONNECT","HELPER_ROOT_QUERY","HELPER_ROOT_NOT_READY","HELPER_ROOT_SCOPE","HELPER_TRAVERSAL","RECEIPT_STATUS","BASE64","SCHEMA","SCOPE","GEOMETRY","VALUE","WINDOW","TIMEOUT","COMMAND","READ","STDERR"} or code in {"HELPER_"+x for x in ACTIVE_FAILURES},"ACTIVE_SNAPSHOT_UNKNOWN")
@@ -1060,17 +1060,22 @@ def main():
         from product_active_ergonomics import verify_active_view
         from product_usability_observer import Hold as GeometryHold
         active_authority(phase,meeting,progress,paused);safe=safe_rect()
-        tree=active_tree(lambda:active_authority(phase,meeting,progress,paused)) if include_notes and stage in {"RESUME","FINISH"} else dump();require(own_window(),"ACTIVE_WINDOW")
-        try:view=verify_active_view(tree,safe,DPI,phase,160,TITLE)
+        tree=active_tree(lambda:active_authority(phase,meeting,progress,paused)) if include_notes and stage in {"NOTE","RESUME","FINISH"} else dump();require(own_window(),"ACTIVE_WINDOW")
+        try:view=verify_active_view(tree,safe,DPI,phase,192,TITLE)
         except GeometryHold as exc:raise Hold(str(exc)) from None
         require(safe_rect()==safe,"ACTIVE_INSETS_CHANGED");active_authority(phase,meeting,progress,paused)
+        from product_adaptive_orbit_proof import verify_orbit,instant
+        try:
+            before=manifest(meeting);guest_now=instant(sh("date","-u","+%Y-%m-%dT%H:%M:%SZ",timeout=5).strip());require(guest_now is not None,"ORBIT_CLOCK");verify_orbit(tree,view,before,meeting,expected_count=2 if include_notes and (phase=="paused" or paused is not None or progress==2) else 0,now=guest_now)
+            require(manifest(meeting)==before,"ADAPTIVE_JOURNAL_CHANGED")
+        except GeometryHold as exc:raise Hold(str(exc)) from None
         return view
     def settled_active_view(phase,meeting,progress=0,paused=None):
         # Read-only, bounded settling; never scroll or touch to make a target fit.
-        for attempt in range(3):
+        for attempt in range(5):
             try:return active_view(phase,meeting,progress,paused)
             except Hold as exc:
-                if str(exc) not in {"ACTIVE_ELAPSED","ACTIVE_TARGET_ENABLED","ACTIVE_STATUS"} or attempt==2:raise
+                if str(exc) not in {"ACTIVE_ELAPSED","ACTIVE_TARGET_ENABLED","ACTIVE_STATUS","ACTIVE_RING_GEOMETRY","ORBIT_MARKERS_MISSING"} or attempt==4:raise
                 time.sleep(.35)
         raise Hold("ACTIVE_GEOMETRY")
     def active_footer_touch(resource,phase,meeting,progress=0,paused=None):
@@ -1109,6 +1114,34 @@ def main():
         except VisualHold as exc:
             code=str(exc);raise Hold(code if re.fullmatch(r"[A-Z_]+",code) else "ANIMATION_HOLD") from None
         print("PRODUCT_CAPTURE_ANIMATION:"+phase.upper()+(":TERMINAL_SCREENSHOTS" if phase=="finished" else ":PASS"),flush=True)
+    def reduced_motion_capture(meeting):
+        # Temporarily alter the fresh disposable guest's animator setting only;
+        # preserve actual microphone/owner and geometry. PNGs remain in memory.
+        from product_capture_animation import ring_delta,rgb
+        from product_visual_evidence import sanitized_png,VisualHold
+        require(own_window() and sh("settings","get","global","animator_duration_scale").strip() in {"1","1.0"},"REDUCED_MOTION_BASELINE")
+        assert_offline()
+        try:
+            sh("settings","put","global","animator_duration_scale","0.0")
+            require(sh("settings","get","global","animator_duration_scale").strip() in {"0","0.0"},"REDUCED_MOTION_SETTING")
+            time.sleep(1.6) # two product refresh periods; no command/action to recording
+            first=settled_active_view("recording",meeting)
+            images=[]
+            for n in (1,2):
+                assert_offline();active_authority("recording",meeting,0);require(own_window(),"REDUCED_MOTION_WINDOW")
+                images.append(sanitized_png(adb("exec-out","screencap","-p",timeout=8),SCREEN_W,SCREEN_H))
+                require(own_window(),"REDUCED_MOTION_WINDOW");active_authority("recording",meeting,0)
+                if n==1:time.sleep(.58)
+            last=active_view("recording",meeting)
+            require(last==first,"REDUCED_MOTION_GEOMETRY_CHANGED")
+            changed,total=ring_delta(rgb(images[0]),rgb(images[1]),first.ring,384)
+            require(changed*1000<=total,"REDUCED_MOTION_MOVING")
+        except VisualHold:raise Hold("REDUCED_MOTION_EVIDENCE") from None
+        finally:
+            sh("settings","put","global","animator_duration_scale","1.0")
+            require(sh("settings","get","global","animator_duration_scale").strip() in {"1","1.0"},"REDUCED_MOTION_RESTORE")
+        require(own_window(),"REDUCED_MOTION_WINDOW");active_authority("recording",meeting,0);assert_offline()
+        print("PRODUCT_CAPTURE_ADAPTIVE:REDUCED_MOTION_STATIC",flush=True)
     def command_diagnostics(recovered):
         # Low-level commands may be caught by optional guest probes. They
         # are classified recovered only after the complete stage and its
@@ -1124,7 +1157,7 @@ def main():
     try:
         print("PRODUCT_CAPTURE_SCOPE:"+("FULL_NOTE_AND_CORE" if include_notes else "CORE_ONLY_NOTE_NOT_EXERCISED"),flush=True)
         emit(stage,"BEGIN")
-        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-v52-native-qualification","RUNNER_SCOPE")
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-v53-native-qualification","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
         verify_virtual_audio_environment(os.environ)
         require(re.fullmatch(r"emulator-[0-9]+",a.serial) is not None and re.fullmatch(r"[A-Za-z0-9_-]+",a.avd) is not None,"EMULATOR_SCOPE")
@@ -1137,6 +1170,7 @@ def main():
         verify_avd_media_config(config.decode("utf-8","strict"))
         assert_offline()
         require(sh("wm","size").strip()=="Physical size: 720x1280" and sh("wm","density").strip()=="Physical density: 320","VIEWPORT")
+        require(sh("settings","get","system","font_scale").strip() in {"1","1.0"} and sh("settings","get","global","animator_duration_scale").strip() in {"1","1.0"},"ADAPTIVE_PROFILE_SETTINGS")
         require(SHA_RE.fullmatch(a.sha256) and SHA_RE.fullmatch(a.signer_sha256) and hashlib.sha256(a.apk.read_bytes()).hexdigest()==a.sha256,"APK_IDENTITY")
         certs=run_cmd([str(a.apksigner),"verify","--print-certs",str(a.apk)],timeout=30).decode()
         require(re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$",certs,re.M)==[a.signer_sha256],"APK_SIGNER")
@@ -1146,7 +1180,7 @@ def main():
         stage_pass()
         if a.animation_folder:
             from product_capture_animation import Evidence
-            animation=Evidence(a.animation_folder,expected_size=320)
+            animation=Evidence(a.animation_folder,expected_size=384)
         stage_begin("INSTALL")
         install_capture_apk(a.serial,a.apk);installed=True
         require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")
@@ -1189,7 +1223,7 @@ def main():
         stage_begin("ACTIVE")
         wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
         meeting=selected_meeting();require(not observed_start_id or observed_start_id==meeting,"START_JOURNAL_OWNER_CHANGED")
-        wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);first_view=settled_active_view("recording",meeting);animation_capture("recording",meeting);print("PRODUCT_CAPTURE_VIEWPORT:RECORDING:PASS",flush=True);stage_pass()
+        wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True);first_view=settled_active_view("recording",meeting);animation_capture("recording",meeting);print("PRODUCT_CAPTURE_VIEWPORT:RECORDING:PASS",flush=True);print("PRODUCT_CAPTURE_ADAPTIVE:PROFILE_NORMAL_192",flush=True);reduced_motion_capture(meeting);stage_pass()
         if include_notes:
             stage_begin("NOTE")
             tap_add_note(first_view,meeting);type_fixture("Quick note",NOTE)
@@ -1198,7 +1232,7 @@ def main():
             assert_op(True);notice(True)
             tap("Mark important moment",read_tree=note_tree)
             wait_live_note(lambda:live_note_evidence(meeting,manifest(meeting),2))
-            assert_op(True);notice(True)
+            assert_op(True);notice(True);settled_active_view("recording",meeting,2);print("PRODUCT_CAPTURE_ADAPTIVE:NOTE_MARKERS_PASS",flush=True)
             stage_pass()
         # Core mode selected before launch, never fallback after a note hold.
         stage_begin("LOCK")
@@ -1222,11 +1256,11 @@ def main():
         assert_op(True);first_last=active_footer_touch("capture_pause","recording",meeting,2 if include_notes else 0)
         first_release=wait_op(False);wait_status("Paused · microphone off",reveal=False)
         first_manifest=manifest(meeting);verify_manifest(first_manifest,meeting,"paused",1,include_notes=include_notes)
-        settled_active_view("paused",meeting);animation_capture("paused",meeting);print("PRODUCT_CAPTURE_VIEWPORT:PAUSED:PASS",flush=True);stage_pass()
+        settled_active_view("paused",meeting);animation_capture("paused",meeting);print("PRODUCT_CAPTURE_VIEWPORT:PAUSED:PASS",flush=True);print("PRODUCT_CAPTURE_ADAPTIVE:PAUSED_MARKERS_PASS",flush=True);stage_pass()
         stage_begin("BREAK");time.sleep(5);assert_op(False)
         require(manifest(meeting)==first_manifest,"BREAK_JOURNAL_CHANGED");assert_offline();stage_pass()
         stage_begin("RESUME")
-        assert_offline();second_start=active_footer_touch("capture_pause","paused",meeting);print("PRODUCT_CAPTURE_RESUME_TOUCH:SENT",flush=True);wait_op(True);wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);second_active=time.monotonic();settled_active_view("recording",meeting,paused=first_manifest);print("PRODUCT_CAPTURE_VIEWPORT:RESUMED:PASS",flush=True);stage_pass()
+        assert_offline();second_start=active_footer_touch("capture_pause","paused",meeting);print("PRODUCT_CAPTURE_RESUME_TOUCH:SENT",flush=True);wait_op(True);wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);second_active=time.monotonic();settled_active_view("recording",meeting,paused=first_manifest);print("PRODUCT_CAPTURE_VIEWPORT:RESUMED:PASS",flush=True);print("PRODUCT_CAPTURE_ADAPTIVE:RESUMED_MARKERS_PASS",flush=True);stage_pass()
         time.sleep(10)
         stage_begin("FINISH");assert_op(True);second_last=active_footer_touch("capture_finish","recording",meeting,paused=first_manifest)
         # A visible exact native receipt, not just backend sealing. A fast save

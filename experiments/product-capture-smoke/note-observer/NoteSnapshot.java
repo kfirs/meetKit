@@ -17,11 +17,11 @@ import java.util.Set;
 /** Disposable emulator only: read allowlisted note controls or seven exact active viewport nodes from one owned active root, no input. */
 public final class NoteSnapshot extends Instrumentation {
     private static final String PRODUCT="com.inpersonmeetkit.app",PREFIX=PRODUCT+":id/";
-    private int nodes,regions;private boolean active,activeSettling;
+    private int nodes,regions;private boolean active,adaptive,activeSettling,captionSeen;private final Set<String> badgeTypes=new HashSet<>();
     private String activeFailure;
     private void activeNeed(boolean ok,String code){if(!ok){activeFailure=code;throw new IllegalStateException();}}
     private final Set<String> selected=new HashSet<>();
-    @Override public void onCreate(Bundle args){super.onCreate(args);active=args!=null&&"active".equals(args.getString("mode"));start();}
+    @Override public void onCreate(Bundle args){super.onCreate(args);adaptive=args!=null&&"adaptive".equals(args.getString("mode"));active=adaptive||args!=null&&"active".equals(args.getString("mode"));start();}
     @Override public void onStart(){
         Bundle result=new Bundle();String failure="CONNECT";
         try {
@@ -46,7 +46,7 @@ public final class NoteSnapshot extends Instrumentation {
             xml.startDocument("UTF-8",true);xml.startTag(null,"hierarchy");
             try {if(active)walkActive(root,xml,0);else walk(root,xml,false,0);} finally {root.recycle();}
             xml.endTag(null,"hierarchy");xml.endDocument();xml.flush();
-            if(active){activeNeed(selected.size()==7,"ACTIVE_MISSING");activeNeed(!activeSettling,"ACTIVE_SETTLING");}
+            if(active){activeNeed(selected.size()==7&&(!adaptive||captionSeen),"ACTIVE_MISSING");activeNeed(!activeSettling,"ACTIVE_SETTLING");}
             if((!active&&regions!=1)||bytes.size()>16384)throw new IllegalStateException();
             result.putString("snapshot",Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP));finish(Activity.RESULT_OK,result);
         }catch(Exception e){result.clear();result.putString("status",activeFailure==null?failure:activeFailure);finish(Activity.RESULT_CANCELED,result);}
@@ -66,6 +66,30 @@ public final class NoteSnapshot extends Instrumentation {
                 case "capture_pause":label="Pause microphone";break;
                 case "capture_finish":label="Finish meeting";break;
                 default:break;
+            }
+            if(adaptive&&!field&&label==null){
+                String text=n.getText()==null?"":n.getText().toString(),desc=n.getContentDescription()==null?"":n.getContentDescription().toString();
+                if("Meeting elapsed (includes breaks)".equals(text)){
+                    activeNeed(!captionSeen&&"android.widget.TextView".equals(cls)&&desc.isEmpty()&&!n.isClickable()&&(id==null||id.isEmpty()),"ACTIVE_ACTION");
+                    captionSeen=true;
+                    if(!activeSettling){emit(n,xml,"",cls,text,desc);xml.endTag(null,"node");}
+                }else if(desc.startsWith("Persisted ")&&desc.contains(" entry, meeting elapsed ")){
+                    // Only the two explicit synthetic journal moments in this capture.
+                    String kind=desc.startsWith("Persisted note entry, ")?"note":desc.startsWith("Persisted highlight entry, ")?"highlight":"";
+                    activeNeed(!kind.isEmpty()&&badgeTypes.add(kind)&&badgeTypes.size()<=2&&"android.widget.TextView".equals(cls)&&!n.isClickable()&&(id==null||id.isEmpty()),"ACTIVE_ACTION");
+                    String prefix="Persisted "+kind+" entry, meeting elapsed ",type="note".equals(kind)?"Note":"Mark";
+                    boolean valid;
+                    if((prefix+"unavailable").equals(desc))valid=(type+"\nTime ?").equals(text);
+                    else{
+                        String suffix=" seconds including breaks";
+                        String number=desc.startsWith(prefix)&&desc.endsWith(suffix)?desc.substring(prefix.length(),desc.length()-suffix.length()):"";
+                        activeNeed(number.matches("0|[1-9][0-9]{0,5}"),"ACTIVE_ACTION");long seconds=Long.parseLong(number);activeNeed(seconds<360000,"ACTIVE_ACTION");
+                        String offset=seconds<3600?String.format(java.util.Locale.ROOT,"%02d:%02d",seconds/60,seconds%60):String.format(java.util.Locale.ROOT,"%dh%02dm",seconds/3600,seconds%3600/60);
+                        valid=(type+"\n+"+offset).equals(text);
+                    }
+                    activeNeed(valid,"ACTIVE_ACTION");
+                    if(!activeSettling){emit(n,xml,"",cls,text,desc);xml.endTag(null,"node");}
+                }
             }
             if(field||label!=null){
                 activeNeed(selected.add(id),"ACTIVE_DUPLICATE");

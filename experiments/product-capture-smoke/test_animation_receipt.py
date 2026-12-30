@@ -5,7 +5,7 @@ sys.path[:0]=[str(root/'android/tests'),str(root/'experiments/product-capture-sm
 from test_product_capture_animation import frame,png
 from product_capture_animation import Evidence
 from animation_receipt import stage
-from receipt_filter import STAGES,SCOPE,FINISH_UI,VIEWPORT_MARKERS,verified_viewport
+from receipt_filter import STAGES,SCOPE,FINISH_UI,VIEWPORT_MARKERS,verified_viewport,ADAPTIVE_MARKERS,verified_adaptive
 class TestReceipt(unittest.TestCase):
  def test_stage_and_reject_missing_cleanup_or_extra_image(self):
   with tempfile.TemporaryDirectory() as d:
@@ -26,6 +26,8 @@ class TestReceipt(unittest.TestCase):
    log=p/'child.log';dest=p/'meetmekit-synthetic-animation';log.write_text('\n'.join(rows)+'\n')
    with self.assertRaises(ValueError):stage(log,e.path,dest,'full')
    self.assertFalse(dest.exists())
+   with self.assertRaises(ValueError):stage(log,e.path,dest,'core',require_adaptive=True)
+   self.assertFalse(dest.exists())
    stage(log,e.path,dest,'core');self.assertEqual(len(list(dest.iterdir())),6)
    import shutil
    shutil.rmtree(dest)
@@ -41,4 +43,13 @@ class TestReceipt(unittest.TestCase):
   self.assertTrue(verified_viewport("\n".join(good)))
   for rows in (good[:-2]+good[-1:],list(reversed(good)),good+[VIEWPORT_MARKERS[0]],good+["PRODUCT_CAPTURE_VIEWPORT:PAUSED:HOLD"],list(VIEWPORT_MARKERS)):
    self.assertFalse(verified_viewport("\n".join(rows)))
+ def test_adaptive_receipt_is_exact_and_stage_bound(self):
+  good=[]
+  for st in ("ACTIVE","NOTE","PAUSE","RESUME"):
+   good.append("PRODUCT_CAPTURE:"+st+":BEGIN")
+   good.extend(ADAPTIVE_MARKERS[0:2] if st=="ACTIVE" else (ADAPTIVE_MARKERS[("NOTE","PAUSE","RESUME").index(st)+2],))
+   good.append("PRODUCT_CAPTURE:"+st+":PASS")
+  self.assertTrue(verified_adaptive("\n".join(good)))
+  for rows in (good[:-2]+good[-1:],list(reversed(good)),good+[ADAPTIVE_MARKERS[0]],good+["PRODUCT_CAPTURE_ADAPTIVE:UNKNOWN"],list(ADAPTIVE_MARKERS)):
+   self.assertFalse(verified_adaptive("\n".join(rows)))
 if __name__=='__main__':unittest.main(verbosity=2)

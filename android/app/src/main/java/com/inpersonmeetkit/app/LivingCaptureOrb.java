@@ -47,7 +47,7 @@ final class LivingCaptureOrb extends View {
         float w=getWidth(),h=getHeight(),size=Math.min(w,h),cx=w/2f,cy=h/2f;if(size<=0)return;
         boolean real=LivingCaptureOrbState.willPulse(observed,active,uncertain,foreground,true),paused=!uncertain&&observed.startsWith("Paused · microphone off\n");
         paint.setShader(halo);paint.setStyle(Paint.Style.FILL);paint.setColor(0xff251b32);c.drawCircle(cx,cy,size*.48f,paint);paint.setShader(null);
-        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(size*.012f);paint.setColor(0xff59445f);c.drawCircle(cx,cy,size*.455f,paint);
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(size*(real&&centreReserved?.008f:.012f));paint.setColor(real&&centreReserved?0x8059445f:0xff59445f);c.drawCircle(cx,cy,size*.455f,paint);
         paint.setStrokeWidth(size*(centreReserved?.009f:.025f));paint.setShader(real&&centreReserved?liveGradient:ringGradient);if(centreReserved)paint.setAlpha(real?90:100);c.drawCircle(cx,cy,size*(.37f+(real?.025f*motion:0f)),paint);paint.setShader(null);paint.setAlpha(255);
         paint.setStrokeWidth(size*.009f);paint.setColor(0xff796182);c.drawCircle(cx,cy,size*.29f,paint);
         // Fixed decorative starburst lobes, never audio amplitude or a simulated waveform.
@@ -56,9 +56,9 @@ final class LivingCaptureOrb extends View {
             paint.setStrokeCap(Paint.Cap.ROUND);
             if(real){
                 paint.setShader(liveGradient);
-                for(int layer=0;layer<2;layer++){
-                    paint.setAlpha(layer==0?48+(int)(motion*30):245);
-                    paint.setStrokeWidth(size*(layer==0?.029f:.011f));
+                for(int layer=0;layer<3;layer++){
+                    paint.setAlpha(layer==0?20+(int)(motion*16):layer==1?46+(int)(motion*28):245);
+                    paint.setStrokeWidth(size*(layer==0?.044f:layer==1?.023f:.010f));
                     for(int i=0;i<COS.length;i++){
                         float inner=size*.289f,outer=size*LivingRingDecoration.outerFraction(i,motion);
                         c.drawLine(cx+COS[i]*inner,cy+SIN[i]*inner,cx+COS[i]*outer,cy+SIN[i]*outer,paint);

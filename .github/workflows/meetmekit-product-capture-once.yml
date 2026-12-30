@@ -3,18 +3,18 @@
 name: One-shot MeetMeKit actual product virtual-null-audio capture
 on:
   push:
-    branches: [codex/meetkit-v52-native-qualification]
+    branches: [codex/meetkit-v53-native-qualification]
     paths: ['.github/workflows/meetmekit-product-capture-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-v52-native-capture-one-shot
+  group: meetmekit-v53-native-capture-one-shot
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v52-native-qualification' && github.event.before == '20137a7407abaf47d5120cf69ff20a5380a61ba3'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v53-native-qualification' && github.event.before == 'e07793a3fbdf81705f0bb31e91666e4fd9c5c3f6'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: 20137a7407abaf47d5120cf69ff20a5380a61ba3
+      MEETKIT_CAPTURE_APPROVED_PARENT: e07793a3fbdf81705f0bb31e91666e4fd9c5c3f6
       MEETKIT_CAPTURE_LAB_RUN_ID: 52538349894
       MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48
       MEETKIT_CAPTURE_ANIMATION_PROOF: '1'

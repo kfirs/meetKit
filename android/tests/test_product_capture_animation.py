@@ -31,6 +31,10 @@ class Test(unittest.TestCase):
         a,b=frame(120),frame(128);bounds=(200,192,520,512)
         changed,total=ring_delta(a,b,bounds,320);self.assertGreater(changed*1000,total*3)
         with self.assertRaises(VisualHold):ring_delta(a,b,bounds)
+    def test_exact_v53_adaptive_ring_geometry(self):
+        a,b=frame(140),frame(152);bounds=(168,160,552,544)
+        changed,total=ring_delta(a,b,bounds,384);self.assertGreater(changed*1000,total*3)
+        with self.assertRaises(VisualHold):ring_delta(a,b,bounds,320)
     def test_center_only(self):
         self.assertEqual(ring_delta(self.a,self.c,self.bounds)[0],0)
     def test_bounds(self):

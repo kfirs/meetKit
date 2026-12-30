@@ -45,6 +45,18 @@ class Tests(unittest.TestCase):
  def test_ring_overlap(self):
     t=fixture();t[2].set("bounds","[260,320][460,440]")
     with self.assertRaises(Hold):self.check(t)
+ def test_exact_adaptive_expansion_and_reserve(self):
+    t=fixture()
+    t[0].set("bounds","[168,128][552,512]")
+    ET.SubElement(t,"node",{"package":PACKAGE,"class":"android.widget.TextView","visible-to-user":"true","text":"Meeting elapsed (includes breaks)","bounds":"[20,516][700,550]"})
+    t[-2].set("bounds","[20,554][700,644]")
+    self.assertEqual(self.check(t,dp=192).ring,(168,128,552,512))
+    with self.assertRaises(Hold):self.check(t,dp=160)
+    t[1].set("bounds","[20,900][220,1030]") # only 20px gap, less than 16dp reserve
+    with self.assertRaises(Hold):self.check(t,dp=192)
+    t[1].set("bounds","[20,720][220,840]")
+    t[-1].set("bounds","[20,494][700,550]")
+    with self.assertRaises(Hold):self.check(t,dp=192)
  def test_ring_geometry_and_time(self):
     with self.assertRaises(Hold):self.check(dp=152)
     for key,val in [("text","—"),("content-desc","Active recording time: 00:08"),("bounds","[200,160][520,470]")]:
