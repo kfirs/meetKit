@@ -4,15 +4,35 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-ui-smoke"
 mode=${1:?explicit local regression scope}
-[[ $# == 1 && ( "$mode" == local-preferences-only || "$mode" == local-export-only ) ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
+[[ $# == 1 && ( "$mode" == local-preferences-only || "$mode" == local-export-only || "$mode" == recovery-export-only ) ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
 expected_ref=refs/heads/codex/meetkit-integrated-local-regression
+expected_parent=c6a95ec57ddcf22be18d2d0e8ed1c38b9f3070e3
+if [[ "$mode" == recovery-export-only ]];then
+  expected_ref=refs/heads/codex/meetmekit-recovery-export-qualification
+  expected_parent=dafbc82e0b8ce0f7d6ba198a34bf942675fc4834
+fi
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == "$expected_ref" && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
-[[ "${MEETKIT_APPROVED_PARENT:-}" == c6a95ec57ddcf22be18d2d0e8ed1c38b9f3070e3 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION";exit 1; }
+[[ "${MEETKIT_APPROVED_PARENT:-}" == "$expected_parent" && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION";exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
 e=json.load(open(sys.argv[1]));
 if not (e.get("before")==sys.argv[2] and e.get("after")==sys.argv[3] and e.get("forced") is False and e.get("deleted") is False):raise SystemExit(1)
 PY
+if [[ "$mode" == recovery-export-only ]];then
+  expected_paths=$(cat <<'RECOVERY_EXPORT_PATHS'
+.github/workflows/meetmekit-recovery-export-once.yml
+android/tests/product_settings_smoke.py
+android/tests/recovery_export_fixture.py
+android/tests/test_recovery_export_fixture.py
+experiments/product-ui-smoke/README-recovery-export.md
+experiments/product-ui-smoke/ci-local-regression-once.sh
+experiments/product-ui-smoke/local_regression_receipt.py
+experiments/product-ui-smoke/run-local-regression-in-namespace.sh
+experiments/product-ui-smoke/test_recovery_export_receipt.py
+RECOVERY_EXPORT_PATHS
+)
+  [[ "$(git diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)" == "$expected_paths" && "$(git rev-parse HEAD:android/app)" == 85aa5fc0cf4e536cb8c92ed9954cb61137c58388 ]] || { echo "PRODUCT_UI:HOLD_RECOVERY_PATHS";exit 1; }
+fi
 [[ -c /dev/kvm && ! -e /dev/snd ]] && ! compgen -G "/dev/video*" >/dev/null && ! compgen -G "/dev/media*" >/dev/null || { echo "PRODUCT_UI:HOLD_HARDWARE"; exit 1; }
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
   sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -43,7 +63,10 @@ cleanup(){
   if ((failed==0)); then timeout -k 2 10 rm -rf -- "$base" || failed=1;fi
   if ((failed));then echo "PRODUCT_UI:HOLD_TEARDOWN";exit 1;fi
   echo "PRODUCT_UI:TEARDOWN_COMPLETE"
-  if ((rc==0 && qualified==1)) && [[ "$mode" == local-export-only ]];then
+  if ((rc==0 && qualified==1)) && [[ "$mode" == recovery-export-only ]];then
+    echo "PRODUCT_UI:PHONE_RECOVERY_EXPORT_ONLY_NO_MIC_PASS"
+    printf 'Integrated versionCode2 synthetic sealed recovery ZIP ONLY; retained staging excluded; no recording, actual camera, agent connection, physical device or release claim. Source %s; ephemeral APK SHA256 %s.\n' "$GITHUB_SHA" "$digest" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
+  elif ((rc==0 && qualified==1)) && [[ "$mode" == local-export-only ]];then
     echo "PRODUCT_UI:PHONE_LOCAL_EXPORT_ONLY_NO_MIC_PASS"
     printf 'Integrated versionCode2 synthetic local ZIP export ONLY; local preferences, recording, actual camera, agent connection and physical device not exercised. Source %s; ephemeral APK SHA256 %s.\n' "$GITHUB_SHA" "$digest" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
   elif ((rc==0 && qualified==1)) && [[ "$mode" == local-preferences-only ]];then
@@ -88,7 +111,7 @@ digest=$(sha256sum "$base/apk/product-debug.apk"|cut -d' ' -f1)
 printf 'PRODUCT_UI:PACKAGE_PASS SHA256=%s\n' "$digest"
 # Prepare exact synthetic local media before private network namespace; no real audio or photo input.
 fixture_python=/usr/bin/python3
-if [[ "$mode" == local-export-only ]];then
+if [[ "$mode" == local-export-only || "$mode" == recovery-export-only ]];then
 source "$lane/pillow_preflight.sh"
 source "$repo/experiments/product-capture-smoke/decoder_preflight.sh"
 original_path=$PATH;export PATH="/usr/bin:/bin:$PATH"
@@ -120,14 +143,15 @@ set +e
 timeout -k 10 780 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetmekit-ui-audio bash "$lane/run-local-regression-in-namespace.sh" "$repo" "$base" "$bt/aapt2" "$fixture_python" "$ns" "$mode" 2>&1 | python "$lane/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
-grep -E '^PRODUCT_UI_(STAGE:(PREFLIGHT|LAUNCH|INITIAL_CAPTURE|UNCONSENTED_START|HISTORY_EMPTY|FIXTURE|HISTORY_DETAIL|SETTINGS_AGENT|SETTINGS_LANGUAGE|PREFERENCE_SAVE|REOPEN|FINAL|CLEANUP):(BEGIN|PASS|HOLD)|FIELD:AGENT_NAME:(TAP|FOCUS|INPUT|READBACK|IME_DISMISS):(BEGIN|PASS|HOLD)|SCOPE:(LOCAL_PREFERENCES_ONLY_PASS|LOCAL_EXPORT_ONLY_PASS))$' "$base/child.log" | tail -50 || true
+grep -E '^PRODUCT_UI_(STAGE:(PREFLIGHT|LAUNCH|INITIAL_CAPTURE|UNCONSENTED_START|HISTORY_EMPTY|FIXTURE|HISTORY_DETAIL|SETTINGS_AGENT|SETTINGS_LANGUAGE|PREFERENCE_SAVE|REOPEN|FINAL|CLEANUP):(BEGIN|PASS|HOLD)|FIELD:AGENT_NAME:(TAP|FOCUS|INPUT|READBACK|IME_DISMISS):(BEGIN|PASS|HOLD)|SCOPE:(LOCAL_PREFERENCES_ONLY_PASS|LOCAL_EXPORT_ONLY_PASS|RECOVERY_EXPORT_ONLY_PASS))$' "$base/child.log" | tail -50 || true
 grep -E '^PRODUCT_UI_LOCAL_PREFERENCES:(OPEN|NAME_ADD|AGENT_CANCEL_OPEN|AGENT_CANCEL|AGENT_CANCEL_READBACK|AGENT_OPEN|AGENT_SELECT|AGENT_DRAFT_READBACK|LANGUAGE_OPEN|LANGUAGE_SELECT|LANGUAGE_DRAFT_READBACK|DRAFT_NOT_SAVED|DRAFT_REOPEN|SAVE_OPEN|SAVE_CONFIRM|SAVED_READBACK|COLD_REOPEN):(BEGIN|PASS|HOLD_(FIELD|VALUE|FOREIGN_OVERLAY|IDENTITY|ACTIONABLE|TARGET_48DP|DIALOG_TITLE|DIALOG_PRESENT|LABEL|CURRENT_OPTION|OPTION_IDENTITY|PREFERENCES_CONFIRMATION|OWNER|CHANGED|CONTRACT|SETTINGS_SCOPE|SETTINGS_SCROLL_SCOPE))$' "$base/child.log" | tail -34 || true
 grep -E '^PRODUCT_UI_LOCAL_EXPORT:(EXPORT_OPEN|EXPORT_CONFIRM_CANCEL|EXPORT_OPEN_AGAIN|PICKER_CANCEL|EXPORT_OPEN_FINAL|PICKER_LOCAL_SAVE|ZIP_VERIFIED|HISTORY_UNCHANGED):(BEGIN|PASS|HOLD)$' "$base/child.log" | tail -16 || true
 grep -E '^PRODUCT_UI_EXPORT_DIALOG:(CANCEL|CHOOSE_CANCEL|CHOOSE_SAVE):(TOUCH|RETURN|ABSENCE|RESOLVER|PICKER|BACK|TARGET|SAVE_TOUCH):(BEGIN|PASS|HOLD_(PICKER_WINDOW_FORMAT|PICKER_ACTIVITY_FORMAT|PICKER_FOREIGN_COMPONENT|PICKER_COMPONENT_REJECTED|PICKER_STILL_PRODUCT|PICKER_TRANSITION|PICKER_COMPONENT_MISMATCH|PICKER_FOREIGN_OVERLAY|PICKER_SCOPE|PICKER_FILENAME|PICKER_TARGET|PICKER_PERMISSION|PICKER_LOCAL_ROOT|PICKER_SAVE|DIALOG_OWNER|DIALOG_TITLE|DIALOG_FOREIGN_OVERLAY|DIALOG_BUTTON_ID|DIALOG_BUTTON_LABEL|DIALOG_BUTTON_STATE|DIALOG_TARGET|DIALOG_CHANGED|DIALOG_RETURN|DIALOG_CONTRACT))$' "$base/child.log" | tail -30 || true
+grep -E '^PRODUCT_UI_RECOVERY_EXPORT:(FIXTURE_EXACT|ZIP_STAGE_EXCLUDED|ORIGINALS_UNCHANGED):PASS$' "$base/child.log" | tail -3 || true
 if [[ "${child_status[*]}" == "0 0" ]]; then
-  if [[ "$mode" == local-export-only ]];then expected_scope=PRODUCT_UI_CHILD:LOCAL_EXPORT_ONLY_PASS;else expected_scope=PRODUCT_UI_CHILD:LOCAL_PREFERENCES_ONLY_PASS;fi
+  if [[ "$mode" == recovery-export-only ]];then expected_scope=PRODUCT_UI_CHILD:RECOVERY_EXPORT_ONLY_PASS;elif [[ "$mode" == local-export-only ]];then expected_scope=PRODUCT_UI_CHILD:LOCAL_EXPORT_ONLY_PASS;else expected_scope=PRODUCT_UI_CHILD:LOCAL_PREFERENCES_ONLY_PASS;fi
   if [[ $(grep -cx "$expected_scope" "$base/child.log") == 1 && $(grep -cx "PRODUCT_UI_CHILD:OBSERVER_NOT_USED" "$base/child.log") == 1 && $(grep -cx "PRODUCT_UI_CHILD:OBSERVER_INSTALLED" "$base/child.log") == 0 && $(grep -cx "PRODUCT_UI_CHILD:OBSERVER_REMOVED" "$base/child.log") == 0 ]];then
-    grep -E '^PRODUCT_UI_CHILD:(GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE|RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER|INSTALL_KNOWN_RECEIPT|INSTALL_EXACT_BYTES_RECEIPT|OBSERVER_NOT_USED|LOCAL_EXPORT_ONLY_PASS|LOCAL_PREFERENCES_ONLY_PASS)$' "$base/child.log" | tail -10 || true
+    grep -E '^PRODUCT_UI_CHILD:(GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE|RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER|INSTALL_KNOWN_RECEIPT|INSTALL_EXACT_BYTES_RECEIPT|OBSERVER_NOT_USED|LOCAL_EXPORT_ONLY_PASS|LOCAL_PREFERENCES_ONLY_PASS|RECOVERY_EXPORT_ONLY_PASS)$' "$base/child.log" | tail -10 || true
     qualified=1
   else echo "PRODUCT_UI:HOLD_MISSING_RECEIPT";exit 1;fi
 else

@@ -961,6 +961,7 @@ def main():
     parser.add_argument("--netns",required=True)
     parser.add_argument("--profile",choices=("phone","narrow-large","rtl-large"),required=True)
     scope=parser.add_mutually_exclusive_group()
+    scope.add_argument("--recovery-export-only",action="store_true",help="Explicit synthetic retained camera recovery ZIP only; no camera or mic")
     scope.add_argument("--local-export-only",action="store_true",help="Explicit local ZIP export only; no preferences, recording, actual camera or transfer")
     scope.add_argument("--local-preferences-only",action="store_true",help="Explicit local preferences only; no export or server setup")
     scope.add_argument("--settings-only",action="store_true",help="Compatibility alias for explicit local-preferences-only; no server setup")
@@ -969,9 +970,9 @@ def main():
     scope.add_argument("--insets-diagnostic-only",action="store_true",help="Fresh empty guest geometry only; no touches or media qualification")
     parser.add_argument("--synthetic-media-fixture",type=Path)
     args=parser.parse_args()
-    require(args.local_export_only or args.local_preferences_only or args.settings_only or args.observe_history or args.observe_media_only or args.insets_diagnostic_only,"Choose explicit supported synthetic scope; legacy implicit settings/server route is disabled")
-    require(not (args.local_export_only or args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
-    require(not args.local_export_only or args.profile=="phone","Exact local-export-only scope")
+    require(args.recovery_export_only or args.local_export_only or args.local_preferences_only or args.settings_only or args.observe_history or args.observe_media_only or args.insets_diagnostic_only,"Choose explicit supported synthetic scope; legacy implicit settings/server route is disabled")
+    require(not (args.recovery_export_only or args.local_export_only or args.observe_history or args.observe_media_only) or args.synthetic_media_fixture is not None,"Exact synthetic media fixture required")
+    require(not (args.local_export_only or args.recovery_export_only) or args.profile=="phone","Exact local-export-only scope")
     require(not (args.local_preferences_only or args.settings_only) or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact preference-only scope")
     require(not args.insets_diagnostic_only or (args.profile=="phone" and args.synthetic_media_fixture is None),"Exact diagnostic scope")
     with ui_preflight_step("APK"):
@@ -1019,7 +1020,7 @@ def main():
         width,height,dpi,font=viewport(sh("wm","size"),sh("wm","density"),sh("settings","get","system","font_scale"))
         rtl=sh("settings","get","global","debug.force_rtl")=="1" or sh("getprop","debug.force_rtl")=="true"
         dp_width=check_profile(args.profile,width,height,dpi,font,rtl)
-        if args.observe_history or args.observe_media_only or args.local_export_only or args.local_preferences_only or args.settings_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
+        if args.observe_history or args.observe_media_only or args.recovery_export_only or args.local_export_only or args.local_preferences_only or args.settings_only or args.insets_diagnostic_only:require(sh("settings","get","secure","navigation_mode")=="0","Expected actual three-button navigation")
         print(json.dumps({"apk_sha256":expected_sha,"profile":args.profile,"width_px":width,"height_px":height,"width_dp":dp_width,"density":dpi,"font_scale":font,"rtl":rtl}))
     dump_path="/data/local/tmp/meetmekit-product-smoke.xml"
 
@@ -1444,6 +1445,10 @@ def main():
         from local_media_fixture import MEETING_ID,TITLE as MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID
         from local_export_proof import exact_zip,picker_save_target,picker_window,picker_component,picker_identity,picker_window_evidence,picker_cancel_ready,STAGES,PICKERS,export_dialog_target,DIALOG_TITLE,DIALOG_HOLDS,selected_cancel_snapshot,Hold as ExportHold
         from product_usability_observer import source_safe,screenshot_hash
+        recovery=args.recovery_export_only
+        if recovery:
+            import recovery_export_fixture as recovery_fixture
+            SOURCE_TITLE=MEDIA_TITLE;MEDIA_TITLE=recovery_fixture.TITLE
         stages=[]
         expected_stages=STAGES[9:]
         marker="PRODUCT_UI_LOCAL_EXPORT:"
@@ -1481,6 +1486,15 @@ def main():
                 tap("Meetings");tap("Open meeting: "+MEDIA_TITLE)
             reveal(MEDIA_TITLE);reveal("Back to previous meetings",action=True)
             reveal("Evidence 1–3 of 3","contains")
+        def recovery_ui():
+            # One initial and one final exact selected recovery proof; don't
+            # repeat extra history scrolling during the green picker actions.
+            no_capture()
+            lines=reveal("Finished local record","contains").get("text","").splitlines()
+            require(len(lines)==5 and lines[0]=="Finished local record" and lines[-1]=="Local only · recovery required" and lines[3]=="Elapsed: 48s (includes breaks)" and lines[1].startswith("Started: ") and lines[2].startswith("Finished: ") and all("Time not verified" not in line for line in lines[1:3]),"Recovery history status")
+            reveal("Camera source retained privately · local only. Safe cleanup not yet available.","contains")
+            require(reveal("Send to agent").get("enabled")=="false","Recovery agent unavailable")
+            no_capture()
         filename="meetkit-"+MEETING_ID+".zip"
         path="/sdcard/Download/"+filename
         def absent():
@@ -1554,14 +1568,20 @@ def main():
         tap("Refresh local meetings");reveal("No finished meetings in the loaded local list.","contains");no_capture()
         advance("FIXTURE");offline("before synthetic fixture")
         # Only the previously verified disposable media fixture is inserted.
-        prepared=verify_local_fixture(args.synthetic_media_fixture,MEETING_ID,MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID)
+        prepared=verify_local_fixture(args.synthetic_media_fixture,MEETING_ID,SOURCE_TITLE if recovery else MEDIA_TITLE,AUDIO_ID,PHOTO6_ID,PHOTO8_ID)
+        if recovery:prepared=recovery_fixture.prepare(prepared)
         fixture_data={name:data for _,name,data,_ in prepared}
         manifest=json.loads(fixture_data["meeting.json"])
         no_capture();absent();shell_v2_required(args.serial)
         sh("run-as",PACKAGE,"mkdir",MEDIA_FIXTURE_DIR)
         for role,name,data,digest in prepared:
-            copy_fixture(args.serial,role,name,data,digest);readback_fixture(args.serial,role,name,data,digest)
+            if recovery:
+                recovery_fixture.copy(args.serial,role,name,data,digest,media_adb);recovery_fixture.readback(args.serial,role,name,data,digest,media_adb)
+            else:copy_fixture(args.serial,role,name,data,digest);readback_fixture(args.serial,role,name,data,digest)
+        if recovery:
+            recovery_fixture.exact_directory(args.serial,media_adb);print("PRODUCT_UI_RECOVERY_EXPORT:FIXTURE_EXACT:PASS",flush=True)
         advance("HISTORY_DETAIL");no_capture();tap("Refresh local meetings");selected()
+        if recovery:recovery_ui()
         with step("EXPORT_OPEN"):open_export()
         with step("EXPORT_CONFIRM_CANCEL"):
             with dialog_phase("CANCEL","TOUCH"):touch_dialog("CANCEL")
@@ -1618,13 +1638,22 @@ def main():
             require(size is not None,"Export size unavailable")
             data=media_adb(args.serial,"shell","-T","head","-c",str(size+1),path)
             require(len(data)==size,"Export byte count")
-            exact_zip(data,manifest,{k:v for k,v in fixture_data.items() if k!="meeting.json"})
+            if recovery:
+                recovery_fixture.exact_zip(data,manifest,{name:raw for role,name,raw,_ in prepared if role in recovery_fixture.MEDIA_ROLES})
+                print("PRODUCT_UI_RECOVERY_EXPORT:ZIP_STAGE_EXCLUDED:PASS",flush=True)
+            else:exact_zip(data,manifest,{k:v for k,v in fixture_data.items() if k!="meeting.json"})
         with step("HISTORY_UNCHANGED"):
-            for role,name,data,digest in prepared:readback_fixture(args.serial,role,name,data,digest)
-            selected();no_capture();tap("Capture");capture_idle()
+            for role,name,data,digest in prepared:
+                if recovery:recovery_fixture.readback(args.serial,role,name,data,digest,media_adb)
+                else:readback_fixture(args.serial,role,name,data,digest)
+            if recovery:
+                recovery_fixture.exact_directory(args.serial,media_adb);print("PRODUCT_UI_RECOVERY_EXPORT:ORIGINALS_UNCHANGED:PASS",flush=True)
+            selected();no_capture()
+            if recovery:recovery_ui()
+            tap("Capture");capture_idle()
         require(tuple(stages)==expected_stages,"Incomplete local export stages")
         advance("FINAL");offline("after local export")
-        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:LOCAL_EXPORT_ONLY_PASS",flush=True)
+        emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:"+("RECOVERY_EXPORT_ONLY_PASS" if recovery else "LOCAL_EXPORT_ONLY_PASS"),flush=True)
 
     def capture_idle():
         require(permissions()==initial,"Permission state changed")
@@ -1657,7 +1686,7 @@ def main():
         reveal("No matching verified private server","contains")
         require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled")
         capture_idle();advance("UNCONSENTED_START");tap("Start meeting");capture_idle();offline("after unconsented Start")
-        if args.local_export_only:
+        if args.local_export_only or args.recovery_export_only:
             local_export_only();return
         if args.local_preferences_only or args.settings_only:
             local_preferences_only();return

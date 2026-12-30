@@ -2,7 +2,7 @@
 # Executed only in the fresh loopback-only host namespace by ci-local-regression-once.sh.
 set -euo pipefail
 repo=$1;base=$2;aapt2=$3;python=$4;ns=$5;mode=${6:?explicit local regression scope}
-[[ $# == 6 && ( "$mode" == local-preferences-only || "$mode" == local-export-only ) ]] || { echo "PRODUCT_UI_CHILD:HOLD_MODE";exit 1; }
+[[ $# == 6 && ( "$mode" == local-preferences-only || "$mode" == local-export-only || "$mode" == recovery-export-only ) ]] || { echo "PRODUCT_UI_CHILD:HOLD_MODE";exit 1; }
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] && ! compgen -G "/dev/video*" >/dev/null && ! compgen -G "/dev/media*" >/dev/null || { echo "PRODUCT_UI_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/product-ui-smoke"
@@ -151,9 +151,10 @@ guest_shell_identity || { echo "PRODUCT_UI_CHILD:HOLD_OBSERVER_IDENTITY";exit 1;
 [[ "$(read_receipt adb_local shell pm list packages "$observer")" == "" && ! -e "$base/apk/observer-debug.apk" ]] || { echo "PRODUCT_UI_CHILD:HOLD_OBSERVER_PREEXISTING";exit 1; }
 echo "PRODUCT_UI_CHILD:OBSERVER_NOT_USED"
 fixture=()
-if [[ "$mode" == local-export-only ]];then
+if [[ "$mode" == local-export-only || "$mode" == recovery-export-only ]];then
   [[ -d "$base/media-fixture" && ! -L "$base/media-fixture" ]] || exit 1
   fixture=(--synthetic-media-fixture "$base/media-fixture");journey=--local-export-only;scope_marker=PRODUCT_UI_CHILD:LOCAL_EXPORT_ONLY_PASS;expected_offline=6
+  if [[ "$mode" == recovery-export-only ]];then journey=--recovery-export-only;scope_marker=PRODUCT_UI_CHILD:RECOVERY_EXPORT_ONLY_PASS;fi
 else
   [[ ! -e "$base/media-fixture" ]] || { echo "PRODUCT_UI_CHILD:HOLD_PREFERENCE_SCOPE";exit 1; }
   journey=--local-preferences-only;scope_marker=PRODUCT_UI_CHILD:LOCAL_PREFERENCES_ONLY_PASS;expected_offline=5
@@ -163,10 +164,11 @@ set +e
 timeout -k 5 420 "$python" "$repo/android/tests/product_settings_smoke.py" --serial emulator-5554 --fresh-disposable-emulator --apk "$base/apk/product-debug.apk" --aapt2 "$aapt2" --profile phone "$journey" "${fixture[@]}" --emulator-pid "$epid" --netns "$ns" 2>&1 | "$python" "$lane/bounded_log.py" "$base/smoke.log" 1048576
 smoke_status=("${PIPESTATUS[@]}")
 set -e
-grep -E '^PRODUCT_UI_(STAGE:(PREFLIGHT|LAUNCH|INITIAL_CAPTURE|UNCONSENTED_START|HISTORY_EMPTY|FIXTURE|HISTORY_DETAIL|SETTINGS_AGENT|SETTINGS_LANGUAGE|PREFERENCE_SAVE|REOPEN|FINAL|CLEANUP):(BEGIN|PASS|HOLD)|FIELD:AGENT_NAME:(TAP|FOCUS|INPUT|READBACK|IME_DISMISS):(BEGIN|PASS|HOLD)|SCOPE:(LOCAL_PREFERENCES_ONLY_PASS|LOCAL_EXPORT_ONLY_PASS))$' "$base/smoke.log" | tail -50 || true
+grep -E '^PRODUCT_UI_(STAGE:(PREFLIGHT|LAUNCH|INITIAL_CAPTURE|UNCONSENTED_START|HISTORY_EMPTY|FIXTURE|HISTORY_DETAIL|SETTINGS_AGENT|SETTINGS_LANGUAGE|PREFERENCE_SAVE|REOPEN|FINAL|CLEANUP):(BEGIN|PASS|HOLD)|FIELD:AGENT_NAME:(TAP|FOCUS|INPUT|READBACK|IME_DISMISS):(BEGIN|PASS|HOLD)|SCOPE:(LOCAL_PREFERENCES_ONLY_PASS|LOCAL_EXPORT_ONLY_PASS|RECOVERY_EXPORT_ONLY_PASS))$' "$base/smoke.log" | tail -50 || true
 grep -E '^PRODUCT_UI_LOCAL_PREFERENCES:(OPEN|NAME_ADD|AGENT_CANCEL_OPEN|AGENT_CANCEL|AGENT_CANCEL_READBACK|AGENT_OPEN|AGENT_SELECT|AGENT_DRAFT_READBACK|LANGUAGE_OPEN|LANGUAGE_SELECT|LANGUAGE_DRAFT_READBACK|DRAFT_NOT_SAVED|DRAFT_REOPEN|SAVE_OPEN|SAVE_CONFIRM|SAVED_READBACK|COLD_REOPEN):(BEGIN|PASS|HOLD_(FIELD|VALUE|FOREIGN_OVERLAY|IDENTITY|ACTIONABLE|TARGET_48DP|DIALOG_TITLE|DIALOG_PRESENT|LABEL|CURRENT_OPTION|OPTION_IDENTITY|PREFERENCES_CONFIRMATION|OWNER|CHANGED|CONTRACT|SETTINGS_SCOPE|SETTINGS_SCROLL_SCOPE))$' "$base/smoke.log" | tail -34 || true
 grep -E '^PRODUCT_UI_LOCAL_EXPORT:(EXPORT_OPEN|EXPORT_CONFIRM_CANCEL|EXPORT_OPEN_AGAIN|PICKER_CANCEL|EXPORT_OPEN_FINAL|PICKER_LOCAL_SAVE|ZIP_VERIFIED|HISTORY_UNCHANGED):(BEGIN|PASS|HOLD)$' "$base/smoke.log" | tail -16 || true
 grep -E '^PRODUCT_UI_EXPORT_DIALOG:(CANCEL|CHOOSE_CANCEL|CHOOSE_SAVE):(TOUCH|RETURN|ABSENCE|RESOLVER|PICKER|BACK|TARGET|SAVE_TOUCH):(BEGIN|PASS|HOLD_(PICKER_WINDOW_FORMAT|PICKER_ACTIVITY_FORMAT|PICKER_FOREIGN_COMPONENT|PICKER_COMPONENT_REJECTED|PICKER_STILL_PRODUCT|PICKER_TRANSITION|PICKER_COMPONENT_MISMATCH|PICKER_FOREIGN_OVERLAY|PICKER_SCOPE|PICKER_FILENAME|PICKER_TARGET|PICKER_PERMISSION|PICKER_LOCAL_ROOT|PICKER_SAVE|DIALOG_OWNER|DIALOG_TITLE|DIALOG_FOREIGN_OVERLAY|DIALOG_BUTTON_ID|DIALOG_BUTTON_LABEL|DIALOG_BUTTON_STATE|DIALOG_TARGET|DIALOG_CHANGED|DIALOG_RETURN|DIALOG_CONTRACT))$' "$base/smoke.log" | tail -30 || true
+grep -E '^PRODUCT_UI_RECOVERY_EXPORT:(FIXTURE_EXACT|ZIP_STAGE_EXCLUDED|ORIGINALS_UNCHANGED):PASS$' "$base/smoke.log" | tail -3 || true
 [[ "${smoke_status[*]}" == "0 0" ]] || { echo "PRODUCT_UI_CHILD:HOLD_SMOKE";exit 1; }
 [[ $(grep -c '^OFFLINE verified:' "$base/smoke.log") == "$expected_offline" ]] || { echo "PRODUCT_UI_CHILD:HOLD_ISOLATION_RECEIPT";exit 1; }
 "$python" "$lane/local_regression_receipt.py" "$base/smoke.log" "$mode" || { echo "PRODUCT_UI_CHILD:HOLD_SMOKE_RECEIPT";exit 1; }
