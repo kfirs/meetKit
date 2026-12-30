@@ -561,7 +561,7 @@ def wait_permission_evidence(read,sleep=time.sleep,*,expect_denied=False):
 # later live permission checks. Missing evidence never implies denial.
 FRESH_PERMISSION_READ_ATTEMPTS=16
 FRESH_PERMISSION_DEADLINE=28.0
-FRESH_PERMISSION_DIAGNOSTICS=frozenset({"EXPLICIT_FIRST","EXPLICIT_AFTER_RETRY","HOLD_EMPTY","HOLD_REQUESTED_ONLY","HOLD_PACKAGE_NO_STATE","HOLD_PARTIAL","HOLD_NO_STATE","HOLD_READ_UNAVAILABLE"})
+FRESH_PERMISSION_DIAGNOSTICS=frozenset({"EXPLICIT_FIRST","EXPLICIT_AFTER_RETRY","EXPLICIT_CHECK_PERMISSION","HOLD_EMPTY","HOLD_REQUESTED_ONLY","HOLD_PACKAGE_NO_STATE","HOLD_PARTIAL","HOLD_NO_STATE","HOLD_READ_UNAVAILABLE"})
 def fresh_permission_gap(raw,code):
     if code in {"PERMISSION_RECORD_MISSING","PERMISSION_NOTIFY_MISSING"}:return "HOLD_PARTIAL"
     if not raw.strip():return "HOLD_EMPTY"
@@ -665,6 +665,76 @@ def wait_fresh_permission_evidence(read,read_path,exact_identity,emit_diagnostic
     if clock()<deadline:require(exact_identity(remaining())==expected,"FRESH_PACKAGE_CHANGED")
     emit_diagnostic(diagnostic);raise Hold(last)
 
+
+def corroborate_fresh_permission_snapshot(raw):
+    """An optional broad snapshot cannot supply the denial. Any explicit
+    grant, malformed target state, foreign user or conflicting scope holds."""
+    require(isinstance(raw,str) and len(raw)<=262144,"PERMISSION_EVIDENCE_FORMAT")
+    require(not re.search(r"(?im)^\s*(?:Error:|Exception|Permission Denial:)",raw),"FRESH_PERMISSION_QUERY_SNAPSHOT_ERROR")
+    lines=raw.splitlines()
+    users=[m[1] for line in lines if (m:=re.match(r"^[ \t]*User[ \t]+([0-9]+)[ \t]*:",line))]
+    require(all(u=="0" for u in users),"FRESH_PERMISSION_USER_SCOPE")
+    target=re.compile(r"^[ \t]*(?:"+re.escape(RECORD)+"|"+re.escape(NOTIFY)+r")(?:[ \t]*:|[ \t]+\S)")
+    state=[line for line in lines if target.match(line)]
+    if not state:
+        # The broad format may omit all runtime state or have an ambiguous
+        # package heading; that is not positive evidence and is never used
+        # instead of the four authoritative exact user0 queries.
+        return
+    # Existing strict scope parser still rejects a duplicate/conflicting,
+    # malformed, foreign or granted state; a valid scoped partial snapshot
+    # may corroborate but can never replace one of the direct queries.
+    try:fresh_user0_denied(raw)
+    except Hold as exc:
+        if str(exc) not in PERMISSION_MISSING_CODES:raise
+
+def verify_requested_capture_permissions(raw):
+    require(type(raw) is bytes and 0<len(raw)<=262144,"FRESH_PERMISSION_MANIFEST")
+    lines=raw.decode("utf-8","strict").splitlines()
+    require([l for l in lines if l.startswith("package:")]==["package: "+PACKAGE],"FRESH_PERMISSION_MANIFEST")
+    for permission in (RECORD,NOTIFY):
+        wanted="uses-permission: name='"+permission+"'"
+        require([l for l in lines if l.startswith(wanted)]==[wanted],"FRESH_PERMISSION_MANIFEST")
+
+def query_fresh_permission_evidence(serial,apk,aapt,expected_sha,emit_diagnostic,runner=subprocess.run,clock=time.monotonic):
+    """Fresh isolated user0 only. Read-only package-manager permission API,
+    exactly two explicit denied rounds; no later permission gate changes."""
+    require(serial=="emulator-5554" and SHA_RE.fullmatch(expected_sha),"FRESH_PERMISSION_QUERY_SCOPE")
+    deadline=clock()+FRESH_PERMISSION_DEADLINE
+    def checked(args,limit=4096,timeout=4):
+        remaining=deadline-clock();require(remaining>0,"FRESH_PERMISSION_TIMEOUT")
+        try:r=runner(args,input=b"",stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=min(timeout,remaining))
+        except (OSError,subprocess.SubprocessError):raise Hold("FRESH_PERMISSION_QUERY_COMMAND") from None
+        require(r.returncode==0 and r.stderr==b"" and type(r.stdout) is bytes,"FRESH_PERMISSION_QUERY_COMMAND")
+        require(len(r.stdout)<=limit and clock()<deadline,"FRESH_PERMISSION_TIMEOUT")
+        return r.stdout
+    def adb_checked(*args,**opts):return checked(["adb","-s",serial,*args],**opts)
+    def shell(*args,**opts):return adb_checked("shell","-T",*args,**opts)
+    features=adb_checked("features").splitlines()
+    require(features.count(b"shell_v2")==1 and all(re.fullmatch(rb"[A-Za-z0-9_]+",x) for x in features),"FRESH_PERMISSION_SHELL_V2")
+    def identity():
+        require(shell("am","get-current-user")==b"0\n","FRESH_PERMISSION_USER_SCOPE")
+        users=shell("pm","list","users").decode("utf-8","strict").splitlines()
+        require(len(users)==2 and users[0]=="Users:" and re.fullmatch(r"[ \t]+UserInfo\{0:[^{}:\r\n]{1,48}:[0-9a-fA-F]{1,8}\}(?: running)?",users[1]),"FRESH_PERMISSION_USER_SCOPE")
+        require(hashlib.sha256(apk.read_bytes()).hexdigest()==expected_sha,"FRESH_PACKAGE_HASH")
+        verify_requested_capture_permissions(checked([str(aapt),"dump","permissions",str(apk)],limit=262144,timeout=8))
+        path_receipt=shell("pm","path","--user","0",PACKAGE).decode("utf-8","strict")
+        # Restrict the exact published path to Android's package-specific base,
+        # not a directory glob or a possible other package APK.
+        require(re.fullmatch(r"package:/data/app/(?:~~[A-Za-z0-9_=~-]+/)?"+re.escape(PACKAGE)+r"-[A-Za-z0-9_=~-]+/base\.apk\n",path_receipt),"FRESH_PACKAGE_PATH")
+        return exact_fresh_package_identity(path_receipt,lambda p:shell("sha256sum",p,timeout=10).decode("utf-8","strict"),expected_sha)
+    expected=identity()
+    corroborate_fresh_permission_snapshot(shell("dumpsys","package",PACKAGE,limit=262144).decode("utf-8","strict"))
+    for _ in range(2):
+        for permission,field in ((RECORD,"RECORD"),(NOTIFY,"NOTIFY")):
+            result=shell("dumpsys","package","check-permission",permission,PACKAGE,"0")
+            require(result!=b"0\n","PERMISSION_"+field+"_UNEXPECTED_GRANTED")
+            require(result==b"-1\n","FRESH_PERMISSION_QUERY_INVALID")
+        require(identity()==expected,"FRESH_PACKAGE_CHANGED")
+    corroborate_fresh_permission_snapshot(shell("dumpsys","package",PACKAGE,limit=262144).decode("utf-8","strict"))
+    require(clock()<deadline,"FRESH_PERMISSION_TIMEOUT")
+    emit_diagnostic("EXPLICIT_CHECK_PERMISSION")
+    return {RECORD:False,NOTIFY:False}
 
 def notification_present(raw):
     # Exact package/id key, no content or notification strings logged.
@@ -924,23 +994,14 @@ def main():
     def focus():return focus_package(sh("dumpsys","window",timeout=5))
     def perm(expect_denied=False):return wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)
     def fresh_permission():
-        # Install helper already verified bytes. Re-prove exact installed base for
-        # Android user 0 on this fresh guest across bounded permission settling.
-        def path_receipt(budget):return sh("pm","path","--user","0",PACKAGE,timeout=min(4,budget)).strip()
-        def path(budget):
-            lines=path_receipt(budget).splitlines()
-            require(len(lines)==1 and re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk",lines[0]),"FRESH_PACKAGE_PATH")
-            return lines[0].removeprefix("package:")
-        def identity(budget):
-            deadline=time.monotonic()+budget
-            def hashing(file):
-                remaining=deadline-time.monotonic();require(remaining>0,"FRESH_PERMISSION_TIMEOUT")
-                return sh("sha256sum",file,timeout=min(10,remaining))
-            return exact_fresh_package_identity(path_receipt(budget),hashing,a.sha256)
+        require(stage=="INSTALL" and installed,"FRESH_PERMISSION_QUERY_SCOPE")
         def diag(code):
             require(code in FRESH_PERMISSION_DIAGNOSTICS,"FRESH_PERMISSION_DIAGNOSTIC")
             print("PRODUCT_CAPTURE_FRESH_PERMISSION:"+code,flush=True)
-        return wait_fresh_permission_evidence(lambda budget:sh("dumpsys","package",PACKAGE,timeout=min(4,budget)),path,identity,diag)
+        assert_offline()
+        result=query_fresh_permission_evidence(a.serial,a.apk,a.aapt,a.sha256,diag)
+        assert_offline()
+        return result
     def op():return appops(sh("cmd","appops","get",PACKAGE,"RECORD_AUDIO",timeout=5))
     def notice(expected):require(notification_present(sh("cmd","notification","list",timeout=5)) is expected,"NOTIFICATION_UNCONFIRMED")
     def assert_op(expected):

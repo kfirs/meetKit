@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v53-native-qualification' && github.event.before == '8cc05bd2a4663ea9abb326d3f4a2bbc460d97f87'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v53-native-qualification' && github.event.before == '04b92945166068b74cfb707c05729135b556fc1b'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: 8cc05bd2a4663ea9abb326d3f4a2bbc460d97f87
+      MEETKIT_CAPTURE_APPROVED_PARENT: 04b92945166068b74cfb707c05729135b556fc1b
       MEETKIT_CAPTURE_LAB_RUN_ID: 52538349894
       MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48
       MEETKIT_CAPTURE_ANIMATION_PROOF: '1'

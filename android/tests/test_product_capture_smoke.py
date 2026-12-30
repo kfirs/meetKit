@@ -226,6 +226,54 @@ class ProductCaptureHostTests(unittest.TestCase):
    (RECORD+": granted=false\n"+NOTIFY+": granted=false","FRESH_PERMISSION_PACKAGE_SCOPE")]
   for raw,reason in bad_cases:
    result,ev=trial([raw,denied]);self.assertEqual(result,reason,raw);self.assertEqual(ev.count("read"),1)
+ def test_fresh_direct_permission_is_exact_user0_and_two_denials_per_permission(self):
+  import hashlib,subprocess
+  from product_capture_smoke import query_fresh_permission_evidence
+  raw=b"neutral synthetic apk bytes";digest=hashlib.sha256(raw).hexdigest()
+  class FakeApk:
+   def read_bytes(self):return raw
+   def __str__(self):return "/synthetic.apk"
+  path="/data/app/~~a/"+PACKAGE+"-b/base.apk"
+  manifest=("package: "+PACKAGE+"\nuses-permission: name='"+RECORD+"'\nuses-permission: name='"+NOTIFY+"'\n").encode()
+  def execute(mode):
+   calls=[];events=[];queries=[];snapshots=[]
+   def runner(args,**kw):
+    calls.append(args);self.assertTrue(kw["check"]);self.assertGreater(kw["timeout"],0)
+    if args[:3]==["aapt","dump","permissions"]:
+     out=manifest if mode!="manifest_missing" else manifest.replace(NOTIFY.encode(),b"other")
+    else:
+     self.assertEqual(args[:3],["adb","-s","emulator-5554"]);cmd=args[3:]
+     if cmd==["features"]:out=b"shell_v2\ncmd\n" if mode!="feature_missing" else b"cmd\n"
+     else:
+      self.assertEqual(cmd[:2],["shell","-T"]);cmd=cmd[2:]
+      if cmd==["am","get-current-user"]:out=b"0\n" if mode!="other_current_user" else b"10\n"
+      elif cmd==["pm","list","users"]:out=b"Users:\n  UserInfo{0:Owner:13} running\n" if mode!="extra_user" else b"Users:\n  UserInfo{0:Owner:13} running\n  UserInfo{10:Other:13}\n"
+      elif cmd==["pm","path","--user","0",PACKAGE]:
+       out=("package:"+path+"\n").encode() if mode!="foreign_package" else b"package:/data/app/foreign-x/base.apk\n"
+      elif cmd==["sha256sum",path]:
+       out=(digest+"  "+path+"\n").encode() if mode!="wrong_hash" and not(mode=="late_hash" and len(queries)>=2) else ("b"*64+"  "+path+"\n").encode()
+      elif cmd==["dumpsys","package",PACKAGE]:
+       snapshots.append(1)
+       if mode=="snapshot_granted" or (mode=="late_snapshot_granted" and len(snapshots)>1):out=(RECORD+": granted=true\n").encode()
+       elif mode=="snapshot_other_user":out=b"User 10: installed=true\n"
+       elif mode=="snapshot_conflict":out=(RECORD+": granted=false\n"+RECORD+": granted=true\n").encode()
+       elif mode=="snapshot_error":out=b"Error: denied\n"
+       else:out=b"Packages:\n"
+      elif cmd[:3]==["dumpsys","package","check-permission"]:
+       self.assertEqual(cmd[4:],[PACKAGE,"0"]);self.assertIn(cmd[3],{RECORD,NOTIFY});queries.append(cmd[3])
+       if mode=="query_failure":raise subprocess.CalledProcessError(1,args)
+       if mode=="query_stderr":return subprocess.CompletedProcess(args,0,b"-1\n",b"error")
+       out=b"0\n" if mode=="granted" or (mode=="late_granted" and len(queries)==4) else b"Unknown\n" if mode=="unknown" else b"-1\n"
+      else:self.fail(str(cmd))
+    return subprocess.CompletedProcess(args,0,out,b"")
+   try:result=query_fresh_permission_evidence("emulator-5554",FakeApk(),"aapt",digest,events.append,runner,lambda:0)
+   except Hold as e:result=str(e)
+   return result,events,queries,calls
+  result,events,queries,calls=execute("ok");self.assertEqual(result,{RECORD:False,NOTIFY:False});self.assertEqual(events,["EXPLICIT_CHECK_PERMISSION"]);self.assertEqual(queries,[RECORD,NOTIFY,RECORD,NOTIFY])
+  self.assertEqual(sum(c[:3]==["aapt","dump","permissions"] for c in calls),3)
+  for scenario in ("manifest_missing","feature_missing","other_current_user","extra_user","foreign_package","wrong_hash","late_hash","snapshot_granted","late_snapshot_granted","snapshot_other_user","snapshot_conflict","snapshot_error","query_failure","query_stderr","granted","late_granted","unknown"):
+   result,events,queries,calls=execute(scenario);self.assertIsInstance(result,str,scenario);self.assertFalse(events,scenario)
+   self.assertNotIn("grant",sum(calls,[]));self.assertNotIn("install",sum(calls,[]))
  def test_documented_preparing_state_only_and_terminal_diagnostics(self):
   from product_capture_smoke import capture_ui_evidence,startup_journal_evidence,wait_preparing_ui,wait_recording_journal,wait_finished_notification
   def ui(text,pkg=PACKAGE):
