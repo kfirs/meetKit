@@ -17,6 +17,9 @@ public final class MeetingStartSetupTest {
         same(null,MeetingStartSetup.normalizedTitle(null));same(null,MeetingStartSetup.normalizedTitle(""));same(null,MeetingStartSetup.normalizedTitle(" \t\n\r"));same(null,MeetingStartSetup.normalizedTitle("\u00a0\u2003\u202f"));same(null,MeetingStartSetup.normalizedTitle("\u200b\u200f\u2060"));
         same("Budget review",MeetingStartSetup.normalizedTitle("  Budget review \t"));same("פגישה עם דורית",MeetingStartSetup.normalizedTitle("\u2003פגישה עם דורית\u00a0"));
         same("Planning 🚀",MeetingStartSetup.normalizedTitle(" Planning 🚀 "));same("a  b",MeetingStartSetup.normalizedTitle("a  b"));
+        same(null,MeetingStartSetup.normalizedTitle("\u034f"));same(null,MeetingStartSetup.normalizedTitle("\ufe0f"));same(null,MeetingStartSetup.normalizedTitle(" \u034f\ufe0f\u200d "));
+        same(null,MeetingStartSetup.normalizedTitle("\u20dd"));same(null,MeetingStartSetup.normalizedTitle("\u093e"));same(null,MeetingStartSetup.normalizedTitle("\u05b0\u05b7"));
+        same("פְּגִישָׁה",MeetingStartSetup.normalizedTitle(" פְּגִישָׁה "));same("A\u0301",MeetingStartSetup.normalizedTitle(" A\u0301 "));same("☕\ufe0f",MeetingStartSetup.normalizedTitle(" ☕\ufe0f "));
         String max=new String(new char[240]).replace('\0','a');same(max,MeetingStartSetup.normalizedTitle(max));same(null,MeetingStartSetup.normalizedTitle(max+"x"));
         System.out.println("MeetingStartSetup: "+count+" local title checks passed");
     }

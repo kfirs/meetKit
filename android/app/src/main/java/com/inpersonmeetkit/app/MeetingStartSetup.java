@@ -17,7 +17,7 @@ final class MeetingStartSetup {
         int from=0,to=raw.length();while(from<to){int cp=raw.codePointAt(from);if(!space(cp))break;from+=Character.charCount(cp);}
         while(to>from){int cp=raw.codePointBefore(to);if(!space(cp))break;to-=Character.charCount(cp);}
         if(from==to)return null;
-        boolean visible=false;for(int i=from;i<to;){int cp=raw.codePointAt(i),kind=Character.getType(cp);if(!space(cp)&&kind!=Character.FORMAT&&kind!=Character.CONTROL&&kind!=Character.SURROGATE){visible=true;break;}i+=Character.charCount(cp);}
+        boolean visible=false;for(int i=from;i<to;){int cp=raw.codePointAt(i),kind=Character.getType(cp);if(!space(cp)&&kind!=Character.FORMAT&&kind!=Character.CONTROL&&kind!=Character.SURROGATE&&kind!=Character.NON_SPACING_MARK&&kind!=Character.ENCLOSING_MARK&&kind!=Character.COMBINING_SPACING_MARK){visible=true;break;}i+=Character.charCount(cp);}
         return visible?raw.substring(from,to):null;
     }
     private MeetingStartSetup(){}
