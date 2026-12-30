@@ -1,0 +1,345 @@
+{
+  "fixtures": {
+    "english_clean": {
+      "name": "english",
+      "id": "english",
+      "path": "fixtures-offline/english.wav",
+      "file": "english.wav",
+      "noise": "none",
+      "duration": 16.3655625,
+      "sha256": "2585117a76851e87063b669aeb2e600520b7e088d540e2dc67447b3a757cf500",
+      "duration_s": 16.3655625,
+      "sample_rate": 16000,
+      "cues": [
+        {
+          "language": "en-us",
+          "text": "Dana will review the deadline on Friday.",
+          "terms": [
+            "dana",
+            "friday"
+          ],
+          "onset": 0.5,
+          "end": 3.0078125,
+          "start": 0.5,
+          "start_ms": 500,
+          "end_ms": 3008,
+          "cue_wav": "english-01.wav",
+          "cue_sha256": "74533e2877e2104b1fd4bfd45ed044a0a9093a97a7431f2ad12191ce130f3f0b",
+          "phonemes": [
+            "dˈeɪnə wɪl ɹᵻvjˈuː ðə dˈɛdlaɪn ˌɔn fɹˈaɪdeɪ."
+          ],
+          "inference_s": 1.3667
+        },
+        {
+          "language": "en-us",
+          "text": "Do not deploy the service before Tuesday.",
+          "terms": [
+            "do not deploy",
+            "tuesday"
+          ],
+          "onset": 4.0078125,
+          "end": 6.31825,
+          "start": 4.0078125,
+          "start_ms": 4008,
+          "end_ms": 6318,
+          "cue_wav": "english-02.wav",
+          "cue_sha256": "fee562fc4af405a083efd740f124eb7c31d628fdcdb7f08be932e41622666d28",
+          "phonemes": [
+            "duːnˌɑːt dᵻplˈɔɪ ðə sˈɜːvɪs bᵻfˌɔːɹ tˈuːzdeɪ."
+          ],
+          "inference_s": 0.9751
+        },
+        {
+          "language": "en-us",
+          "text": "The API budget is forty two dollars.",
+          "terms": [
+            "api",
+            "forty two dollars"
+          ],
+          "onset": 7.31825,
+          "end": 10.522625,
+          "start": 7.31825,
+          "start_ms": 7318,
+          "end_ms": 10523,
+          "cue_wav": "english-03.wav",
+          "cue_sha256": "68400bb62f16b5634c21e6051d918e85154ea796890182d388636c60d86e7312",
+          "phonemes": [
+            "ðɪʲ ˌeɪpˌiːʲˈaɪ bˈʌdʒɪt ɪz fˈɔːɹɾi tˈuː dˈɑːlɚz."
+          ],
+          "inference_s": 2.2937
+        },
+        {
+          "language": "en-us",
+          "text": "Maya will check PostgreSQL and cache consistency.",
+          "terms": [
+            "maya",
+            "postgresql",
+            "cache consistency"
+          ],
+          "onset": 11.522625,
+          "end": 15.3655625,
+          "start": 11.522625,
+          "start_ms": 11523,
+          "end_ms": 15366,
+          "cue_wav": "english-04.wav",
+          "cue_sha256": "bdc663a367be379859f503b98a8710b2d924a9c8e8b46238263e40fd4a064cd8",
+          "phonemes": [
+            "mˈaɪə wɪl tʃˈɛk pˈoʊstɡɚɹ ˌɛskjˌuːˈɛl ænd kˈæʃ kənsˈɪstənsi."
+          ],
+          "inference_s": 3.0043
+        }
+      ],
+      "reference": "Dana will review the deadline on Friday. Do not deploy the service before Tuesday. The API budget is forty two dollars. Maya will check PostgreSQL and cache consistency."
+    },
+    "hebrew_clean": {
+      "name": "hebrew",
+      "id": "hebrew",
+      "path": "fixtures-offline/hebrew.wav",
+      "file": "hebrew.wav",
+      "noise": "none",
+      "duration": 15.924375,
+      "sha256": "b92abc43cd82afbb9bb8a876690cfcfc0c1ddd1e3123ac3cf6b7876d1715a838",
+      "duration_s": 15.924375,
+      "sample_rate": 16000,
+      "cues": [
+        {
+          "language": "he",
+          "text": "דנה תבדוק את המסמך ביום שישי.",
+          "terms": [
+            "דנה",
+            "יום שישי"
+          ],
+          "onset": 0.5,
+          "end": 3.05425,
+          "start": 0.5,
+          "start_ms": 500,
+          "end_ms": 3054,
+          "cue_wav": "hebrew-01.wav",
+          "cue_sha256": "488c8fdaa1d378e910bc7f56fc4820103a8cbd67102e6ca842c3bd3571172b0b",
+          "phonemes": [
+            "dˈana tivdˈok ʔˈet hamismˈaχ bejˈom ʃiʃˈi."
+          ],
+          "inference_s": 1.3886
+        },
+        {
+          "language": "he",
+          "text": "לא לפרסם את השירות לפני יום שלישי.",
+          "terms": [
+            "לא לפרסם",
+            "יום שלישי"
+          ],
+          "onset": 4.05425,
+          "end": 6.782625,
+          "start": 4.05425,
+          "start_ms": 4054,
+          "end_ms": 6783,
+          "cue_wav": "hebrew-02.wav",
+          "cue_sha256": "8d4e8018d70409aad474a673d3f541e6fc7db90949819a9b39f1a66aae7b66b6",
+          "phonemes": [
+            "lˈo lefaʁsˈem ʔˈet haʃeʁˈut lifnˈej jˈom ʃliʃˈi."
+          ],
+          "inference_s": 0.8158
+        },
+        {
+          "language": "he",
+          "text": "התקציב הוא ארבעים ושניים שקלים.",
+          "terms": [
+            "ארבעים ושניים שקלים"
+          ],
+          "onset": 7.782625,
+          "end": 10.5690625,
+          "start": 7.782625,
+          "start_ms": 7783,
+          "end_ms": 10569,
+          "cue_wav": "hebrew-03.wav",
+          "cue_sha256": "6ed6d253dc94056f85fd7e1a416b89314c397254d893440025001e9818e056bb",
+          "phonemes": [
+            "hataktsˈiv hˈu ʔaʁbaʔˈim veʃnˈajim ʃkalˈim."
+          ],
+          "inference_s": 2.3519
+        },
+        {
+          "language": "he",
+          "text": "מאיה תבדוק את הגיבוי ואת מסד הנתונים.",
+          "terms": [
+            "מאיה",
+            "גיבוי",
+            "מסד הנתונים"
+          ],
+          "onset": 11.5690625,
+          "end": 14.924375,
+          "start": 11.5690625,
+          "start_ms": 11569,
+          "end_ms": 14924,
+          "cue_wav": "hebrew-04.wav",
+          "cue_sha256": "0d39b18eab4266ad257b100f1d9e0802ac1c7947ddb4912657e4e69c64ee59e0",
+          "phonemes": [
+            "mˈaja tivdˈok ʔˈet haɡibˈuj veʔˈet masˈad hanetunˈim."
+          ],
+          "inference_s": 1.4703
+        }
+      ],
+      "reference": "דנה תבדוק את המסמך ביום שישי. לא לפרסם את השירות לפני יום שלישי. התקציב הוא ארבעים ושניים שקלים. מאיה תבדוק את הגיבוי ואת מסד הנתונים."
+    },
+    "mixed_clean": {
+      "name": "mixed",
+      "id": "mixed",
+      "path": "fixtures-offline/mixed.wav",
+      "file": "mixed.wav",
+      "noise": "none",
+      "duration": 18.8221875,
+      "sha256": "d92c7940ea5c40a6bec64fa15a7285db35beba70a69f54134c40fce7ced729fc",
+      "duration_s": 18.8221875,
+      "sample_rate": 16000,
+      "cues": [
+        {
+          "language": "he",
+          "text": "דנה תבדוק את",
+          "terms": [
+            "דנה"
+          ],
+          "onset": 0.5,
+          "end": 1.8235625,
+          "start": 0.5,
+          "start_ms": 500,
+          "end_ms": 1824,
+          "cue_wav": "mixed-01.wav",
+          "cue_sha256": "570d2b8de4388e4759e3d0c8df28cfe9eaa9acc97653f164a70a7021f119e261",
+          "phonemes": [
+            "dˈana tivdˈok ʔˈet"
+          ],
+          "inference_s": 0.5861
+        },
+        {
+          "language": "en-us",
+          "text": "PostgreSQL backup on Friday.",
+          "terms": [
+            "postgresql",
+            "friday"
+          ],
+          "onset": 2.1735625,
+          "end": 4.472375,
+          "start": 2.1735625,
+          "start_ms": 2174,
+          "end_ms": 4472,
+          "cue_wav": "mixed-02.wav",
+          "cue_sha256": "3841d5aa594f65603e8eee84b88e6ce623032ed1b7ec9aedc81bf929a78fcce1",
+          "phonemes": [
+            "pˈoʊstɡɚɹ ˌɛskjˌuːˈɛl bˈækʌp ˌɔn fɹˈaɪdeɪ."
+          ],
+          "inference_s": 2.3405
+        },
+        {
+          "language": "he",
+          "text": "לא לפרסם את השירות",
+          "terms": [
+            "לא לפרסם"
+          ],
+          "onset": 5.472375,
+          "end": 7.051375,
+          "start": 5.472375,
+          "start_ms": 5472,
+          "end_ms": 7051,
+          "cue_wav": "mixed-03.wav",
+          "cue_sha256": "eaa2a9a03affedd82c86a24539359abc776c65e5b60399d1c869d07b636c6e8a",
+          "phonemes": [
+            "lˈo lefaʁsˈem ʔˈet haʃeʁˈut"
+          ],
+          "inference_s": 1.8514
+        },
+        {
+          "language": "en-us",
+          "text": "before the API review on Tuesday.",
+          "terms": [
+            "api",
+            "tuesday"
+          ],
+          "onset": 7.401375,
+          "end": 9.86275,
+          "start": 7.401375,
+          "start_ms": 7401,
+          "end_ms": 9863,
+          "cue_wav": "mixed-04.wav",
+          "cue_sha256": "ef663389b89d7f30096e47ef6c54fec53247a9a946194fca8a8b903e72140c5c",
+          "phonemes": [
+            "bᵻfˌɔːɹ ðɪʲ ˌeɪpˌiːʲˈaɪ ɹᵻvjˈuː ˌɔn tˈuːzdeɪ."
+          ],
+          "inference_s": 1.0533
+        },
+        {
+          "language": "he",
+          "text": "התקציב הוא",
+          "terms": [
+            "התקציב"
+          ],
+          "onset": 10.86275,
+          "end": 11.954125,
+          "start": 10.86275,
+          "start_ms": 10863,
+          "end_ms": 11954,
+          "cue_wav": "mixed-05.wav",
+          "cue_sha256": "189170b74f4a3ac088851aa18bde17c9f9efa8b9c44bf64f889099d4d4b948e1",
+          "phonemes": [
+            "hataktsˈiv hˈu"
+          ],
+          "inference_s": 1.5637
+        },
+        {
+          "language": "en-us",
+          "text": "forty two dollars.",
+          "terms": [
+            "forty two dollars"
+          ],
+          "onset": 12.304125,
+          "end": 13.68575,
+          "start": 12.304125,
+          "start_ms": 12304,
+          "end_ms": 13686,
+          "cue_wav": "mixed-06.wav",
+          "cue_sha256": "e0d33d10089816898c9ff378dec7a86c973867afa36b35cd925a5fb629809eaa",
+          "phonemes": [
+            "fˈɔːɹɾi tˈuː dˈɑːlɚz."
+          ],
+          "inference_s": 1.7708
+        },
+        {
+          "language": "he",
+          "text": "מאיה תבדוק את",
+          "terms": [
+            "מאיה"
+          ],
+          "onset": 14.68575,
+          "end": 16.1138125,
+          "start": 14.68575,
+          "start_ms": 14686,
+          "end_ms": 16114,
+          "cue_wav": "mixed-07.wav",
+          "cue_sha256": "cd63b6d05823c8c24d248a531d65bb9c9e2272a2006fd053927680d191d0311a",
+          "phonemes": [
+            "mˈaja tivdˈok ʔˈet"
+          ],
+          "inference_s": 2.1979
+        },
+        {
+          "language": "en-us",
+          "text": "cache consistency.",
+          "terms": [
+            "cache consistency"
+          ],
+          "onset": 16.4638125,
+          "end": 17.8221875,
+          "start": 16.4638125,
+          "start_ms": 16464,
+          "end_ms": 17822,
+          "cue_wav": "mixed-08.wav",
+          "cue_sha256": "772af037b5ecb9981ec8c76a74d1e8ddcbe840afd702f91a61e1408ddf54234f",
+          "phonemes": [
+            "kˈæʃ kənsˈɪstənsi."
+          ],
+          "inference_s": 1.5167
+        }
+      ],
+      "reference": "דנה תבדוק את PostgreSQL backup on Friday. לא לפרסם את השירות before the API review on Tuesday. התקציב הוא forty two dollars. מאיה תבדוק את cache consistency."
+    }
+  }
+}

@@ -72,8 +72,9 @@ class _LocalOnly:
     substitutes the client address can invalidate this boundary. Do not deploy.
     """
 
-    def __init__(self, app):
+    def __init__(self, app, *, max_body=_MAX_BODY):
         self.app = app
+        self.max_body = max_body
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
@@ -115,7 +116,7 @@ class _LocalOnly:
             if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0], re.ASCII)):
                 await _error("invalid_content_length", 400)(scope, receive, safe_send)
                 return
-            if int(lengths[0]) > _MAX_BODY:
+            if int(lengths[0]) > self.max_body:
                 await _error("body_too_large", 413)(scope, receive, safe_send)
                 return
         if scope.get("query_string"):
@@ -132,7 +133,7 @@ class _LocalOnly:
                 return
             chunk = message.get("body", b"")
             chunks += 1
-            if chunks > 64 or len(body) + len(chunk) > _MAX_BODY:
+            if chunks > 64 or len(body) + len(chunk) > self.max_body:
                 await _error("body_too_large", 413)(scope, receive, safe_send)
                 return
             body.extend(chunk)

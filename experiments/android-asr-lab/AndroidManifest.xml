@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.inpersonmeetkit.asrtest">
+    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="MeetKit ASR Lab" android:allowBackup="false" android:extractNativeLibs="true" android:supportsRtl="true">
+        <activity android:name="com.inpersonmeetkit.asrtest.BenchmarkActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:enableOnBackInvokedCallback="false">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+    </application>
+</manifest>

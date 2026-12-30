@@ -14,7 +14,7 @@ find "$out/classes" -name '*.class' -delete
 src=app/src/main/java/com/inpersonmeetkit/app
 javac --release 8 -classpath "$sdk" -d "$out/classes" "$src/LivingMeetingDemoState.java" "$src/LivingMeetingDemoGraphics.java" "$src/LivingMeetingDemoActivity.java"
 "$bt/aapt2" compile --dir app/src/main/res -o "$out/resources.zip"
-"$bt/aapt2" link -I "$sdk" --manifest demo/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 35 --version-code 1 --version-name 0.2-demo -o "$out/base.apk" "$out/resources.zip"
+"$bt/aapt2" link -I "$sdk" --manifest demo/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 35 --version-code 2 --version-name 0.3-demo -o "$out/base.apk" "$out/resources.zip"
 mapfile -t classes < <(find "$out/classes" -name '*.class')
 "$bt/d8" --min-api 26 --lib "$sdk" --output "$out" "${classes[@]}"
 (cd "$out" && zip -q base.apk classes.dex)

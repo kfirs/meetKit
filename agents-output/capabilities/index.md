@@ -15,6 +15,21 @@ Read the closest Open Knowledge Format capability card, then open its listed sou
 | [Configured-agent selection and frozen meeting handoff](agent-routing.md) | owner settings, initiating return, per-meeting consent and exact result authorization |
 | [Canonical event journal reference](event-journal.md) | isolated local recovery, immutable seal and explicit transfer intent |
 | [Structured evidence validation reference](evidence-validation.md) | scoped citations, literal support, human review requirement |
+| [Capture-ready handoff and returned insights reference](capture-handoff.md) | disabled ID-only handoff, exact returned revisions and owner history |
+| [Synthetic selected transcript handoff](capture-transcript.md) | exact immutable version, explicit scope, existing disabled grant and result history |
+| [Explicit selected capture client](local-capture-delivery-client.md) | disabled local selected original intake and manual exact callback retry |
+| [Synthetic agent-side capture MCP](local-capture-mcp.md) | local SDK memory protocol, one exact agent-bound command, disabled by default |
+| [Versioned synthetic owner settings and history API](owner-capture-api.md) | configured agent default, advisory current route, exact owner result receipt |
+| [Synthetic local capture HTTP transport](local-capture-transport.md) | exact seal, scoped reads, returned receipts, owner history; disabled by default |
+| [Native owner history read seam](native-owner-history.md) | disabled owner/room-scoped metadata and selected transcript/insights |
+| [Canonical capture lifecycle](canonical-capture-lifecycle.md) | disabled hardware-port binding; exact consent, pause/recovery/media contracts |
+- [Isolated Android capture qualification lab](android-capture-lab.md) — separate manual audio-only test, no product activation.
+| [Post-seal local transcript lab](local-transcript-lab.md) | isolated selected synthetic fixture, immutable version, cancellation and recovery; disabled |
+| [Offline ASR Lab experiment](offline-asr-lab.md) | permissionless standalone Hebrew synthetic speech benchmark; no application integration |
+| [Speaker alignment reference](speaker-alignment.md) | synthetic deterministic token/anonymous-speaker timing alignment; no model or app wiring |
+
+| [Native canonical timeline adapter](native-canonical-timeline-adapter.md) | prospective event mapping and exact receipts; not wired |
+| [Sealed AAC PCM adapter](sealed-aac-pcm.md) | disabled MediaCodec, bounded post-seal conversion contract |
 
 [Design decision: separate capture, processing and delivery](../decisions/0001-capture-processing-delivery.md).
 See the [architecture](../../docs/ARCHITECTURE.md) and [validation](../../docs/VALIDATION.md) for planned hosting and remaining gates. Structural validator: `python scripts/check_capabilities.py`.

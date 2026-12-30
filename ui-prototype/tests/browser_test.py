@@ -52,6 +52,24 @@ with sync_playwright() as pw:
         tag=f"{width}x{height}-{scale:g}x"+("-reduce" if reduced else "")
         assert page.get_by_text("DEMO · fictional",exact=False).is_visible()
         check_layout(page,tag+" home")
+        assert page.locator(".meeting-card").count()==3
+        page.locator("#history-search").fill("Sprint planning")
+        assert page.locator(".meeting-card").count()==1
+        keyboard_activate(page,'[data-meeting="sample-planning"]')
+        assert page.get_by_text("Sprint planning",exact=True).is_visible()
+        assert page.locator("#handoff-stage").inner_text()=="Capture ready · local only"
+        click(page,"[data-view=action]")
+        assert page.get_by_text("No returned insights yet.",exact=True).is_visible()
+        assert page.locator(".draft-card").count()==0
+        click(page,"[data-action=home]")
+        page.locator("#history-search").fill("No matching sample")
+        assert page.get_by_text("No matching fictional meetings. Try another search.",exact=True).is_visible()
+        page.locator("#history-search").fill("")
+        click(page,'[data-meeting="sample-feedback"]')
+        click(page,"#handoff-panel [data-action=action]")
+        assert page.get_by_text("Review customer feedback themes",exact=True).is_visible()
+        assert page.get_by_text("Validate onboarding flow",exact=True).count()==0
+        click(page,"[data-action=home]")
         if width==390 and scale==1:page.screenshot(path=str(ARTIFACT/"home.png"),full_page=True)
         click(page,"[data-action=settings]")
         assert page.locator("#default-agent").input_value()=="review-demo"
@@ -93,8 +111,8 @@ with sync_playwright() as pw:
         click(page,"[data-action=mark]")
         keyboard_activate(page,"[data-action=finish]")
         assert_focus_visible(page,"#heading",tag+" finish-to-replay focus")
-        page.get_by_text("Sample report ready · fixture only",exact=True).wait_for()
-        assert page.locator("#handoff-stage").inner_text()=="Report ready · local only"
+        page.get_by_text("Sample capture ready · fixture only",exact=True).wait_for()
+        assert page.locator("#handoff-stage").inner_text()=="Capture ready · local only"
         assert page.locator("[data-action=open-handoff]").inner_text()=="Send to agent"
         check_layout(page,tag+" replay")
         if width==390 and scale==1:page.screenshot(path=str(ARTIFACT/"replay.png"),full_page=True)
@@ -126,7 +144,7 @@ with sync_playwright() as pw:
         assert page.locator("#manual-agent").input_value()=="dot-demo"
         assert page.locator("[data-action=confirm-handoff]").is_disabled()
         click(page,"[data-action=cancel-handoff]")
-        assert page.locator("#handoff-stage").inner_text()=="Report ready · local only"
+        assert page.locator("#handoff-stage").inner_text()=="Capture ready · local only"
         click(page,"[data-action=open-handoff]")
         page.locator("#scope-confirm").check()
         page.locator("#manual-agent").select_option("review-demo")
@@ -144,7 +162,7 @@ with sync_playwright() as pw:
         assert page.get_by_text("Suggested next steps",exact=True).is_visible()
         check_layout(page,tag+" action")
         if width==390 and scale==1:page.screenshot(path=str(ARTIFACT/"action.png"),full_page=True)
-        click(page,"[data-evidence=note-2]")
+        page.locator("[data-evidence=note-2]").first.click()
         assert page.get_by_text("Validate the flow before adding more features.",exact=False).is_visible()
         click(page,"[data-view=action]")
         click(page,"[data-action=review]")
@@ -153,14 +171,27 @@ with sync_playwright() as pw:
         click(page,"[data-view=action]")
         assert page.locator("#draft-title").input_value()=="Edited fictional draft"
         click(page,"[data-action=save-draft]")
-        assert page.get_by_text("Reviewed sample draft saved in memory only. Nothing sent.").is_visible()
+        assert page.get_by_text("Reviewed sample draft saved with this meeting. Nothing sent.").is_visible()
         assert page.get_by_text("Needs owner").is_visible()
         assert page.get_by_text("No deadline specified").is_visible()
+        page.locator("#followup").fill("What should the fictional agent check?")
+        click(page,"[data-action=add-followup]")
+        assert page.get_by_text("What should the fictional agent check?",exact=True).is_visible()
         click(page,"[data-action=dismiss]")
         assert page.get_by_text("Sample draft dismissed locally. Nothing sent.").is_visible()
         click(page,"[data-action=home]")
-        click(page,"[data-action=reset]")
-        assert page.get_by_text("Try a sample meeting").is_visible()
+        assert page.get_by_text("New sample meeting",exact=True).is_visible()
+        click(page,'[data-meeting="meeting-1"]')
+        click(page,"#handoff-panel [data-action=action]")
+        assert page.get_by_text("Edited fictional draft",exact=True).is_visible()
+        assert page.get_by_text("What should the fictional agent check?",exact=True).is_visible()
+        assert page.get_by_text("Sample draft dismissed locally. Nothing sent.",exact=True).is_visible()
+        click(page,"[data-action=home]")
+        click(page,'[data-meeting="sample-feedback"]')
+        click(page,"#handoff-panel [data-action=action]")
+        assert page.get_by_text("Review customer feedback themes",exact=True).is_visible()
+        assert page.get_by_text("What should the fictional agent check?",exact=True).count()==0
+        click(page,"[data-action=home]")
         click(page,"[data-action=settings]")
         assert page.locator("#default-agent").input_value()=="dot-demo",tag+" settings retained"
         click(page,"[data-action=home]")
@@ -175,7 +206,7 @@ with sync_playwright() as pw:
             page.locator("#consent").check()
             click(page,"[data-action=start]")
             click(page,"[data-action=finish]")
-            page.get_by_text("Sample report ready · fixture only",exact=True).wait_for()
+            page.get_by_text("Sample capture ready · fixture only",exact=True).wait_for()
             assert page.locator("[data-action=open-handoff]").inner_text()=="Send back to agent"
             click(page,"[data-action=open-handoff]")
             assert page.locator("#manual-agent").input_value()=="review-demo"

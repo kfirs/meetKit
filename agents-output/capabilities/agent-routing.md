@@ -6,7 +6,7 @@ description: "Owner-scoped local reference for configured agents, verified initi
 
 # Overview
 
-This isolated SQLite metadata reference supports the Settings → Agents and Start/Finish routing contracts. It is not integrated with Android, the existing API/MCP, the control-plane transport, capture, report generation, uploads, notification or agent wake. Actor identities, visible confirmations, initiation proofs and sealed result metadata are trusted synthetic application inputs, never arbitrary client assertions. No real credentials, audio, photographs or transcripts are stored or sent.
+Android Settings → Agents implements device-local display-name and language preferences only, with explicit save, no default initially and no connection or routing authority. The isolated SQLite reference below supports future Start/Finish routing. The reference is not integrated with Android, the existing API/MCP, the control-plane transport, capture, report generation, uploads, notification or agent wake. Actor identities, visible confirmations, initiation proofs and sealed result metadata are trusted synthetic application inputs, never arbitrary client assertions. No real credentials, audio, photographs or transcripts are stored or sent.
 
 # Interfaces and data
 
@@ -26,6 +26,8 @@ This isolated SQLite metadata reference supports the Settings → Agents and Sta
 
 # Open these files
 
+- `android/app/src/main/java/com/inpersonmeetkit/app/ProductPreferences.java` — local preference metadata, no verified principal or grant
+- `android/tests/ProductPreferencesTest.java`
 - `backend/agent_routing.py`
 - `tests/test_agent_routing.py`
 

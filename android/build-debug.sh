@@ -14,7 +14,7 @@ mapfile -t sources < <(find app/src/main/java -name '*.java')
 javac --release 8 -classpath "$sdk" -d "$out/classes" "${sources[@]}"
 sed 's/<manifest /<manifest package="com.inpersonmeetkit.app" /' app/src/main/AndroidManifest.xml > "$out/AndroidManifest.xml"
 "$bt/aapt2" compile --dir app/src/main/res -o "$out/resources.zip"
-"$bt/aapt2" link -I "$sdk" --manifest "$out/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code 1 --version-name 0.1 --java "$out" -o "$out/base.apk" "$out/resources.zip"
+"$bt/aapt2" link -I "$sdk" --manifest "$out/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code 2 --version-name 0.1 --java "$out" -o "$out/base.apk" "$out/resources.zip"
 mapfile -t classes < <(find "$out/classes" -name '*.class')
 "$bt/d8" --min-api 26 --lib "$sdk" --output "$out" "${classes[@]}"
 (cd "$out" && zip -q base.apk classes.dex)
