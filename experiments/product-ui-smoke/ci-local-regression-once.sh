@@ -4,10 +4,10 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/product-ui-smoke"
 mode=${1:?explicit local regression scope}
-[[ $# == 1 && ( "$mode" == local-preferences-only || "$mode" == local-export-only ) ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
+[[ $# == 1 && "$mode" == local-preferences-only ]] || { echo "PRODUCT_UI:HOLD_MODE"; exit 1; }
 expected_ref=refs/heads/codex/meetkit-v3-local-regression
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == "$expected_ref" && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_UI:HOLD_CONTEXT"; exit 1; }
-[[ "${MEETKIT_APPROVED_PARENT:-}" == 72bc5a174797b0655815700911e99d02b62babe9 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION";exit 1; }
+[[ "${MEETKIT_APPROVED_PARENT:-}" == 898f211abaf78922ebc2495e3134d0be36827ec3 && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo "PRODUCT_UI:HOLD_REVISION";exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
 e=json.load(open(sys.argv[1]));

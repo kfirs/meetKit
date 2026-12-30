@@ -1433,9 +1433,121 @@ def main():
             wait_proof(lambda tree,safe:save_launcher(tree,safe,dpi),"save");capture_summary(new_agent+" (not connected)",new_lang)
         advance("REOPEN")
         with phase("COLD_REOPEN"):
-            no_capture();sh("am","force-stop",PACKAGE);sh("am","start","-W","-n",PACKAGE+"/.MainActivity");upload_options(True)
-            reveal("Agent preference: FixtureAgent (not connected)","contains");reveal("Transcript language preference: Hebrew","contains")
-            reveal("No matching verified private server","contains");require(reveal("Allow automatic upload for this meeting").get("enabled")=="false","Unconfigured upload enabled");capture_idle();no_capture()
+            from cold_preferences_proof import stat_receipt,stable_persisted,process_id,new_process,readiness,STORE_STAT,STORE_READ,SUMMARY,STAGES as COLD_STAGES,Hold as ColdHold
+            cold_done=[]
+            @contextmanager
+            def cold_phase(name):
+                require(name==COLD_STAGES[len(cold_done)],"Cold preference order")
+                prefix="PRODUCT_UI_COLD_PREFS:"+name+":";print(prefix+"BEGIN",flush=True)
+                try:yield
+                except Exception as exc:
+                    code=str(exc) if isinstance(exc,ColdHold) and str(exc) in {"PERSISTED_FORMAT","PERSISTED_MISMATCH","PERSISTED_STAT","PERSISTED_CHANGED","SHELL_V2","PROCESS_RECEIPT","PROCESS_NOT_NEW","OVERLAY","CONTROL_IDENTITY","CAPTURE_SCOPE","CAPTURE_STATUS","UPLOAD_LABEL","UPLOAD_STATE","UPLOAD_TARGET","READINESS_TIMEOUT","WINDOW_CHANGED","PERSISTED_READ","PERSISTED_BACKUP","LAUNCH_RECEIPT","UI_VALUE","COLD_OWNER"} else "CONTRACT"
+                    print(prefix+"HOLD_"+code,flush=True);raise
+                cold_done.append(name);print(prefix+"PASS",flush=True)
+            def process(allow_absent=False):
+                r=subprocess.run(["adb","-s",args.serial,"shell","-T","pidof",PACKAGE],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,check=False)
+                return process_id(r.returncode,r.stdout,r.stderr,allow_absent=allow_absent)
+            def own_cold():
+                if not own():raise ColdHold("COLD_OWNER")
+                safe=source_safe(read("dumpsys","window","displays"),width,height);tree=raw_tree(read)
+                from settings_choice_proof import nodes,no_modal
+                try:no_modal(nodes(tree,safe))
+                except ChoiceHold as exc:raise ColdHold("OVERLAY") from exc
+                if not own():raise ColdHold("COLD_OWNER")
+                return safe,tree
+            def ready(expanded):
+                # Read-only wait for current exact owned capture-ready view.
+                # No additional launch, no blind tap or fallback to stale page.
+                end=time.monotonic()+25;previous=None
+                for _ in range(8):
+                    if time.monotonic()>=end:break
+                    if not own():previous=None;time.sleep(.35);continue
+                    safe,tree=own_cold();value=readiness(tree,safe,dpi,expanded)
+                    if value is not None:
+                        snapshot=(safe,value)
+                        if previous==snapshot:return snapshot
+                        previous=snapshot
+                    else:previous=None
+                    time.sleep(.35)
+                raise ColdHold("READINESS_TIMEOUT")
+            def cold_reveal(text,match="exact",action=False):
+                # Same bounded reveal behavior as the old test, but reprove
+                # current Capture tab/no foreign nodes/no modal and safe
+                # one-scroll-view geometry before every optional swipe.
+                from product_usability_observer import box,inside
+                deadline=time.monotonic()+40
+                for direction in ("up","down"):
+                    previous=None
+                    for _ in range(6):
+                        if time.monotonic()>=deadline:break
+                        safe,tree=own_cold()
+                        nav=[n for n in tree.iter("node") if n.get("resource-id")==PACKAGE+":id/nav_capture" and n.get("visible-to-user")!="false"]
+                        if len(nav)!=1 or nav[0].get("text")!="Capture" or nav[0].get("content-desc")!="Capture, selected" or nav[0].get("selected")!="true" or not inside(box(nav[0].get("bounds","")),safe):raise ColdHold("CAPTURE_SCOPE")
+                        node=find_control(tree,text,width,height,match,action,round(dpi*48/160))
+                        if node is not None and inside(box(node.get("bounds","")),safe):return node
+                        raw_region=scroll_region(tree,width,height,dpi)
+                        if raw_region is None:break
+                        region=(max(raw_region[0],safe[0]),max(raw_region[1],safe[1]),min(raw_region[2],safe[2]),min(raw_region[3],safe[3]))
+                        if not inside(region,safe) or min(region[2]-region[0],region[3]-region[1])*160<100*dpi:raise ColdHold("CAPTURE_SCOPE")
+                        signature=tuple((n.get("resource-id"),n.get("text"),n.get("content-desc"),n.get("bounds")) for n in tree.iter("node") if n.get("package")==PACKAGE)
+                        if signature==previous:break
+                        safe2,tree2=own_cold();signature2=tuple((n.get("resource-id"),n.get("text"),n.get("content-desc"),n.get("bounds")) for n in tree2.iter("node") if n.get("package")==PACKAGE)
+                        if safe2!=safe or scroll_region(tree2,width,height,dpi)!=raw_region or signature2!=signature or not own():raise ColdHold("WINDOW_CHANGED")
+                        x1,y1,x2,y2=region;first=y1+(y2-y1)//4;last=y2-(y2-y1)//4
+                        if direction=="down":first,last=last,first
+                        if process()!=after_pid or not own():raise ColdHold("PROCESS_NOT_NEW")
+                        read("input","swipe",str((x1+x2)//2),str(first),str((x1+x2)//2),str(last),"240")
+                        previous=signature;time.sleep(.35)
+                raise ColdHold("UI_VALUE")
+            with cold_phase("STOP"):
+                no_capture();own_cold()
+                try:shell_v2_required(args.serial)
+                except Exception as exc:raise ColdHold("SHELL_V2") from exc
+                before_pid=process();sh("am","force-stop",PACKAGE)
+                for _ in range(5):
+                    if process(allow_absent=True) is None:break
+                    time.sleep(.25)
+                else:raise ColdHold("PROCESS_RECEIPT")
+            with cold_phase("PERSISTED"):
+                # Only the known synthetic preference file in this fresh debug
+                # package, exact read-only bounded bytes, no XML/log output.
+                no_capture();require(process(allow_absent=True) is None,"Process unexpectedly live")
+                import shlex
+                def store_command(command):
+                    # One checked fixed remote shell-v2 string only.
+                    return subprocess.run(["adb","-s",args.serial,"shell","-T","run-as "+PACKAGE+" sh -c "+shlex.quote(command)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,check=False)
+                before=store_command(STORE_STAT);before_stat=stat_receipt(before.returncode,before.stdout,before.stderr)
+                require(process(allow_absent=True) is None,"Process unexpectedly live")
+                r=store_command(STORE_READ)
+                after=store_command(STORE_STAT);after_stat=stat_receipt(after.returncode,after.stdout,after.stderr)
+                stable_persisted(before_stat,r.returncode,r.stdout,r.stderr,after_stat);require(process(allow_absent=True) is None,"Process unexpectedly live")
+            with cold_phase("LAUNCH"):
+                # Single actual cold launch, no retry. A distinct current PID
+                # plus positive exact owned Activity is required.
+                response=sh("am","start","-W","-n",PACKAGE+"/.MainActivity")
+                if not re.search(r"(?m)^Status: ok$",response):raise ColdHold("LAUNCH_RECEIPT")
+                after_pid=process();new_process(before_pid,after_pid)
+            with cold_phase("READY"):
+                no_capture();state=ready(False);require(process()==after_pid,"Cold process changed")
+            with cold_phase("UPLOAD"):
+                # One exact fully visible owned 48dp click, both fresh snapshots
+                # stable. Read back expanded before any further proof.
+                safe,tree=own_cold();current=readiness(tree,safe,dpi,False)
+                if (safe,current)!=state or not own():raise ColdHold("WINDOW_CHANGED")
+                point=current[0]
+                if process()!=after_pid or not own():raise ColdHold("PROCESS_NOT_NEW")
+                read("input","tap",str(point[0]),str(point[1]));ready(True)
+            with cold_phase("UI_READBACK"):
+                own_cold();agent=cold_reveal("Agent preference: FixtureAgent (not connected)","contains")
+                if agent.get("resource-id")!=PACKAGE+":id/capture_preference_summary" or " ".join((agent.get("text") or "").split())!=" ".join(SUMMARY.split()):raise ColdHold("UI_VALUE")
+                own_cold();cold_reveal("Transcript language preference: Hebrew","contains")
+                own_cold();cold_reveal("No matching verified private server","contains")
+                own_cold();upload=cold_reveal("Allow automatic upload for this meeting")
+                require(upload.get("enabled")=="false" and upload.get("checked")=="false","Unconfigured upload state")
+                own_cold();cold_reveal("Ready · no meeting recording")
+                own_cold();require(cold_reveal("Everyone agrees to recording and photos").get("checked")=="false","Consent unexpectedly checked")
+                own_cold();require(cold_reveal("Upload options",action=True).get("content-desc")=="Upload options, expanded","Upload options state mismatch")
+                no_capture();require(process()==after_pid and tuple(cold_done)==COLD_STAGES[:-1],"Cold process or evidence changed")
         require(tuple(done)==order,"Incomplete local preferences journey");advance("FINAL");no_capture();offline("after local preferences");emit_ui_stage(stage,"PASS");print("PRODUCT_UI_SCOPE:LOCAL_PREFERENCES_ONLY_PASS",flush=True)
 
     def local_export_only():

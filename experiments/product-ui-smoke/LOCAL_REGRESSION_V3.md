@@ -4,3 +4,46 @@ Two independent synthetic scopes and separate fresh isolation:
 - preferences-only: no fixture; all 17 actual native explicit choice/Cancel/draft-only/Save/cold-reopen actions, exact five mandatory host+guest identity boundaries. No external connection/share/real credentials.
 - ordinary export-only: exact known synthetic fixed audio/photo fixture; 8 stages,15 native confirmation/picker phases, Cancel/Back no file, Downloads Save exact ZIP bytes and original media/history unchanged, six mandatory isolation receipts. No retained camera fixture; recovery positive ZIP assigned separately, not inferred.
 Both deny microphone/notifications, demonstrate unconsented Start no service, no observer installed/built, no physical hardware/network egress, host kernel proof mandatory with optional guest topology/radio diagnostics only, strict teardown and no artifacts. Prior test code unchanged, new actual runs require exact independent review and separate root authorization.
+
+## Preferences-only cold reopen diagnostic continuation
+Prior exact v3 ordinary ZIP green run52660178526 (do not rerun). Preferences
+run52660178520 had all first16 stages, including Save confirmation and saved
+capture readback, PASS but COLD_REOPEN HOLD_CONTRACT. Exact ProductPreferences
+source and onCreate/read/save methods unchanged since v2; initial launch
+waited before UI inspection, old cold phase did not. Existing evidence does
+not determine disk persistence vs cold Activity/readiness/layout issue.
+This separately guarded continuation targets previous test head898f211a only,
+preferences workflow path only, outer mode requires preferences-only. Other
+workflow and exact prior ordinary ZIP path unchanged, no product changes.
+
+Before restart: strict owner/no-overlay and no-mic boundary; record sole
+exact synthetic package PID, force-stop once, bounded read-only proof of
+process absence. Only while stopped read the one known synthetic debug
+SharedPreferences file via run-as (head max4097 bytes, strict XML map single
+string v1 equals actual user-selected he/FixtureAgent/FixtureAgent, backup
+must be absent; exact mismatch HOLD; no XML, names, secret or arbitrary path
+output). Single explicit am start -W exact receipt, distinct PID, current
+owned Capture ready and no modal/foreign overlay, two fresh stable exact
+upload target snapshots >=48dp; touch once, read back expanded. Then exact
+known summary text (whitespace normalized presentation only, both values
+and no connection/processing wording exact), unchanged disabled/unapproved
+upload, consent false, no service/permission change, final same new PID.
+Bounded scroll only positive exact selected own Capture/no overlay and
+two stable safe unique ScrollView snapshots; never repeat launch/save,
+never infer values from old memory, no fixture or external route. Six fixed
+cold diagnostic phase pairs mandatory within prior COLD_REOPEN phase.
+No physical phone, product changes, release or agent connection. No claim
+prior COLD_REOPEN cause established until new diagnostic result.
+
+V2 independent review corrections: negotiate exact shared shell_v2 feature
+before STOP/pidof negative receipt. Single fixed quoted remote command only,
+regular and non-symlink preference file, backup absent AND not symlink,
+positive size <=4096 before every stat/hash/read. Exact before/after device,
+inode, size, mtime/ctime, regular mode, SHA256 and raw bytes hash/length equal,
+then exact XML values. Nonzero shell-v2 status, stderr, unknown formatting,
+oversize, race, hard mismatch or missing proof HOLD. Immediately reprove
+exact new PID and current own window before the only Upload tap and every
+optional swipe. Actual host shell negative dangling source/backup link,
+directory and oversize files and altered hash/stat/status tests pass. No
+runtime assertion; Android stat formatting must qualify or hold. No new
+scope or guard change from V1.

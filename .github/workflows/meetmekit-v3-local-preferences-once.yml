@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-local-preferences-only:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v3-local-regression' && github.event.before == '72bc5a174797b0655815700911e99d02b62babe9'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v3-local-regression' && github.event.before == '898f211abaf78922ebc2495e3134d0be36827ec3'
     env:
-      MEETKIT_APPROVED_PARENT: 72bc5a174797b0655815700911e99d02b62babe9
+      MEETKIT_APPROVED_PARENT: 898f211abaf78922ebc2495e3134d0be36827ec3
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
