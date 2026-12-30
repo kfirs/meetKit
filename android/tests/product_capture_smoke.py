@@ -557,6 +557,16 @@ def wait_permission_evidence(read,sleep=time.sleep,*,expect_denied=False):
         if attempt+1<PERMISSION_READ_ATTEMPTS:sleep(.5)
     raise Hold(last)
 
+def parse_permission_snapshot(raw,*,expect_denied=False):
+    require(isinstance(raw,bytes) and len(raw)<=512,"D1_PERMISSION_FORMAT")
+    match=re.fullmatch(rb"INSTRUMENTATION_RESULT: permission=D1_PERMISSION_(GRANTED|DENIED)_(GRANTED|DENIED)\r?\n\r?\n?INSTRUMENTATION_CODE: -1\r?\n",raw)
+    # Android prints a blank line after the result on some builds.
+    if not match:match=re.fullmatch(rb"INSTRUMENTATION_RESULT: permission=D1_PERMISSION_(GRANTED|DENIED)_(GRANTED|DENIED)\r?\nINSTRUMENTATION_CODE: -1\r?\n",raw)
+    require(match is not None,"D1_PERMISSION_RECEIPT")
+    actual={RECORD:match[1]==b"GRANTED",NOTIFY:match[2]==b"GRANTED"}
+    require(not expect_denied or actual=={RECORD:False,NOTIFY:False},"D1_PERMISSION_UNEXPECTED_GRANTED")
+    return actual
+
 def notification_present(raw):
     # Exact package/id key, no content or notification strings logged.
     keys=[line.strip().split("|") for line in raw.splitlines() if line.strip()]
@@ -830,7 +840,16 @@ def main():
         try:return ET.fromstring(data)
         except ET.ParseError:raise Hold("UI_DUMP_INVALID")
     def focus():return focus_package(sh("dumpsys","window",timeout=5))
-    def perm(expect_denied=False):return wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)
+    def perm(expect_denied=False):
+        try:return wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)
+        except Hold as exc:
+            if str(exc) not in PERMISSION_MISSING_CODES or not include_notes:raise
+            require(re.fullmatch(r"0\n?",sh("am","get-current-user")) is not None,"D1_PERMISSION_USER")
+            # Exact installed APK hash verified earlier; only the separate fresh
+            # self-targeted observer performs a direct package-manager read.
+            raw=adb("shell","-T","am","instrument","-w","-r","-e","mode","permission","com.meetmekit.syntheticnote/.NoteSnapshot",timeout=12)
+            return parse_permission_snapshot(raw,expect_denied=expect_denied)
+
     def op():return appops(sh("cmd","appops","get",PACKAGE,"RECORD_AUDIO",timeout=5))
     def notice(expected):require(notification_present(sh("cmd","notification","list",timeout=5)) is expected,"NOTIFICATION_UNCONFIRMED")
     def assert_op(expected):

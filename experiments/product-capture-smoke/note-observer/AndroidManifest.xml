@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.meetmekit.syntheticnote">
     <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35" />
+    <queries><package android:name="com.inpersonmeetkit.app"/></queries>
     <application android:label="Disposable synthetic observer" android:debuggable="true"
         android:allowBackup="false" android:usesCleartextTraffic="false" android:testOnly="true" />
     <instrumentation android:name=".NoteSnapshot" android:targetPackage="com.meetmekit.syntheticnote"

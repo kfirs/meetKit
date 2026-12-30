@@ -17,13 +17,14 @@ import java.util.Set;
 /** Disposable emulator only: read allowlisted note controls or seven exact active viewport nodes from one owned active root, no input. */
 public final class NoteSnapshot extends Instrumentation {
     private static final String PRODUCT="com.inpersonmeetkit.app",PREFIX=PRODUCT+":id/";
-    private int nodes,regions;private boolean active,activeSettling;
+    private int nodes,regions;private boolean active,activeSettling,permissionMode;
     private String activeFailure;
     private void activeNeed(boolean ok,String code){if(!ok){activeFailure=code;throw new IllegalStateException();}}
     private final Set<String> selected=new HashSet<>();
-    @Override public void onCreate(Bundle args){super.onCreate(args);active=args!=null&&"active".equals(args.getString("mode"));start();}
+    @Override public void onCreate(Bundle args){super.onCreate(args);active=args!=null&&"active".equals(args.getString("mode"));permissionMode=args!=null&&"permission".equals(args.getString("mode"));start();}
     @Override public void onStart(){
         Bundle result=new Bundle();String failure="CONNECT";
+        if(permissionMode){permissionSnapshot(result);return;}
         try {
             UiAutomation auto=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             AccessibilityServiceInfo info=auto.getServiceInfo();
@@ -50,6 +51,22 @@ public final class NoteSnapshot extends Instrumentation {
             if((!active&&regions!=1)||bytes.size()>16384)throw new IllegalStateException();
             result.putString("snapshot",Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP));finish(Activity.RESULT_OK,result);
         }catch(Exception e){result.clear();result.putString("status",activeFailure==null?failure:activeFailure);finish(Activity.RESULT_CANCELED,result);}
+    }
+    private void permissionSnapshot(Bundle result){
+        try{
+            android.content.Context c=getTargetContext();
+            android.content.pm.PackageManager pm=c.getPackageManager();
+            android.content.pm.PackageInfo info=pm.getPackageInfo(PRODUCT,android.content.pm.PackageManager.GET_PERMISSIONS);
+            if(!PRODUCT.equals(info.packageName)||info.applicationInfo==null||info.requestedPermissions==null||
+                !android.os.Process.myUserHandle().equals(android.os.UserHandle.getUserHandleForUid(info.applicationInfo.uid))||
+                (info.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)throw new IllegalStateException();
+            String record=android.Manifest.permission.RECORD_AUDIO,notify=android.Manifest.permission.POST_NOTIFICATIONS;
+            java.util.List<String> declared=java.util.Arrays.asList(info.requestedPermissions);
+            if(!declared.contains(record)||!declared.contains(notify))throw new IllegalStateException();
+            int a=pm.checkPermission(record,PRODUCT),b=pm.checkPermission(notify,PRODUCT);
+            if((a!=0&&a!=-1)||(b!=0&&b!=-1))throw new IllegalStateException();
+            result.putString("permission","D1_PERMISSION_"+(a==0?"GRANTED":"DENIED")+"_"+(b==0?"GRANTED":"DENIED"));finish(Activity.RESULT_OK,result);
+        }catch(Exception e){result.clear();result.putString("status","PERMISSION_UNVERIFIED");finish(Activity.RESULT_CANCELED,result);}
     }
     private void walkActive(AccessibilityNodeInfo n,XmlSerializer xml,int depth)throws Exception{
         activeNeed(++nodes<=240&&depth<=40,"ACTIVE_BOUND");activeNeed(PRODUCT.contentEquals(n.getPackageName()),"ACTIVE_FOREIGN");

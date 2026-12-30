@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v3-d1-audio-seal-qualification' && github.event.before == '50b625ffaa9b48260fb164e69dfa5717a8966342'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v3-d1-audio-seal-qualification' && github.event.before == 'c5b68b9d5037ae0ff8733b513f322bb746c1c2d7'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: 50b625ffaa9b48260fb164e69dfa5717a8966342
+      MEETKIT_CAPTURE_APPROVED_PARENT: c5b68b9d5037ae0ff8733b513f322bb746c1c2d7
       MEETKIT_CAPTURE_LAB_RUN_ID: 52538349894
       MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48
       MEETKIT_CAPTURE_ANIMATION_PROOF: '0'
