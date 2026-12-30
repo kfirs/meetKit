@@ -1,0 +1,30 @@
+# INERT TEMPLATE: keep outside .github/workflows until exact independent review.
+# Replace only the approved parent and proven diagnostic run values in a separate one-shot commit.
+name: One-shot MeetMeKit isolated synthetic Hebrew full journey F2
+on:
+  push:
+    branches: [codex/meetkit-journeytest-f2-adbdual]
+    paths: ['.github/workflows/meetmekit-journeytest-f2-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-journeytest-f2-one-shot
+  cancel-in-progress: false
+jobs:
+  isolated-synthetic-journey:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-journeytest-f2-adbdual' && github.event.before == 'b63bae90346f4e95b7290012d09c94a50a4e1ad8'
+    env:
+      MEETKIT_CAPTURE_APPROVED_PARENT: b63bae90346f4e95b7290012d09c94a50a4e1ad8
+      MEETKIT_CAPTURE_LAB_RUN_ID: 52658287044
+      MEETKIT_CAPTURE_LAB_SHA: 72bc5a174797b0655815700911e99d02b62babe9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Synthetic virtual speech and isolated fixture agent journey
+        shell: bash
+        run: bash experiments/full-journey-debug/ci-product-capture-once.sh
