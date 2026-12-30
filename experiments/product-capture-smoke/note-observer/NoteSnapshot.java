@@ -14,12 +14,12 @@ import java.io.ByteArrayOutputStream;
 import java.util.HashSet;
 import java.util.Set;
 
-/** Disposable emulator only: read allowlisted note controls from one owned active root, no input. */
+/** Disposable emulator only: read allowlisted note controls or seven exact active viewport nodes from one owned active root, no input. */
 public final class NoteSnapshot extends Instrumentation {
     private static final String PRODUCT="com.inpersonmeetkit.app",PREFIX=PRODUCT+":id/";
-    private int nodes,regions;
+    private int nodes,regions;private boolean active;
     private final Set<String> selected=new HashSet<>();
-    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    @Override public void onCreate(Bundle args){super.onCreate(args);active=args!=null&&"active".equals(args.getString("mode"));start();}
     @Override public void onStart(){
         Bundle result=new Bundle();String failure="CONNECT";
         try {
@@ -42,11 +42,44 @@ public final class NoteSnapshot extends Instrumentation {
             failure="TRAVERSAL";
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();XmlSerializer xml=Xml.newSerializer();xml.setOutput(bytes,"UTF-8");
             xml.startDocument("UTF-8",true);xml.startTag(null,"hierarchy");
-            try {walk(root,xml,false,0);} finally {root.recycle();}
+            try {if(active)walkActive(root,xml,0);else walk(root,xml,false,0);} finally {root.recycle();}
             xml.endTag(null,"hierarchy");xml.endDocument();xml.flush();
-            if(regions!=1||bytes.size()>16384)throw new IllegalStateException();
+            if((active?selected.size()!=7:regions!=1)||bytes.size()>16384)throw new IllegalStateException();
             result.putString("snapshot",Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP));finish(Activity.RESULT_OK,result);
         }catch(Exception e){result.clear();result.putString("status",failure);finish(Activity.RESULT_CANCELED,result);}
+    }
+    private void walkActive(AccessibilityNodeInfo n,XmlSerializer xml,int depth)throws Exception{
+        if(++nodes>240||depth>40||!PRODUCT.contentEquals(n.getPackageName()))throw new IllegalStateException();
+        String id=n.getViewIdResourceName(),cls=n.getClassName()==null?"":n.getClassName().toString();
+        String key=id!=null&&id.startsWith(PREFIX)?id.substring(PREFIX.length()):"";
+        if("android.widget.EditText".equals(cls)&&n.isFocused())throw new IllegalStateException();
+        if(n.isVisibleToUser()){
+            String label=null;boolean field=false;
+            switch(key){
+                case "capture_status":case "capture_elapsed":field=true;break;
+                case "capture_photo":label="Take photo";break;
+                case "capture_add_note":label="Add note";break;
+                case "capture_mark":label="Mark important moment";break;
+                case "capture_pause":label="Pause microphone";break;
+                case "capture_finish":label="Finish meeting";break;
+                default:break;
+            }
+            if(field||label!=null){
+                if(!selected.add(id))throw new IllegalStateException();
+                String text=n.getText()==null?"":n.getText().toString(),desc=n.getContentDescription()==null?"":n.getContentDescription().toString();
+                if(field){
+                    if(!"android.widget.TextView".equals(cls))throw new IllegalStateException();
+                    if("capture_status".equals(key)){
+                        if(!desc.isEmpty()||!("Microphone recording\nSynthetic product capture A".equals(text)||"Paused · microphone off\nSynthetic product capture A".equals(text)))throw new IllegalStateException();
+                    }else if(!text.matches("(?:[0-9]{2,}:)?[0-5][0-9]:[0-5][0-9]")||!("Meeting elapsed (includes breaks): "+text).equals(desc))throw new IllegalStateException();
+                }else if(!"android.widget.Button".equals(cls)||!desc.isEmpty()||!(label.equals(text)||"capture_pause".equals(key)&&"Resume recording".equals(text)))throw new IllegalStateException();
+                emit(n,xml,id,cls,text,desc);xml.endTag(null,"node");
+            }
+        }
+        for(int i=0;i<n.getChildCount();i++){
+            AccessibilityNodeInfo c=n.getChild(i);if(c==null)continue;
+            try{walkActive(c,xml,depth+1);}finally{c.recycle();}
+        }
     }
     private void walk(AccessibilityNodeInfo n,XmlSerializer xml,boolean inRegion,int depth)throws Exception{
         if(++nodes>240||depth>40||!PRODUCT.contentEquals(n.getPackageName()))throw new IllegalStateException();

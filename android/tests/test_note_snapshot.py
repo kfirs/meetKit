@@ -59,6 +59,34 @@ class Tests(unittest.TestCase):
         values=iter([True,False])
         def null(*a):raise NoteSnapshotHold("HELPER_ROOT_NOT_READY")
         with self.assertRaisesRegex(NoteSnapshotHold,"WINDOW"):read_fresh("emulator-5554",lambda:next(values),reader=null,sleep=lambda _:self.fail())
+    def test_active_exact_geometry_and_read_scope(self):
+        from test_product_active_ergonomics import fixture,SAFE,DPI,RING
+        from product_active_ergonomics import verify_active_view,stable_action
+        from product_capture_smoke import capture_ui_evidence,accepted_capture_ui
+        def active(phase):
+            t=fixture(phase)
+            for n in t:
+                for k,v in {"content-desc":"","focused":"false","focusable":"false","scrollable":"false"}.items():n.attrib.setdefault(k,v)
+            return t
+        for phase,label in (("recording","Microphone recording"),("paused","Paused · microphone off")):
+            t=active(phase);parsed=parse(receipt(t),active=True)
+            self.assertTrue(accepted_capture_ui(capture_ui_evidence(parsed),label))
+            view=verify_active_view(parsed,SAFE,DPI,phase,RING)
+            self.assertEqual(stable_action(view,view,"capture_pause"),(180,1110))
+            calls=[]
+            def runner(args,**kwargs):
+                calls.append(args);return types.SimpleNamespace(stdout=receipt(t),stderr=b"")
+            read("emulator-5554",lambda:True,runner,active=True)
+            self.assertEqual(calls,[["adb","-s","emulator-5554","shell","-T","am","instrument","-w","-r","-e","mode","active",HELPER+"/.NoteSnapshot"]])
+            for key,value in (("package","foreign"),("text","unapproved"),("resource-id",PACKAGE+":id/unknown"),("bounds","[0,0][9999,9999]")):
+                bad=active(phase);bad[1].set(key,value)
+                with self.assertRaises(NoteSnapshotHold):parse(receipt(bad),active=True)
+            bad=active(phase);bad[-1].set("text",label+"\nPrivate other meeting")
+            with self.assertRaises(NoteSnapshotHold):parse(receipt(bad),active=True)
+            bad=active(phase);bad[1].set("resource-id",bad[2].get("resource-id"))
+            with self.assertRaises(NoteSnapshotHold):parse(receipt(bad),active=True)
+            with self.assertRaises(NoteSnapshotHold):parse(receipt(t))
+        with self.assertRaises(NoteSnapshotHold):parse(receipt(tree()),active=True)
     def test_source_scope(self):
         base=Path(__file__).resolve().parents[2];s=(base/"experiments/product-capture-smoke/note-observer/NoteSnapshot.java").read_text()
         self.assertIn("getRootInActiveWindow()",s)
