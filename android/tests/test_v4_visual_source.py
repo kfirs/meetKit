@@ -11,12 +11,12 @@ class VisualV4(unittest.TestCase):
   self.assertIn('rid.equals(observedOwner)&&!rprivacy.isEmpty()?rprivacy:"Status unknown"',S)
   self.assertIn('upload instanceof Boolean?((Boolean)upload?"Upload approved":"Local only"):"Status unknown"',S)
   self.assertIn('share.isChecked()&&uploadVerified?"Upload selected · "+verifiedOrigin',S)
-  helper=S.split('private void toggleUploadDetails()',1)[1].split('private void showUploadChoice()',1)[0]
-  self.assertIn('uploadDetails.setVisibility(open?View.VISIBLE:View.GONE)',helper)
+  helper=S.split('private void toggleMeetingInfo()',1)[1].split('private void showUploadChoice()',1)[0]
+  self.assertIn('meetingInfoDetails.setVisibility(open?View.VISIBLE:View.GONE)',helper)
   self.assertNotIn('setChecked',helper);self.assertNotIn('uploadVerified=',helper)
-  self.assertIn('share.setSaveEnabled(false)',S);self.assertIn('startMeeting()',S);self.assertIn('visible=true;idlePrivacyVerified=false;headerPrivacy.setText("Checking")',S);self.assertIn('if(!active){noteEntry.setVisibility(View.GONE);if(uploadDetails.getVisibility()==View.VISIBLE)toggleUploadDetails()',S)
+  self.assertIn('share.setSaveEnabled(false)',S);self.assertIn('startMeeting(View confirmedStart)',S);self.assertIn('visible=true;idlePrivacyVerified=false;headerPrivacy.setText("Checking")',S);self.assertIn('if(!active){noteEntry.setVisibility(View.GONE);if(meetingInfoDetails.getVisibility()==View.VISIBLE)toggleMeetingInfo()',S)
   ids={n.attrib['name'] for n in ET.parse(R/'app/src/main/res/values/product_ui_ids.xml').getroot()}
-  self.assertTrue({'capture_upload_options','capture_privacy_badge'}<=ids)
+  self.assertTrue({'capture_upload_options','capture_privacy_badge','capture_meeting_info'}<=ids)
  def test_icons_timeline_no_media_reads(self):
   glyph=(P/'MeetingGlyph.java').read_text();self.assertNotIn('MediaRecorder',glyph);self.assertNotIn('MeetingStore',glyph)
   self.assertIn('setMinimumHeight(dp(52))',S);self.assertIn('navGlyph(captureNav,"capture",tab==0)',S)
