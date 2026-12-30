@@ -1,0 +1,27 @@
+# Dedicated exact post-integration synthetic qualification; separate one-shot authorization required.
+name: Integrated MeetMeKit v2 local preferences only
+on:
+  push:
+    branches: [codex/meetkit-integrated-local-regression]
+    paths: ['.github/workflows/meetmekit-integrated-local-preferences-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-integrated-preferences-one-shot
+  cancel-in-progress: false
+jobs:
+  actual-local-preferences-only:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-integrated-local-regression' && github.event.before == 'c6a95ec57ddcf22be18d2d0e8ed1c38b9f3070e3'
+    env:
+      MEETKIT_APPROVED_PARENT: c6a95ec57ddcf22be18d2d0e8ed1c38b9f3070e3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Isolated integrated product local preferences only
+        shell: bash
+        run: bash experiments/product-ui-smoke/ci-local-regression-once.sh local-preferences-only
