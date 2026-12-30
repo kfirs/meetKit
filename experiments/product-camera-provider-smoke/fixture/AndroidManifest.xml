@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.meetmekit.syntheticcamera">
+    <instrumentation android:name=".FixtureLiveness" android:targetPackage="com.meetmekit.syntheticcamera"/>
     <application android:label="MeetMeKit synthetic camera fixture" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".SyntheticCameraActivity" android:exported="true" android:screenOrientation="portrait">
             <intent-filter>

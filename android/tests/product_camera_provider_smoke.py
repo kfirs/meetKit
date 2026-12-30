@@ -1144,18 +1144,29 @@ def main():
         print("PRODUCT_CAMERA_LATE_DIAG:"+phase+":STAGE:"+stage,flush=True)
         print("PRODUCT_CAMERA_LATE_DIAG:"+phase+":CANONICAL:"+canonical,flush=True)
         print("PRODUCT_CAMERA_LATE_DIAG:"+phase+":CANCELED:"+cancelled,flush=True)
+        def finite_liveness(name,allowed):
+            try:
+                out=subprocess.run(["adb","-s",a.serial,"shell","-T","run-as",C.FIXTURE,"head","-c","33","files/"+name],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=3,check=True)
+                if out.stderr:return "UNAVAILABLE"
+                return allowed.get(out.stdout,"UNKNOWN")
+            except (OSError,subprocess.SubprocessError):return "UNAVAILABLE"
+        runner_state=finite_liveness("liveness-state",{b"READY":"READY",b"ACTIVE":"ACTIVE",b"TIMED_OUT":"TIMED_OUT",b"COMPLETE":"COMPLETE"})
+        callback_state=finite_liveness("liveness-"+("save" if accepted else "cancel"),{b"ACTIVE_AFTER_STOP":"ACTIVE_AFTER_STOP"})
+        print("PRODUCT_CAMERA_LATE_DIAG:"+phase+":LIVENESS:"+runner_state+":"+callback_state,flush=True)
         require(status!="UNAVAILABLE","CAMERA_LATE_RECEIPT_UNAVAILABLE")
         require(status not in {"INVALID","WRONG_PHASE"},"CAMERA_LATE_RECEIPT_INVALID")
         require(status==phase+"_APPEND_OK_CLOSE_OK_REOPEN_DENIED","CAMERA_LATE_RECEIPT_FAILED")
         require(stage=="EXACT","CAMERA_LATE_BYTES")
         require(canonical=="EXACT","CAMERA_SNAPSHOT_CHANGED")
         require(cancelled==("NOT_APPLICABLE" if accepted else "ABSENT"),"CAMERA_CANCEL_PRESENT")
+        require(callback_state=="ACTIVE_AFTER_STOP" and runner_state in ({"ACTIVE"} if accepted else {"ACTIVE","COMPLETE"}),"CAMERA_LIVENESS_UNCONFIRMED")
+        print("PRODUCT_CAPTURE_CAMERA_LIVENESS:"+phase+":PASS",flush=True)
         require(selected_meeting()==meeting and current_component()==C.PRODUCT_COMPONENT,"CAMERA_DIAG_SCOPE")
     def stage_begin(value):
         nonlocal stage;stage=value;emit(stage,"BEGIN");assert_offline()
     def stage_pass():assert_offline();emit(stage,"PASS")
     try:
-        print("PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_DIAGNOSTIC_VARIANT",flush=True)
+        print("PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_INSTRUMENTED_VARIANT",flush=True)
         emit(stage,"BEGIN")
         require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetmekit-camera-fixture-explicit-qualification","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")

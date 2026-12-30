@@ -202,7 +202,7 @@ class Contract(unittest.TestCase):
         lane=Path(__file__).resolve().parents[2]/"experiments/product-camera-provider-smoke"
         source=(lane/"fixture/SyntheticCameraActivity.java").read_text()
         self.assertIn("AtomicFile receipt=new AtomicFile(target)",source)
-        self.assertIn("published=receipt.startWrite();published.write(bounded);receipt.finishWrite(published);",source)
+        self.assertIn("published=receipt.startWrite();published.write(bounded);receipt.finishWrite(published);FixtureLiveness.complete(live);",source)
         self.assertIn("if(published!=null)receipt.failWrite(published);",source)
         self.assertIn('if(probe!=null)reopen="OPEN"',source)
         self.assertIn('if(!"OPEN".equals(reopen))reopen="DENIED"',source)
@@ -214,11 +214,30 @@ class Contract(unittest.TestCase):
         self.assertIn('require(stage=="EXACT","CAMERA_LATE_BYTES")',helper)
         self.assertIn('require(canonical=="EXACT","CAMERA_SNAPSHOT_CHANGED")',helper)
         spec=importlib.util.spec_from_file_location("camera_diag",lane/"receipt_filter.py");r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
-        allowed=["PRODUCT_CAMERA_LATE_DIAG:SAVE:RECEIPT:SAVE_APPEND_FAILED_CLOSE_OK_REOPEN_DENIED","PRODUCT_CAMERA_LATE_DIAG:SAVE:STAGE:INITIAL","PRODUCT_CAMERA_LATE_DIAG:SAVE:CANONICAL:EXACT","PRODUCT_CAMERA_LATE_DIAG:SAVE:CANCELED:NOT_APPLICABLE"]
+        allowed=["PRODUCT_CAMERA_LATE_DIAG:SAVE:RECEIPT:SAVE_APPEND_FAILED_CLOSE_OK_REOPEN_DENIED","PRODUCT_CAMERA_LATE_DIAG:SAVE:STAGE:INITIAL","PRODUCT_CAMERA_LATE_DIAG:SAVE:CANONICAL:EXACT","PRODUCT_CAMERA_LATE_DIAG:SAVE:CANCELED:NOT_APPLICABLE","PRODUCT_CAMERA_LATE_DIAG:SAVE:LIVENESS:ACTIVE:ACTIVE_AFTER_STOP"]
         self.assertEqual(r.late_diagnostics("\n".join(allowed)),tuple(allowed))
-        for bad in ("PRODUCT_CAMERA_LATE_DIAG:SAVE:RECEIPT:arbitrary string","PRODUCT_CAMERA_LATE_DIAG:SAVE:STAGE:private-byte-data","PRODUCT_CAMERA_LATE_DIAG:OTHER:CANONICAL:EXACT"):
+        for bad in ("PRODUCT_CAMERA_LATE_DIAG:SAVE:RECEIPT:arbitrary string","PRODUCT_CAMERA_LATE_DIAG:SAVE:STAGE:private-byte-data","PRODUCT_CAMERA_LATE_DIAG:OTHER:CANONICAL:EXACT","PRODUCT_CAMERA_LATE_DIAG:SAVE:LIVENESS:ACTIVE:PRIVATE"):
             with self.assertRaises(ValueError):r.late_diagnostics(bad)
         with self.assertRaises(ValueError):r.late_diagnostics("\n".join(allowed*3))
+    def test_instrumented_liveness_has_no_grants(self):
+        lane=Path(__file__).resolve().parents[2]/"experiments/product-camera-provider-smoke"
+        manifest=ET.parse(lane/"fixture/AndroidManifest.xml").getroot();ns="{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(len(manifest.findall("instrumentation")),1)
+        node=manifest.find("instrumentation");self.assertEqual(node.attrib,{ns+"name":".FixtureLiveness",ns+"targetPackage":C.FIXTURE})
+        self.assertFalse(manifest.findall("uses-permission"));self.assertFalse(manifest.findall("./application/service"))
+        runner=(lane/"fixture/FixtureLiveness.java").read_text()
+        for bad in ("getUiAutomation(","adoptShellPermissionIdentity(","getContentResolver(","startActivity(","startService(","openFileDescriptor("):
+            self.assertNotIn(bad,runner)
+        for required in ("g.finished.await(450,TimeUnit.SECONDS)","finish(completed?Activity.RESULT_OK:Activity.RESULT_CANCELED", "current!=t.generation", "!t.callbackAdmitted", "!t.evidenced"):
+            self.assertIn(required,runner)
+        fixture=(lane/"fixture/SyntheticCameraActivity.java").read_text()
+        self.assertIn("FixtureLiveness.afterStop(live,stopped)",fixture)
+        self.assertLess(fixture.index("FixtureLiveness.afterStop(live,stopped)"),fixture.index("retained.write(LATE)"))
+        child=(lane/"run-in-namespace.sh").read_text()
+        self.assertIn('am instrument -w "$camera_fixture/.FixtureLiveness"',child)
+        self.assertIn('CAMERA_FIXTURE_LIVENESS_READY',child);self.assertIn('CAMERA_FIXTURE_LIVENESS_COMPLETE',child)
+        self.assertNotIn('am start ',child)
+
     def test_exact_receipt(self):
         import importlib.util
         p=Path(__file__).resolve().parents[2]/"experiments/product-camera-provider-smoke/receipt_filter.py"
@@ -226,11 +245,14 @@ class Contract(unittest.TestCase):
         expected=[R.SCOPE]
         for stage in R.STAGES:
             expected.append("PRODUCT_CAPTURE:"+stage+":BEGIN")
+            if stage=="PHOTO_SUCCESS":expected.append(R.LIVENESS[0])
+            if stage=="PHOTO_LATE":expected.append(R.LIVENESS[1])
             if stage=="FINISH":expected.extend(R.FINISH_UI)
             if stage=="MEDIA":expected.extend(["PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:1234","PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:2345"])
             if stage=="COMPLETE":expected.append("PRODUCT_CAPTURE_CLEANUP:INACTIVE")
             expected.append("PRODUCT_CAPTURE:"+stage+":PASS")
         safe,invalid=R.collect("\n".join(expected));self.assertTrue(R.verified(safe,invalid))
         self.assertFalse(R.verified([x for x in safe if x!="PRODUCT_CAPTURE:PHOTO_LATE:PASS"],False))
+        for proof in R.LIVENESS:self.assertFalse(R.verified([x for x in safe if x!=proof],False))
         self.assertFalse(R.verified(safe,True))
 if __name__=="__main__":unittest.main()

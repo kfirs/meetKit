@@ -14,11 +14,17 @@ PY
 # Guard the complete exact independently reviewed candidate path set, not just the workflow.
 expected_paths=$(cat <<'MEETKIT_CAMERA_PATHS'
 .github/workflows/meetmekit-camera-fixture-explicit-once.yml
-android/tests/product_camera_provider_contract.py
 android/tests/product_camera_provider_smoke.py
 android/tests/test_product_camera_provider_contract.py
 experiments/product-camera-provider-smoke/README-explicit-variant.md
 experiments/product-camera-provider-smoke/ci-product-capture-once.sh
+experiments/product-camera-provider-smoke/fixture/AndroidManifest.xml
+experiments/product-camera-provider-smoke/fixture/FixtureLiveness.java
+experiments/product-camera-provider-smoke/fixture/SyntheticCameraActivity.java
+experiments/product-camera-provider-smoke/fixture/build.sh
+experiments/product-camera-provider-smoke/receipt_filter.py
+experiments/product-camera-provider-smoke/run-in-namespace.sh
+experiments/product-camera-provider-smoke/test_fixture_route_overlay.py
 MEETKIT_CAMERA_PATHS
 )
 actual_paths=$(git diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)
@@ -56,7 +62,7 @@ cleanup(){
   echo "PRODUCT_VIRTUAL_CAPTURE:TEARDOWN_COMPLETE"
   if ((rc==0 && qualified==1)); then
     echo "PRODUCT_VIRTUAL_CAPTURE:PRODUCT_SYNTHETIC_PASS"
-    printf 'MeetMeKit explicit TEST-ONLY diagnostic fixture-routed camera retention and null-audio capture PASS; not stock/release APK; source %s; ephemeral test APK SHA256 %s; signer SHA256 %s; approved diagnostic run %s at %s. No physical microphone, no hardware or stock camera, no upload, agent, or physical-device qualification.\n' "$GITHUB_SHA" "$digest" "$signer" "$MEETKIT_CAPTURE_LAB_RUN_ID" "$MEETKIT_CAPTURE_LAB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
+    printf 'MeetMeKit explicit TEST-ONLY instrumented diagnostic fixture-routed camera retention and null-audio capture PASS; not stock/release APK; source %s; ephemeral test APK SHA256 %s; signer SHA256 %s; approved diagnostic run %s at %s. No physical microphone, no hardware or stock camera, no upload, agent, or physical-device qualification.\n' "$GITHUB_SHA" "$digest" "$signer" "$MEETKIT_CAPTURE_LAB_RUN_ID" "$MEETKIT_CAPTURE_LAB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
   fi
   exit "$rc"
 }
@@ -138,14 +144,14 @@ set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.
 python "$lane/receipt_filter.py" "$base/child.log" --filter || true
 python "$lane/receipt_filter.py" "$base/child.log" --late-diagnostics || { echo PRODUCT_VIRTUAL_CAPTURE:HOLD_CAMERA_DIAGNOSTIC;exit 1; }
-grep -E '^PRODUCT_(CAPTURE_NOTE_COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|CAPTURE_NOTE_SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR)|VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_(INSTALLED|REMOVED|HOLD_[A-Z_]{1,24}))$' "$base/child.log" | tail -8 || true
+grep -E '^PRODUCT_(CAPTURE_NOTE_COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|CAPTURE_NOTE_SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR)|VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_(INSTALLED|REMOVED|LIVENESS_READY|LIVENESS_COMPLETE|HOLD_[A-Z_]{1,24}))$' "$base/child.log" | tail -8 || true
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/child.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log" | sort -u || true
 grep -E '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(DECODER_READY|DECODER_VERSION:[0-9A-Za-z.+:~_-]{1,64}|GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE|RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log" | tail -4 || true
 if [[ "${child_status[*]}" == "0 0" ]]; then
   guest_markers=$(grep -Ec '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE)$' "$base/child.log") || true
   radio_markers=$(grep -Ec '^PRODUCT_VIRTUAL_CAPTURE_CHILD:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/child.log") || true
-  [[ $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_INSTALLED "$base/child.log") == 1 && $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_REMOVED "$base/child.log") == 1 ]] || { echo PRODUCT_VIRTUAL_CAPTURE:HOLD_CAMERA_FIXTURE_RECEIPT;exit 1; }
+  [[ $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_INSTALLED "$base/child.log") == 1 && $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_REMOVED "$base/child.log") == 1 && $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_LIVENESS_READY "$base/child.log") == 1 && $(grep -cx PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_LIVENESS_COMPLETE "$base/child.log") == 1 ]] || { echo PRODUCT_VIRTUAL_CAPTURE:HOLD_CAMERA_FIXTURE_RECEIPT;exit 1; }
   if [[ "$guest_markers" == 1 && "$radio_markers" == 1 ]] && grep -qx 'PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS' "$base/child.log" && python "$lane/receipt_filter.py" "$base/child.log" --require-pass --scope "$capture_scope" >/dev/null; then
     # After child exit and before namespace teardown, independently recheck
     # host confinement. No missing or foreign interface can qualify.

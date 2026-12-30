@@ -20,7 +20,7 @@ public final class SyntheticCameraActivity extends Activity {
     static final byte[] LATE="MEETMEKIT_SYNTHETIC_LATE_FD".getBytes(StandardCharsets.US_ASCII);
     private static final String FIXTURE_B64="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";
     static final byte[] JPEG=Base64.decode(FIXTURE_B64,Base64.DEFAULT);
-    private Uri output;private String photo;private boolean chosen;
+    private Uri output;private String photo;private boolean chosen;private volatile boolean stopped;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         Intent i=getIntent();
@@ -39,9 +39,12 @@ public final class SyntheticCameraActivity extends Activity {
         Button save=new Button(this);save.setAllCaps(false);save.setText("Save synthetic photo");save.setMinimumHeight(dp(56));root.addView(save);save.setOnClickListener(v->complete(true));
         Button cancel=new Button(this);cancel.setAllCaps(false);cancel.setText("Cancel synthetic photo with late writer");cancel.setMinimumHeight(dp(56));root.addView(cancel);cancel.setOnClickListener(v->complete(false));
     }
+    @Override protected void onStop(){super.onStop();stopped=true;}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void complete(boolean accepted){
-        if(chosen)return;chosen=true;
+        if(chosen)return;chosen=true;stopped=false;
+        final FixtureLiveness.Token live=FixtureLiveness.begin(accepted);
+        if(live==null){setResult(RESULT_CANCELED);finish();return;}
         final Uri exact=output;final String id=photo;final Context c=getApplicationContext();
         ParcelFileDescriptor.AutoCloseOutputStream stream=null;
         try{
@@ -57,6 +60,9 @@ public final class SyntheticCameraActivity extends Activity {
         // The delayed task uses ONLY the already granted synthetic output FD.
         // No listener, no background service, no camera, no network.
         new Handler(Looper.getMainLooper()).postDelayed(()->{
+            if(!FixtureLiveness.afterStop(live,stopped)){
+                try{retained.close();}catch(IOException ignored){}return;
+            }
             String append="FAILED",closed="FAILED",reopen="UNKNOWN";
             try{retained.write(LATE);retained.flush();retained.getFD().sync();append="OK";}catch(Exception ignored){}
             try{retained.close();closed="OK";}catch(IOException ignored){}
@@ -71,10 +77,10 @@ public final class SyntheticCameraActivity extends Activity {
             byte[] bounded=status.getBytes(StandardCharsets.US_ASCII);
             if(bounded.length>64)return;
             File target=new File(c.getFilesDir(),"receipt-"+id);
-            if(target.exists())return;
+            if(target.exists()||!FixtureLiveness.evidence(live))return;
             AtomicFile receipt=new AtomicFile(target);
             FileOutputStream published=null;
-            try{published=receipt.startWrite();published.write(bounded);receipt.finishWrite(published);}
+            try{published=receipt.startWrite();published.write(bounded);receipt.finishWrite(published);FixtureLiveness.complete(live);}
             catch(Exception ignored){if(published!=null)receipt.failWrite(published);}
         },accepted?20000:35000);
         setResult(accepted?RESULT_OK:RESULT_CANCELED);

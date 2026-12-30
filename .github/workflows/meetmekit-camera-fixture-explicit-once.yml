@@ -1,6 +1,6 @@
 # Exact independently reviewed dedicated branch one-shot only.
 # Bind final reviewed source and affirmative independent diagnostic receipt.
-name: One-shot MeetMeKit explicit TEST-ONLY camera retention diagnostic
+name: One-shot MeetMeKit explicit TEST-ONLY camera retention instrumented diagnostic
 on:
   push:
     branches: [codex/meetmekit-camera-fixture-explicit-qualification]
@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   actual-product-virtual-capture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-camera-fixture-explicit-qualification' && github.event.before == 'c6edbe3cf7e9fd7284e9b95773e263146b66d9b5'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetmekit-camera-fixture-explicit-qualification' && github.event.before == 'd0587b583d00014187120ba55cbf3f7b2714e9bd'
     env:
-      MEETKIT_CAPTURE_APPROVED_PARENT: c6edbe3cf7e9fd7284e9b95773e263146b66d9b5
+      MEETKIT_CAPTURE_APPROVED_PARENT: d0587b583d00014187120ba55cbf3f7b2714e9bd
       MEETKIT_CAPTURE_LAB_RUN_ID: 52578727686
       MEETKIT_CAPTURE_LAB_SHA: 9284f29d1524a78cf42a129dd71727654f7553e2
     runs-on: ubuntu-24.04
@@ -25,6 +25,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Explicit fixture-routed TEST-ONLY debug variant; isolated capture
+      - name: Explicit fixture-routed TEST-ONLY instrumented debug variant; isolated capture
         shell: bash
         run: bash experiments/product-camera-provider-smoke/ci-product-capture-once.sh

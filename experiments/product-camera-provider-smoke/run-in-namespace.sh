@@ -18,7 +18,7 @@ adb_probe(){ timeout -k 1 3 adb -s emulator-5554 "$@"; }
 # Independent proof the child actually inherited a one-interface loopback namespace.
 links=$(ip -o link show)
 [[ $(printf '%s\n' "$links"|wc -l) == 1 && "$links" =~ ^[0-9]+:\ lo:\ \<LOOPBACK,UP,LOWER_UP\> ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_NAMESPACE";exit 1; }
-epid="";sinkpid="";camera_fixture=com.meetmekit.syntheticcamera;camera_fixture_touched=0
+epid="";sinkpid="";instrument_pid="";camera_fixture=com.meetmekit.syntheticcamera;camera_fixture_touched=0
 cleanup(){
   local rc=$? failed=0
   trap - EXIT;set +e
@@ -32,6 +32,12 @@ cleanup(){
     if [[ "$uid" == 2000 && "$removed" == Success && -z "$remaining" ]];then
       echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_REMOVED
     else echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_TEARDOWN;failed=1;fi
+  fi
+  if [[ -n "$instrument_pid" ]];then
+    # Only the exact host adb client owned by this child; guest fixture already uninstalled.
+    for _ in 1 2 3 4 5;do kill -0 "$instrument_pid" 2>/dev/null || break;sleep 1;done
+    if kill -0 "$instrument_pid" 2>/dev/null;then kill -TERM "$instrument_pid" 2>/dev/null || true;failed=1;fi
+    wait "$instrument_pid" 2>/dev/null || true
   fi
   if [[ -n "$epid" ]]; then
     timeout -k 2 5 adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
@@ -178,10 +184,24 @@ fixture_path=$(read_receipt adb_local shell pm path "$camera_fixture") || { echo
 fixture_sha=$(sha256sum "$base/apk/camera-fixture-debug.apk");fixture_sha=${fixture_sha%% *}
 actual=$(read_receipt adb_local shell sha256sum "${fixture_path#package:}") || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_HASH;exit 1; }
 [[ "${actual%% *}" == "$fixture_sha" ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_HASH;exit 1; }
-# Fixture has no instrumentation or permissions; it is never started by shell.
+# Same-package TEST-ONLY instrumentation supplies bounded process liveness only.
+# It never starts an activity, runs provider operations, adopts shell identity, or uses UiAutomation.
 target=$(read_receipt adb_local shell pm list instrumentation "$camera_fixture") || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_TARGET;exit 1; }
-[[ -z "$target" ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_TARGET;exit 1; }
+[[ "$target" == "instrumentation:com.meetmekit.syntheticcamera/.FixtureLiveness (target=com.meetmekit.syntheticcamera)" ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_TARGET;exit 1; }
+fixture_uid=$(read_receipt adb_local shell -T run-as "$camera_fixture" id -u 2>/dev/null) || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_IDENTITY;exit 1; }
+[[ "$fixture_uid" =~ ^[1-9][0-9]{4,}$ ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_IDENTITY;exit 1; }
 echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_INSTALLED
+# Fixed exact instrumentation target, no permission/compatibility flags or extras.
+timeout -k 3 480 adb -s emulator-5554 shell -T am instrument -w "$camera_fixture/.FixtureLiveness" >"$base/fixture-instrument.log" 2>&1 & instrument_pid=$!
+ready=""
+for _ in $(seq 1 20);do
+  kill -0 "$instrument_pid" 2>/dev/null || break
+  ready=$(read_receipt adb_probe shell -T run-as "$camera_fixture" head -c 33 files/liveness-state 2>/dev/null) || ready=""
+  [[ "$ready" == READY ]] && break
+  sleep .5
+done
+[[ "$ready" == READY ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_LIVENESS_READY;exit 1; }
+echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_LIVENESS_READY
 echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:SMOKE"
 set +e
 timeout -k 5 540 "$python" "$repo/android/tests/product_camera_provider_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/product-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled --scope "$capture_scope" 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
@@ -193,6 +213,12 @@ grep -E '^PRODUCT_CAPTURE_NOTE_(COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATI
 grep -Fx "PRODUCT_CAPTURE_GUEST_TOPOLOGY:GUEST_TOPOLOGY_UNAVAILABLE" "$base/capture.log" | head -1 || true
 grep -E '^PRODUCT_CAPTURE_GUEST_RADIO:(RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER)$' "$base/capture.log" | sort -u || true
 if [[ "${capture_status[*]}" == "0 0" ]] && "$python" "$lane/receipt_filter.py" "$base/capture.log" --require-pass --scope "$capture_scope"; then
+  final=$(read_receipt adb_local shell -T run-as "$camera_fixture" head -c 33 files/liveness-state 2>/dev/null) || final=""
+  [[ "$final" == COMPLETE ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_LIVENESS_COMPLETE;exit 1; }
+  for _ in 1 2 3 4 5;do kill -0 "$instrument_pid" 2>/dev/null || break;sleep 1;done
+  ! kill -0 "$instrument_pid" 2>/dev/null && wait "$instrument_pid" && [[ $(grep -cx 'INSTRUMENTATION_CODE: -1' "$base/fixture-instrument.log") == 1 ]] || { echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_HOLD_LIVENESS_COMPLETE;exit 1; }
+  instrument_pid=""
+  echo PRODUCT_VIRTUAL_CAPTURE_CHILD:CAMERA_FIXTURE_LIVENESS_COMPLETE
   echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:PASS"
 else
   "$python" "$lane/receipt_filter.py" "$base/capture.log" --filter || true

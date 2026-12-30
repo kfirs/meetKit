@@ -6,9 +6,10 @@ from pathlib import Path
 
 STAGES=("ISOLATION","INSTALL","UNCONSENTED","START","ACTIVE","PHOTO_SUCCESS","LOCK","WAKE","PHOTO_CANCEL","PAUSE","PHOTO_LATE","BREAK","RESUME","FINISH","SEALED","MEDIA","HISTORY","REOPEN","EXPORT","COMPLETE")
 FINISH_UI=("PRODUCT_CAPTURE_FINISH_UI:REQUEST_OR_SAVED_PASS","PRODUCT_CAPTURE_FINISH_UI:SAVED_PASS")
-SCOPE="PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_DIAGNOSTIC_VARIANT"
+SCOPE="PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_INSTRUMENTED_VARIANT"
 MAX_BYTES=1048576
-MAX_MARKERS=80
+MAX_MARKERS=82
+LIVENESS=("PRODUCT_CAPTURE_CAMERA_LIVENESS:SAVE:PASS","PRODUCT_CAPTURE_CAMERA_LIVENESS:CANCEL:PASS")
 STAGE_PATTERN="|".join(STAGES)
 
 def collect(text):
@@ -17,10 +18,10 @@ def collect(text):
         stage=re.fullmatch(r"PRODUCT_CAPTURE:("+STAGE_PATTERN+"):((?:BEGIN|PASS|HOLD))",line)
         detail=re.fullmatch(r"PRODUCT_CAPTURE_HOLD:("+STAGE_PATTERN+r"):[A-Z_]{1,64}",line)
         duration=re.fullmatch(r"PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:([1-9][0-9]{0,5})",line)
-        if stage or detail or (duration and int(duration[1])<=180000) or line in (SCOPE,"PRODUCT_CAPTURE_CLEANUP:INACTIVE","PRODUCT_CAPTURE_CLEANUP:UNKNOWN",*FINISH_UI):
+        if stage or detail or (duration and int(duration[1])<=180000) or line in (SCOPE,"PRODUCT_CAPTURE_CLEANUP:INACTIVE","PRODUCT_CAPTURE_CLEANUP:UNKNOWN",*FINISH_UI,*LIVENESS):
             if len(safe)<MAX_MARKERS:safe.append(line)
             else:invalid=True
-        elif line.startswith(("PRODUCT_CAPTURE:","PRODUCT_CAPTURE_HOLD:","PRODUCT_MEDIA:","PRODUCT_CAPTURE_CLEANUP:","PRODUCT_CAPTURE_SCOPE:","PRODUCT_CAPTURE_FINISH_UI:")):
+        elif line.startswith(("PRODUCT_CAPTURE:","PRODUCT_CAPTURE_HOLD:","PRODUCT_MEDIA:","PRODUCT_CAPTURE_CLEANUP:","PRODUCT_CAPTURE_SCOPE:","PRODUCT_CAPTURE_FINISH_UI:","PRODUCT_CAPTURE_CAMERA_LIVENESS:")):
             invalid=True
     return safe,invalid
 
@@ -29,6 +30,8 @@ def verified(safe,invalid,scope="camera-provider"):
     expected=[SCOPE]
     for stage in STAGES:
         expected.append("PRODUCT_CAPTURE:"+stage+":BEGIN")
+        if stage=="PHOTO_SUCCESS":expected.append(LIVENESS[0])
+        if stage=="PHOTO_LATE":expected.append(LIVENESS[1])
         if stage=="FINISH":expected.extend(FINISH_UI)
         if stage=="MEDIA":expected.extend(["DURATION","DURATION"])
         if stage=="COMPLETE":expected.append("PRODUCT_CAPTURE_CLEANUP:INACTIVE")
@@ -36,10 +39,10 @@ def verified(safe,invalid,scope="camera-provider"):
     return ["DURATION" if x.startswith("PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:") else x for x in safe]==expected
 
 def late_diagnostics(text):
-    """Allowlist only the four exact synthetic readback outcomes per phase."""
-    allowed=re.compile(r"PRODUCT_CAMERA_LATE_DIAG:(SAVE|CANCEL):(?:RECEIPT:(?:UNAVAILABLE|INVALID|WRONG_PHASE|(?:SAVE|CANCEL)_APPEND_(?:OK|FAILED)_CLOSE_(?:OK|FAILED)_REOPEN_(?:DENIED|OPEN|UNKNOWN))|STAGE:(?:EXACT|INITIAL|OTHER|UNAVAILABLE)|CANONICAL:(?:EXACT|OTHER|UNAVAILABLE)|CANCELED:(?:ABSENT|PRESENT|UNAVAILABLE|NOT_APPLICABLE))")
+    """Allowlist only the five exact synthetic readback outcomes per phase."""
+    allowed=re.compile(r"PRODUCT_CAMERA_LATE_DIAG:(SAVE|CANCEL):(?:RECEIPT:(?:UNAVAILABLE|INVALID|WRONG_PHASE|(?:SAVE|CANCEL)_APPEND_(?:OK|FAILED)_CLOSE_(?:OK|FAILED)_REOPEN_(?:DENIED|OPEN|UNKNOWN))|STAGE:(?:EXACT|INITIAL|OTHER|UNAVAILABLE)|CANONICAL:(?:EXACT|OTHER|UNAVAILABLE)|CANCELED:(?:ABSENT|PRESENT|UNAVAILABLE|NOT_APPLICABLE)|LIVENESS:(?:READY|ACTIVE|COMPLETE|TIMED_OUT|UNKNOWN|UNAVAILABLE):(?:ACTIVE_AFTER_STOP|UNKNOWN|UNAVAILABLE))")
     rows=[line for line in text.splitlines() if line.startswith("PRODUCT_CAMERA_LATE_DIAG:")]
-    if len(rows)>8 or any(allowed.fullmatch(line) is None for line in rows):raise ValueError("Invalid finite camera diagnostic")
+    if len(rows)>10 or any(allowed.fullmatch(line) is None for line in rows):raise ValueError("Invalid finite camera diagnostic")
     return tuple(rows)
 
 def signer_digest(text):

@@ -27,12 +27,12 @@ class OverlayTests(unittest.TestCase):
         self.assertIn("if comp==C.FIXTURE_COMPONENT:return",lane)
         self.assertIn('require(comp in product_components or comp is None,"CAMERA_FOREIGN_RESPONDER")',lane)
         for bad in ("RESOLVER_COMPONENT","real_native_touch","modal_action","am start"):self.assertNotIn(bad,lane)
-        self.assertIn('PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_DIAGNOSTIC_VARIANT',source)
+        self.assertIn('PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_INSTRUMENTED_VARIANT',source)
     def test_original_scope_rejected(self):
         path=Path(__file__).with_name("receipt_filter.py")
         spec=importlib.util.spec_from_file_location("route_receipt",path);r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
-        self.assertEqual(r.SCOPE,"PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_DIAGNOSTIC_VARIANT")
-        for previous in ("PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_FIXTURE_ONLY","PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_TEST_VARIANT"):
+        self.assertEqual(r.SCOPE,"PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_INSTRUMENTED_VARIANT")
+        for previous in ("PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_FIXTURE_ONLY","PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_TEST_VARIANT","PRODUCT_CAPTURE_SCOPE:CAMERA_PROVIDER_EXPLICIT_DIAGNOSTIC_VARIANT"):
             safe,invalid=r.collect(previous)
             self.assertTrue(invalid);self.assertFalse(r.verified(safe,invalid))
     def test_runner_exclusively_builds_overlay(self):
