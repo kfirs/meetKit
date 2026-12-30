@@ -176,11 +176,15 @@ decoder_setup_host /unused
         if active.exists():
             # This exact independently approved one-shot may be installed.
             # Only exact parent/pinned lab substitutions and the reviewed synthetic screenshot step are allowed.
-            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","178067d1300116d7827b54b0bfec6ba5ef1df697")
+            expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","20137a7407abaf47d5120cf69ff20a5380a61ba3")
             expected=expected.replace("REPLACE_WITH_APPROVED_PASS_RUN_ID","52538349894")
             expected=expected.replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX","531409571620700ca966e60e2825258425901c48")
             expected=expected.replace('      MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48\n',"      MEETKIT_CAPTURE_LAB_SHA: 531409571620700ca966e60e2825258425901c48\n      MEETKIT_CAPTURE_ANIMATION_PROOF: '1'\n")
             expected+='      - name: Upload exact synthetic capture screenshots\n        if: success()\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: meetmekit-synthetic-capture-visuals\n          path: |\n            ${{ runner.temp }}/meetmekit-synthetic-animation/recording-1.png\n            ${{ runner.temp }}/meetmekit-synthetic-animation/recording-2.png\n            ${{ runner.temp }}/meetmekit-synthetic-animation/paused-1.png\n            ${{ runner.temp }}/meetmekit-synthetic-animation/paused-2.png\n            ${{ runner.temp }}/meetmekit-synthetic-animation/finished-1.png\n            ${{ runner.temp }}/meetmekit-synthetic-animation/finished-2.png\n          retention-days: 1\n          if-no-files-found: error\n          include-hidden-files: false\n'
+            expected=expected.replace("codex/meetkit-wave2-3-adapters","codex/meetkit-v3-fallback-qualification").replace("meetmekit-product-capture-one-shot","meetmekit-v3-fallback-capture-one-shot")
             self.assertEqual(active.read_text(),expected)
+            exact="refs/heads/codex/meetkit-v3-fallback-qualification"
+            self.assertEqual(outer.count(exact),2)
+            self.assertEqual((REPO/"android/tests/product_capture_smoke.py").read_text().count(exact),1)
 
 if __name__=="__main__":unittest.main()

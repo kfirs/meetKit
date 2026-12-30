@@ -3,18 +3,18 @@
 name: One-shot MeetMeKit actual product no-mic smoke
 on:
   push:
-    branches: [codex/meetkit-wave2-3-adapters]
+    branches: [codex/meetkit-v3-fallback-qualification]
     paths: ['.github/workflows/meetmekit-product-ui-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-product-ui-one-shot
+  group: meetmekit-v3-fallback-media-one-shot
   cancel-in-progress: false
 jobs:
   actual-product-no-mic:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-wave2-3-adapters' && github.event.before == '7f7ebf03ab52b85793911acd12ece3414c829c9c'
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-v3-fallback-qualification' && github.event.before == '20137a7407abaf47d5120cf69ff20a5380a61ba3'
     env:
-      MEETKIT_APPROVED_PARENT: 7f7ebf03ab52b85793911acd12ece3414c829c9c
+      MEETKIT_APPROVED_PARENT: 20137a7407abaf47d5120cf69ff20a5380a61ba3
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

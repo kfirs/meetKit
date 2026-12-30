@@ -15,7 +15,7 @@ java -jar "$base/tools/ecj.jar" -1.8 -proc:none -bootclasspath "$sdk:$base/platf
 # source edits; --debug-mode is solely for run-as on this disposable emulator.
 sed 's/<manifest /<manifest package="com.inpersonmeetkit.app" /' "$app/AndroidManifest.xml" >"$base/AndroidManifest.xml"
 "$bt/aapt2" compile --dir "$app/res" -o "$base/resources.zip"
-"$bt/aapt2" link -I "$sdk" --manifest "$base/AndroidManifest.xml" --debug-mode --min-sdk-version 26 --target-sdk-version 35 --version-code 2 --version-name 0.1 -o "$base/apk/base.apk" "$base/resources.zip"
+"$bt/aapt2" link -I "$sdk" --manifest "$base/AndroidManifest.xml" --debug-mode --min-sdk-version 26 --target-sdk-version 35 --version-code 3 --version-name 0.1 -o "$base/apk/base.apk" "$base/resources.zip"
 find "$base/classes" -name '*.class' -type f | sort >"$base/classes.txt"
 mapfile -t classes <"$base/classes.txt"
 (("${#classes[@]}" > 0))

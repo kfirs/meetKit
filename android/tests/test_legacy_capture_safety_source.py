@@ -56,7 +56,7 @@ class ProductSafetySource(unittest.TestCase):
         self.assertIn("!originalTap.fresh(SystemClock.elapsedRealtime())",a)
         self.assertIn("PROCESS.ownedBy(current,this)",s)
         self.assertIn("if(recoveryOnly){LegacyRecorder retained=recorder;retained.requestStop()",s)
-        self.assertIn("onPause(){captureForeground=false;if(pendingStartTap!=null)pendingStartTap.revoke()",a)
+        self.assertIn("onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke()",a)
         self.assertIn("if(admission!=Code.NONE)throw new Hold(admission)",r)
         self.assertIn("if(stopRequested||signals.faulted())throw new Hold",r)
     def test_no_permission_or_capture_surface_expansion(self):

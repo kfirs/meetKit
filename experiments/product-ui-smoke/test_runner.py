@@ -27,6 +27,12 @@ def reports():
     return perms,app
 
 class RunnerTest(unittest.TestCase):
+    def test_exact_fallback_media_guard(self):
+        active=(REPO/".github/workflows/meetmekit-product-ui-once.yml").read_text()
+        expected=(ROOT/"workflow.template.yml").read_text().replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT","20137a7407abaf47d5120cf69ff20a5380a61ba3").replace("codex/meetkit-wave2-3-adapters","codex/meetkit-v3-fallback-qualification").replace("meetmekit-product-ui-one-shot","meetmekit-v3-fallback-media-one-shot")
+        expected=expected.replace("ci-product-ui-once.sh\n","ci-product-ui-once.sh media-only\n")
+        self.assertEqual(active,expected)
+        self.assertEqual((ROOT/"ci-product-ui-once.sh").read_text().count("refs/heads/codex/meetkit-v3-fallback-qualification"),1)
     def test_playback_diagnostics_survive_both_filters(self):
         patterns=[]
         for file in ("run-in-namespace.sh","ci-product-ui-once.sh"):
