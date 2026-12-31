@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
 repo=$PWD;lane="$repo/experiments/fixture-product-workflow";shared="$repo/experiments/product-ui-smoke";prior="$repo/experiments/product-transcription-smoke"
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-fixture-product-workflow-once && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo FIXTURE_WORKFLOW:HOLD_CONTEXT;exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-fixture-product-workflow-diagnostics && "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || { echo FIXTURE_WORKFLOW:HOLD_CONTEXT;exit 1; }
 [[ "${MEETKIT_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo FIXTURE_WORKFLOW:HOLD_REVISION;exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
@@ -46,7 +46,19 @@ unzip -q "$base/image.zip" -d "$ANDROID_HOME/system-images/android-35/default"
 mkdir "$base/lab";cp -a "$lane/." "$base/lab/";cp -a "$prior/assets" "$base/lab/assets"
 cp "$prior/"{acquire.py,prepare-x86-assets.py,model-manifest.json} "$base/lab/"
 mkdir "$base/lab/tools";cp "$base/tools/"{platform.zip,buildtools.zip,ecj.jar} "$base/lab/tools/"
-(cd "$base/lab"; python acquire.py && python prepare-x86-assets.py --fresh-assets-dir "$base/lab-assets" --fetch-pinned-public-model && bash build-x86.sh "$repo" "$base/build") 2>&1 | python "$shared/bounded_log.py" "$base/build.log" 1048576 || { echo FIXTURE_WORKFLOW:HOLD_BUILD;exit 1; }
+# Preserve only finite stage markers even if private build output is discarded.
+set +e
+(cd "$base/lab"
+  python acquire.py || { echo FIXTURE_BUILD:HOLD_TOOL_ACQUIRE;exit 1; }
+  echo FIXTURE_BUILD:TOOL_ACQUIRE:PASS
+  python prepare-x86-assets.py --fresh-assets-dir "$base/lab-assets" --fetch-pinned-public-model || { echo FIXTURE_BUILD:HOLD_MODEL_STAGE;exit 1; }
+  echo FIXTURE_BUILD:MODEL_STAGE:PASS
+  bash build-x86.sh "$repo" "$base/lab-assets" "$base/build"
+) 2>&1 | python "$shared/bounded_log.py" "$base/build.log" 1048576
+build_status=("${PIPESTATUS[@]}");set -e
+grep -E '^FIXTURE_BUILD:((TOOL_ACQUIRE|MODEL_STAGE|ASSETS|TOOLS|EXTRACT|SOURCE_PINS|JAVA_COMPILE|RESOURCE_LINK|DEX|DEX_PACKAGE|ALIGN|SIGN|VERIFY|PERMISSIONS):PASS|HOLD_(SETUP|TOOL_ACQUIRE|MODEL_STAGE|ASSETS|TOOLS|EXTRACT|SOURCE_PINS|JAVA_COMPILE|RESOURCE_LINK|DEX|DEX_PACKAGE|ALIGN|SIGN|VERIFY|PERMISSIONS))$' "$base/build.log" | tail -16 || true
+[[ "${build_status[*]}" == "0 0" ]] || { echo FIXTURE_WORKFLOW:HOLD_BUILD;exit 1; }
+
 apk="$base/build/lab-debug.apk";bt="$base/build/buildtools/android-15"
 [[ "$("$bt/aapt" dump permissions "$apk")" == 'package: com.inpersonmeetkit.fixtureproductjourneylab' ]] || { echo FIXTURE_WORKFLOW:HOLD_PERMISSION;exit 1; }
 "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml >"$base/manifest.txt"
