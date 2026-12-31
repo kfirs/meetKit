@@ -7,11 +7,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/java/com/inpe
 
 class VoiceModelRegistrySourceTest(unittest.TestCase):
     def test_no_registry_activation_or_new_authority(self):
-        allowed = {"VoiceModelRegistry.java", "VoiceModelCatalog.java", "VoiceModelReleaseApproval.java"}
+        allowed = {"VoiceModelRegistry.java", "VoiceModelCatalog.java", "VoiceModelReleaseApproval.java",
+                   "VoiceModelRegistryMetadata.java", "VoiceModelSqliteCore.java", "AndroidVoiceModelRegistryStore.java"}
         for source in ROOT.glob("*.java"):
             if source.name not in allowed:
                 text = source.read_text()
-                self.assertNotRegex(text, r"\bVoiceModel(?:Registry|Catalog|ReleaseApproval)\b", source.name)
+                self.assertNotRegex(text, r"\b(?:VoiceModel(?:Registry|Catalog|ReleaseApproval|RegistryMetadata|SqliteCore)|AndroidVoiceModelRegistryStore)\b", source.name)
         registry=(ROOT/"VoiceModelRegistry.java").read_text()
         for forbidden in ("Class.forName", "DexClassLoader", "System.load", "HttpURLConnection", "java.net.", "ProcessBuilder"):
             self.assertNotIn(forbidden, registry)
@@ -24,6 +25,24 @@ class VoiceModelRegistrySourceTest(unittest.TestCase):
                 self.assertIn(sha, catalog)
         self.assertEqual(2, catalog.count("Qualification.CANDIDATE"))
         self.assertNotIn("Qualification.QUALIFIED",catalog)
+
+    def test_private_store_remains_unregistered_and_fail_closed(self):
+        android=(ROOT/"AndroidVoiceModelRegistryStore.java").read_text()
+        core=(ROOT/"VoiceModelSqliteCore.java").read_text()
+        for required in ("getNoBackupFilesDir()", "Build.VERSION.SDK_INT>=29", "fresh==explicitlyCreateNew",
+                         "requireRollbackHeader", "setJournalMode(\"DELETE\").setSynchronousMode(\"FULL\")",
+                         "AndroidSelectedTranscriptDirectorySync.sync(dir)", "st.st_nlink==1",
+                         "st.st_dev==dev&&st.st_ino==ino", "setErrorHandler(ignored->{})"):
+            self.assertIn(required, android)
+        for forbidden in ("CREATE_IF_NECESSARY", "OPEN_CREATE", ".delete(", "deleteDatabase(", "getWritableDatabase"):
+            self.assertNotIn(forbidden, android)
+        self.assertIn("host.verifyInstalled",core)
+        self.assertIn("registry_store_owner_fence",core)
+        self.assertIn("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL",core)
+        self.assertNotIn("name NOT LIKE",core)
+        self.assertIn("INSERT INTO model_selection",core)
+        self.assertNotIn("UPDATE model_selection",core)
+        self.assertNotIn("DELETE FROM model_selection",core)
 
     def test_release_key_not_shipped(self):
         release=(ROOT/"VoiceModelReleaseApproval.java").read_text()

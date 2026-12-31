@@ -18,6 +18,7 @@ final class VoiceModelReleaseApproval {
             need(start>=0&&end>start&&end-start<=MAX_VALID_SECONDS&&proof!=null&&proof.length>=256&&proof.length<=512,"approval_bounds");
             issued=start;expires=end;signature=proof.clone();
         }
+        byte[] signatureBytes(){return signature.clone();}
         byte[] body(){return fields("voice-release-approval-v1",scopeSha,descriptorSha,keySha,issued,expires).getBytes(StandardCharsets.UTF_8);}
         String receipt()throws Exception{return digest(fields("voice-release-receipt-v1",new String(body(),StandardCharsets.UTF_8),hex(signature)));}
     }
