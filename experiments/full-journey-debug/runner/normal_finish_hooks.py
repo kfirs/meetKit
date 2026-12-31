@@ -87,9 +87,10 @@ class Hooks:
         self.terminal();return names
     def install_model(self):
         self.terminal()
-        self.ui.tap("Settings");self.ui.tap("Install Hebrew offline model (72.3 MB)")
-        self.ui.dialog("Install Hebrew offline model?","Install")
-        self.ui.wait("Hebrew offline model verified. Record a new meeting.")
+        self.ui.open_settings();self.stage("D1_MODEL_SETTINGS")
+        self.ui.open_install();self.stage("D1_MODEL_BUTTON")
+        self.ui.confirm_install();self.stage("D1_MODEL_CONSENT")
+        self.ui.wait_verified();self.stage("D1_MODEL_VERIFIED")
         self.install_before=self.read(INSTALL,36);installation(self.install_before)
         need("legacy-audio-proof-v1" not in self.inventory("no_backup"),"PREEXISTING_WITNESS")
         roots=self.inventory(".")
@@ -103,7 +104,7 @@ class Hooks:
                 raise Hold("OWNER_PREEXISTING")
             if "meetings" in entries:need(self.inventory("files/meetings")==[],"MEETING_PREEXISTING")
             self.owner_kind="legacy_preference"
-        self.ui.tap("Capture");self.terminal();self.stage("D1_MODEL_INSTALLATION")
+        self.ui.return_capture();self.stage("D1_MODEL_CAPTURE");self.terminal();self.stage("D1_MODEL_INSTALLATION")
     def native_audio_frames(self, item, sample_count):
         need(is_uuid(item.get("id")) and item["id"] not in self.frames
              and type(item.get("sha256")) is str and re.fullmatch("[0-9a-f]{64}",item["sha256"])

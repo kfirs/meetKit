@@ -810,10 +810,9 @@ def main():
     a=parser.parse_args();include_notes=a.scope=="full";animation=None
     from normal_finish_hooks import Hooks
     from normal_finish_oracle import Hold as D1Hold
-    from journeytest_native_adapter import AndroidUi
-    from journeytest_after_capture import Hold as UiHold
+    from d1_ui_actions import ModelUi,action_node,target_rect,body_rect,owned_body_target,scroll_rect,inside,READ_REASONS
     hooks=None
-    journey_markers=("D1_MODEL_INSTALLATION","D1_WRITER_PROVENANCE","D1_COLD_PROVENANCE","D1_FINAL_STOP")
+    journey_markers=("D1_MODEL_SETTINGS","D1_MODEL_BUTTON","D1_MODEL_CONSENT","D1_MODEL_VERIFIED","D1_MODEL_CAPTURE","D1_MODEL_INSTALLATION","D1_WRITER_PROVENANCE","D1_COLD_PROVENANCE","D1_FINAL_STOP")
     seen_journey=[]
     def mark_journey(name):
         require(len(seen_journey)<len(journey_markers) and name==journey_markers[len(seen_journey)],"JOURNEY_STAGE_ORDER")
@@ -830,6 +829,7 @@ def main():
             raise
     def sh(*args,timeout=8):return adb("shell",*args,timeout=timeout).decode("utf-8","strict")
     def dump(timeout=8):
+        sh("rm","-f","/data/local/tmp/meetkit-product-capture.xml",timeout=5)
         sh("uiautomator","dump","/data/local/tmp/meetkit-product-capture.xml",timeout=timeout)
         data=adb("exec-out","cat","/data/local/tmp/meetkit-product-capture.xml",timeout=min(timeout,5))
         require(0<len(data)<=2*1024*1024,"UI_DUMP_LIMIT")
@@ -867,36 +867,46 @@ def main():
         return state
     def status(tree,label):return len(exact_nodes(tree,label,cls="android.widget.TextView",first_line=True))==1
     def scroll(tree,top):
-        require(focus()==PACKAGE,"UI_FOCUS")
-        nodes=[n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("class")=="android.widget.ScrollView" and n.get("scrollable")=="true"]
-        if len(nodes)!=1:return False
-        b=rect(nodes[0]);require(b is not None and 0<=b[0]<b[2]<=SCREEN_W and 0<=b[1]<b[3]<=SCREEN_H and b[3]-b[1]>=240,"SCROLL_BOUNDS")
+        require(own_window(),"SCROLL_WINDOW")
+        safe=safe_rect();b=scroll_rect(tree,safe)
+        if b is None:return False
+        fresh=dump();require(own_window(),"SCROLL_WINDOW")
+        fs=safe_rect();require(fs==safe and scroll_rect(fresh,fs)==b,"SCROLL_CHANGED")
         x=(b[0]+b[2])//2;y1=b[1]+(b[3]-b[1])//4;y2=b[3]-(b[3]-b[1])//4
+        require(own_window(),"SCROLL_WINDOW")
         sh("input","swipe",str(x),str(y1 if top else y2),str(x),str(y2 if top else y1),"300",timeout=5)
         return True
     def tap(label,package=PACKAGE,editable=False,read_tree=None):
         require(package==PACKAGE and label in ACTIONS,"ACTION_SCOPE")
-        require(not editable or (package==PACKAGE and label in EDITABLE_FIELDS),"ACTION_SCOPE")
+        require(not editable or label in EDITABLE_FIELDS,"ACTION_SCOPE")
         reader=read_tree or dump
         if read_tree is not None:require(stage=="NOTE" and label in {"Save note","Mark important moment"} and not editable,"NOTE_READER_SCOPE")
-        def selector(tree):
-            try:return exact_editable_action(tree,label) if editable else exact_action(tree,label,package)
-            except Hold as exc:
-                if str(exc)=="AMBIGUOUS_CONTROL":raise Hold("AMBIGUOUS_CONTROL_"+CONTROL_REASON.get(label,"UNKNOWN")) from None
-                raise
-        for direction in (True,False):
-            for _ in range(5 if package==PACKAGE else 1):
-                tree=reader();require(focus()==package,"UI_FOCUS")
-                point=selector(tree)
-                if point:
-                    fresh=reader();require(focus()==package,"UI_FOCUS")
-                    latest=selector(fresh)
-                    if latest!=point:continue
-                    if read_tree is not None:require(note_own_window(sh("dumpsys","window",timeout=5)),"NOTE_ACTION_WINDOW")
-                    started=time.monotonic();sh("input","tap",str(point[0]),str(point[1]),timeout=5)
+        reason=CONTROL_REASON[label];body=label!="Meetings"
+        def snapshot():
+            require(own_window(),"WINDOW")
+            tree=reader();require(own_window(),"WINDOW")
+            safe=safe_rect()
+            return tree,safe
+        def selector(tree,safe):
+            viewport=body_rect(tree,safe) if body else safe
+            n=action_node(tree,label,editable=editable)
+            if body:n=owned_body_target(tree,n)
+            return target_rect(n,viewport,minimum=64 if editable else 96,allow_scroll=body)
+        try:
+            for attempt in range(12):
+                tree,safe=snapshot();b,direction=selector(tree,safe)
+                if b is not None:
+                    fresh,fs=snapshot();latest,ld=selector(fresh,fs)
+                    require(latest==b and ld is None and fs==safe,"TARGET_CHANGED")
+                    require(own_window(),"WINDOW")
+                    started=time.monotonic()
+                    sh("input","tap",str((b[0]+b[2])//2),str((b[1]+b[3])//2),timeout=5)
                     return started
-                if package!=PACKAGE or not scroll(tree,direction):break
-        raise Hold("CONTROL_MISSING_"+CONTROL_REASON.get(label,"UNKNOWN"))
+                require(direction!="blocked","TARGET_CLIPPED")
+                if not body or not scroll(tree,direction=="up" if direction is not None else attempt>=6):break
+            raise Hold("TARGET_NOT_VISIBLE")
+        except (Hold,D1Hold) as exc:
+            code=str(exc);raise Hold("CONTROL_"+reason+"_"+(code if re.fullmatch(r"[A-Z_]{1,36}",code) else "UNKNOWN")) from None
     def tap_permission_dialog(package,permission):
         prefix="PERMISSION_"+PERMISSION_DIALOGS[permission][0]+"_"
         require(perm()[permission] is False,prefix+"ALREADY_GRANTED")
@@ -906,6 +916,7 @@ def main():
         fresh=dump()
         require(permission_dialog_focus(sh("dumpsys","window",timeout=5),package),prefix+"WINDOW_SCOPE")
         require(permission_dialog_action(fresh,package,permission)==bounds,prefix+"BUTTON_UNSTABLE")
+        require(inside(bounds,safe_rect()) and permission_dialog_focus(sh("dumpsys","window",timeout=5),package),prefix+"BUTTON_SAFE_REGION")
         point=((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2)
         sh("input","tap",str(point[0]),str(point[1]),timeout=5)
         for _ in range(10):
@@ -914,14 +925,21 @@ def main():
         else:raise Hold(prefix+"RETURN")
         require(perm()[permission] is True,prefix+"NOT_GRANTED")
     def find(label,first_line=False,enabled=None):
-        for direction in (True,False):
-            for _ in range(6):
-                tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
-                nodes=exact_nodes(tree,label,first_line=first_line)
-                if len(nodes)==1 and (enabled is None or nodes[0].get("enabled")==enabled):return nodes[0]
-                require(len(nodes)<=1,"AMBIGUOUS_CONTROL")
-                if not scroll(tree,direction):break
-        raise Hold("UI_MISSING")
+        suffix=READ_REASONS.get(label,"UNKNOWN")
+        for attempt in range(12):
+            require(own_window(),"READ_WINDOW_"+suffix)
+            tree=dump();require(own_window(),"READ_WINDOW_"+suffix)
+            nodes=exact_nodes(tree,label,first_line=first_line)
+            require(len(nodes)<=1,"READ_AMBIGUOUS_"+suffix)
+            direction=None
+            if nodes:
+                n=owned_body_target(tree,nodes[0]);b=rect(n);safe=body_rect(tree,safe_rect())
+                require(b is not None,"READ_BOUNDS_"+suffix)
+                if inside(b,safe) and (enabled is None or n.get("enabled")==enabled):return n
+                if b[1]<=safe[1]+2:direction=True
+                elif b[3]>=safe[3]-2:direction=False
+            if not scroll(tree,direction if direction is not None else attempt>=6):break
+        raise Hold("UI_MISSING_"+suffix)
     def open_upload_options():
         n=find("Upload options");state=n.get("content-desc")
         require(state in {"Upload options, collapsed","Upload options, expanded"},"UPLOAD_OPTIONS_STATE")
@@ -1050,14 +1068,16 @@ def main():
             assert_op(True);notice(True)
             return
         tap(field,editable=True)
-        tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
+        tree=dump();require(own_window(),"TITLE_INPUT_WINDOW")
         verify_editable_focus(tree,field,None)
+        require(own_window(),"TITLE_INPUT_WINDOW")
         sh("input","text",content.replace(" ","%s"),timeout=5)
-        tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
+        tree=dump();require(own_window(),"TITLE_READBACK_WINDOW")
         verify_editable_focus(tree,field,content)
         ime=sh("dumpsys","input_method",timeout=5)
-        if re.search(r"(?m)^\s*mInputShown=true(?:\s|$)",ime):sh("input","keyevent","4",timeout=5)
-        require(focus()==PACKAGE,"UI_FOCUS")
+        if re.search(r"(?m)^\s*mInputShown=true(?:\s|$)",ime):
+            require(own_window(),"TITLE_IME_WINDOW");sh("input","keyevent","4",timeout=5)
+        require(own_window(),"TITLE_INPUT_RETURN")
     def selected_meeting():
         raw=sh("run-as",PACKAGE,"ls","-1","files/meetings").splitlines()
         require(len(raw)==1 and valid_id(raw[0]),"MEETING_SCOPE")
@@ -1149,7 +1169,7 @@ def main():
     try:
         print("PRODUCT_CAPTURE_SCOPE:"+("FULL_NOTE_AND_CORE" if include_notes else "CORE_ONLY_NOTE_NOT_EXERCISED"),flush=True)
         emit(stage,"BEGIN")
-        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-d1-normal-finish-mapping" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1","RUNNER_SCOPE")
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-d1-normal-finish-ui" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
         verify_virtual_audio_environment(os.environ)
         require(re.fullmatch(r"emulator-[0-9]+",a.serial) is not None and re.fullmatch(r"[A-Za-z0-9_-]+",a.avd) is not None,"EMULATOR_SCOPE")
@@ -1195,8 +1215,8 @@ def main():
                     and no_service(sh("dumpsys","activity","services",PACKAGE,timeout=5)),"PRESTART_NOT_DENIED")
             notice(False)
             return True
-        ui=AndroidUi(boundary=assert_offline,adb=adb,sh=sh,dump=dump,focus=focus,scroll=scroll,
-                     cold_reopen=lambda *_:None,original_audio=lambda:None,meeting_title=TITLE)
+        ui=ModelUi(boundary=assert_offline,own_window=own_window,read_tree=dump,safe_rect=safe_rect,
+                   touch=lambda x,y:sh("input","tap",str(x),str(y),timeout=5),scroll=scroll)
         hooks=Hooks(host_boundary=exact_host,assert_offline=assert_offline,assert_op=assert_op,
                     assert_prestart=prestart,notice=notice,adb=adb,sh=sh,ui=ui,stage=mark_journey)
         hooks.install_model()
@@ -1318,7 +1338,7 @@ def main():
                 for _ in range(6):
                     tree=dump();require(focus()==PACKAGE,"UI_FOCUS")
                     for n in tree.iter("node"):
-                        if n.get("package")!=PACKAGE:continue
+                        if n.get("package")!=PACKAGE or n.get("visible-to-user")=="false":continue
                         text=n.get("text","");desc=n.get("content-desc","")
                         lines=text.splitlines()
                         if lines and lines[0].startswith("Saved local audio · "):seen_audio.add(lines[0])
@@ -1340,7 +1360,7 @@ def main():
         if animation is not None:
             for name,digest in animation.finish():print("PRODUCT_CAPTURE_ANIMATION_IMAGE:"+name+":"+digest,flush=True)
         stage_begin("COMPLETE");journey_complete=True;return 0
-    except (D1Hold,UiHold) as exc:
+    except D1Hold as exc:
         code=str(exc)
         print("JOURNEYTEST_STAGE:HOLD",flush=True)
         command_diagnostics(False);emit(stage,"HOLD")

@@ -1,18 +1,18 @@
 # INERT TEMPLATE: keep outside .github/workflows until exact independent review.
 # Replace only the approved parent and proven diagnostic run values in a separate one-shot commit.
-name: One-shot MeetMeKit isolated normal Finish proof D1 mapping receipt
+name: One-shot MeetMeKit isolated normal Finish proof D1 UI navigation
 on:
   push:
-    branches: [codex/meetkit-d1-normal-finish-mapping]
-    paths: ['.github/workflows/meetmekit-d1-normal-finish-mapping-once.yml']
+    branches: [codex/meetkit-d1-normal-finish-ui]
+    paths: ['.github/workflows/meetmekit-d1-normal-finish-ui-once.yml']
 permissions:
   contents: read
 concurrency:
-  group: meetmekit-d1-normal-finish-mapping-one-shot
+  group: meetmekit-d1-normal-finish-ui-one-shot
   cancel-in-progress: false
 jobs:
   isolated-synthetic-journey:
-    if: github.run_attempt == 1 && github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-d1-normal-finish-mapping' && github.event.before == 'REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT'
+    if: github.run_attempt == 1 && github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-d1-normal-finish-ui' && github.event.before == 'REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT'
     env:
       MEETKIT_CAPTURE_APPROVED_PARENT: REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT
       MEETKIT_CAPTURE_LAB_RUN_ID: REPLACE_WITH_APPROVED_PASS_RUN_ID

@@ -192,7 +192,7 @@ decoder_setup_host /unused
             self.assertEqual((len(parent),len(run),len(lab)),(1,1,1))
             expected=t.replace("REPLACE_WITH_APPROVED_EXACT_40_HEX_PARENT",parent[0]).replace("REPLACE_WITH_APPROVED_PASS_RUN_ID",run[0]).replace("REPLACE_WITH_APPROVED_LAB_EXACT_40_HEX",lab[0])
             self.assertEqual(actual,expected)
-        exact="refs/heads/codex/meetkit-d1-normal-finish-mapping"
+        exact="refs/heads/codex/meetkit-d1-normal-finish-ui"
         self.assertEqual(outer.count(exact),2)
         self.assertEqual((ROOT/"runner/product_capture_smoke.py").read_text().count(exact),1)
         self.assertIn('capture_scope=core',outer);self.assertIn('animation_proof=0',outer)

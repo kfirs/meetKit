@@ -85,7 +85,9 @@ class ProductCaptureHostTests(unittest.TestCase):
   self.assertIn('tap(field,editable=True)',source)
   self.assertIn("verify_editable_focus(tree,field,None)",source)
   self.assertIn('verify_editable_focus(tree,field,content)',source)
-  self.assertIn('CONTROL_MISSING_"+CONTROL_REASON',source)
+  self.assertIn('reason=CONTROL_REASON[label]',source)
+  self.assertIn('"CONTROL_"+reason+"_"',source)
+  self.assertIn('raise Hold("TARGET_NOT_VISIBLE")',source)
  def test_focus_and_permission(self):
   self.assertEqual(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/com.inpersonmeetkit.app.MainActivity}"),PACKAGE)
   self.assertIsNone(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/com.inpersonmeetkit.app.MainActivity}\nmCurrentFocus=null"))

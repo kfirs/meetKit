@@ -6,7 +6,7 @@ repo=$1;base=$2;aapt=$3;apksigner=$4;python=$5;netns=$6;digest=$7;signer=$8;deco
 [[ "$animation_proof" == 0 ]] || exit 1
 animation_args=();if [[ "$animation_proof" == 1 ]];then animation_args=(--animation-folder "$base/animation-png");fi
 case "$capture_scope" in core) :;; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_SCOPE";exit 1;;esac
-[[ "${GITHUB_REF:-}" == refs/heads/codex/meetkit-d1-normal-finish-mapping && "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || exit 1
+[[ "${GITHUB_REF:-}" == refs/heads/codex/meetkit-d1-normal-finish-ui && "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || exit 1
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] && ! compgen -G "/dev/video*" >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/full-journey-debug";shared="$repo/experiments/product-ui-smoke"
