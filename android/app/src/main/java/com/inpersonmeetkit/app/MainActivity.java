@@ -924,7 +924,7 @@ public class MainActivity extends Activity {
         },"Camera unavailable. Pause to resolve any pending photo.",
            ()->photoLaunchCurrent(meeting,generation,epoch,id,durable[0]),()->{});
     }
-    private static Uri photoUri(String meeting,String photo){return Uri.parse("content://com.inpersonmeetkit.app.photos/"+meeting+"/"+photo);}
+    private Uri photoUri(String meeting,String photo){return Uri.parse("content://"+getPackageName()+".photos/"+meeting+"/"+photo);}
     private void resolvePendingPhoto(){
         final String meeting=activeId,id=activePhotoId;if(!MeetingStore.validId(meeting)||!MeetingStore.validId(id))return;
         if(FoundationPolicy.pauseAvailable(meeting,CaptureService.microphoneMeeting)||!"paused".equals(activeState)){toast("Pause microphone before resolving the pending photo.");return;}

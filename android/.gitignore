@@ -1,6 +1,10 @@
-.gradle/
 build/
 app/build/
+.gradle/
+.offline-hebrew-stage/
 local.properties
+keystore.properties
 *.jks
 *.keystore
+*.apk
+*.aab
