@@ -1,0 +1,30 @@
+# INERT TEMPLATE: keep outside .github/workflows until exact independent review.
+# Replace only the approved parent and proven diagnostic run values in a separate one-shot commit.
+name: One-shot MeetMeKit isolated normal Finish proof D1
+on:
+  push:
+    branches: [codex/meetkit-d1-normal-finish-inert]
+    paths: ['.github/workflows/meetmekit-d1-normal-finish-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-d1-normal-finish-one-shot
+  cancel-in-progress: false
+jobs:
+  isolated-synthetic-journey:
+    if: github.run_attempt == 1 && github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-d1-normal-finish-inert' && github.event.before == '642ac1091f7c6615d485c2412b3c1d158f03a6cd'
+    env:
+      MEETKIT_CAPTURE_APPROVED_PARENT: 642ac1091f7c6615d485c2412b3c1d158f03a6cd
+      MEETKIT_CAPTURE_LAB_RUN_ID: 52658287044
+      MEETKIT_CAPTURE_LAB_SHA: 72bc5a174797b0655815700911e99d02b62babe9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Stock virtual silence and normal Finish witness
+        shell: bash
+        run: bash experiments/full-journey-debug/ci-product-capture-once.sh
