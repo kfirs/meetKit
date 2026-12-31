@@ -19,6 +19,7 @@ public class CaptureService extends Service {
     static volatile String commandGeneration="", notificationMeeting="";
     private static final Object CONTROL_LOCK=new Object();
     private static final LegacyProcessFence<LegacyRecorder> PROCESS=new LegacyProcessFence<>();
+    static boolean processingQuiescent(){synchronized(CONTROL_LOCK){return !running&&!busy&&!launchPending&&!inputUnconfirmed&&microphoneMeeting.isEmpty()&&notificationMeeting.isEmpty()&&PROCESS.current()==null&&!PROCESS.poisoned()&&stagedGesture==null;}}
     private static LegacyStartGesture stagedGesture;
     private static volatile CaptureService instance;
     private boolean recoveryOnly;
@@ -43,6 +44,8 @@ public class CaptureService extends Service {
         if(current==recorder&&current.meeting.equals(microphoneMeeting))main.postDelayed(this,500);
     }};
     private String meeting,segment,when;private volatile LegacyRecorder recorder;private File file;
+    // Optional writer state is worker-confined, never reconstructed from disk.
+    private LegacyAudioCompletionWriter.Session audioCompletion;private String audioSealInode;
     @Override public void onCreate(){
         super.onCreate();synchronized(CONTROL_LOCK){
             instance=this;running=true;busy=true;
@@ -162,7 +165,9 @@ public class CaptureService extends Service {
                     if(recorder!=null)notice(inputUnconfirmed?"Microphone status unconfirmed — pause now":"Recording meeting");else if(meeting==null){recordFailure(Code.OWNER_OR_JOURNAL_UNAVAILABLE);interrupt(id);}return;
                 }
                 if(resuming&&m.has("open_photo")){setFailure("Resolve the pending photo before resuming.");notice("Paused — microphone stopped");return;}
-                meeting=id;failedId=id;setFailure("");begin(gesture);
+                meeting=id;failedId=id;setFailure("");
+                if(!resuming)audioCompletion=LegacyAudioSealPlatform.begin(this,id);
+                begin(gesture);
                 if(shuttingDown)throw new Hold(Code.SERVICE_STOPPED);
                 if(resuming)MeetingStore.addText(this,id,"break","Resume");
                 MeetingStore.state(this,id,"recording");notice("Recording meeting");
@@ -178,10 +183,19 @@ public class CaptureService extends Service {
                 }
                 end("Microphone stopped; saving meeting");
                 if(shuttingDown)throw new Hold(Code.SERVICE_STOPPED);
+                // Optional proof preparation: physical microphone release has
+                // already happened. Extra bounded file reads never run on UI.
+                LegacyAudioCompletionWriter.Prepared audioSeal=null;
+                LegacyAudioCompletionWriter.FinishGuard sealGuard=null;
+                if(audioCompletion!=null&&audioCompletion.available()){
+                    sealGuard=LegacyAudioSealPlatform.finishGuard(this,id,()->audioSealStopped(id));
+                    try{audioSeal=audioCompletion.prepare(MeetingStore.load(this,id),MeetingStore.active(this),sealGuard.installation(),sealGuard.released(),sealGuard::current);}catch(Exception unavailable){audioCompletion.invalidate();}
+                }
+                if(shuttingDown)throw new Hold(Code.SERVICE_STOPPED);
                 // Arm a persistent job before publishing the pending sealed manifest.
                 // A job that starts early must wait while this service is finishing.
                 boolean auto=MeetingStore.load(this,id).optBoolean("automatic_upload");boolean armed=!auto||UploadJob.scheduleMeeting(this,id);
-                MeetingStore.finish(this,id);meeting=null;synchronized(CONTROL_LOCK){if(instance==this&&notificationMeeting.equals(id)){notificationMeeting="";commandGeneration="";}}
+                MeetingStore.finish(this,id,audioSeal,sealGuard);audioCompletion=null;meeting=null;synchronized(CONTROL_LOCK){if(instance==this&&notificationMeeting.equals(id)){notificationMeeting="";commandGeneration="";}}
                 if(!armed)setFailure("Meeting saved. Upload scheduling failed; use Retry approved deliveries.");
                 retireService();
             }
@@ -207,6 +221,8 @@ public class CaptureService extends Service {
             MeetingStore.openSegment(this,meeting,segment,when); // durable before recorder opens output
             if(!file.createNewFile())throw new java.io.IOException("Fresh segment unavailable");
         }catch(Exception unavailable){throw new Hold(Code.SEGMENT_OPEN_FAILED);}
+        audioSealInode=null;
+        if(audioCompletion!=null&&audioCompletion.available())try{audioSealInode=LegacyAudioSealPlatform.captureInode(this,meeting,segment,file);}catch(Exception unavailable){audioCompletion.invalidate();}
         LegacyRecorder current=new LegacyRecorder(this,meeting,segment,g->{
             synchronized(CONTROL_LOCK){if(instance!=this||!PROCESS.ownedBy(g,this)||recorder!=g||!commandGeneration.equals(g.generation))return;recordFailure(g.failureCode());inputUnconfirmed=true;g.requestStop();failure="Recorder input interrupted. Local evidence will be retained for review.";}
             safety.post(()->{if(recorder==g)stopPhysical(g);});
@@ -237,12 +253,29 @@ public class CaptureService extends Service {
         stopPhysical(current);
         if(!current.drainedClean())throw new Hold(current.failureCode()==Code.NONE?Code.STOP_OR_INPUT_DRAIN_FAILED:current.failureCode());
         notice(stoppedNotice);
-        try{if(file==null||file.length()<=0)throw new java.io.IOException("Missing segment");LegacyAacValidator.validate(file);}catch(Exception invalid){throw new Hold(Code.AAC_VALIDATION_FAILED);}
-        try{JSONObject item=MeetingStore.media(segment,"audio",file,when);MeetingStore.closeSegment(this,meeting,item);}catch(Exception invalid){throw new Hold(Code.SEGMENT_COMMIT_FAILED);}file=null;synchronized(CONTROL_LOCK){if(recorder==current){PROCESS.retire(current,this,true);recorder=null;}}
+        LegacyAacValidator.Validation validation=null;
+        try{
+            if(file==null||file.length()<=0)throw new java.io.IOException("Missing segment");
+            if(audioCompletion!=null&&audioCompletion.available()){
+                File proofTarget=null;try{proofTarget=LegacyAudioSealPlatform.target(this,meeting,segment);}catch(Exception unavailable){}
+                validation=LegacyAacValidator.observed(file,proofTarget);
+            }else LegacyAacValidator.validate(file);
+        }catch(Exception invalid){throw new Hold(Code.AAC_VALIDATION_FAILED);}
+        try{
+            JSONObject item=MeetingStore.media(segment,"audio",file,when);
+            if(validation!=null&&validation.originalDigest!=null&&!validation.originalDigest.equals(item.getString("sha256")))throw new java.io.IOException("Audio changed after verification");
+            MeetingStore.closeSegment(this,meeting,item);
+            if(audioCompletion!=null&&audioCompletion.available()){
+                LegacyAudioCompletionWriter.Closed proof=null;
+                try{if(validation!=null)proof=LegacyAudioSealPlatform.close(this,meeting,segment,current,audioSealInode,validation.decoded);}catch(Exception unavailable){}
+                audioCompletion.committed(proof,item);
+            }
+        }catch(Exception invalid){throw new Hold(Code.SEGMENT_COMMIT_FAILED);}file=null;audioSealInode=null;synchronized(CONTROL_LOCK){if(recorder==current){if(!PROCESS.retire(current,this,true)&&audioCompletion!=null)audioCompletion.invalidate();recorder=null;}}
     }
+    private boolean audioSealStopped(String id){synchronized(CONTROL_LOCK){return instance==this&&!shuttingDown&&!recoveryOnly&&id.equals(meeting)&&recorder==null&&PROCESS.current()==null&&!inputUnconfirmed&&microphoneMeeting.isEmpty()&&id.equals(notificationMeeting);}}
     private boolean release(){LegacyRecorder current=recorder;if(current==null)return true;stopPhysical(current);if(!current.released()){PROCESS.poison(current,this);return false;}synchronized(CONTROL_LOCK){if(recorder==current){PROCESS.retire(current,this,true);recorder=null;}}return true;}
     private void interrupt(String id){
-        setFailure("Capture interrupted. Review the retained local files; no automatic upload.");
+        audioCompletion=null;audioSealInode=null;setFailure("Capture interrupted. Review the retained local files; no automatic upload.");
         boolean released=false;try{released=release();}catch(RuntimeException ignored){}if(!released)recordFailure(Code.RELEASE_UNCONFIRMED);try{if(MeetingStore.validId(id))MeetingStore.interrupt(this,id);}catch(Exception ignored){recordFailure(Code.OWNER_OR_JOURNAL_UNAVAILABLE);}recordFailure(Code.UNKNOWN);
         synchronized(CONTROL_LOCK){if(instance!=this)return;launchPending=false;busy=false;
             if(released){if(notificationMeeting.equals(id)){notificationMeeting="";commandGeneration="";}}
