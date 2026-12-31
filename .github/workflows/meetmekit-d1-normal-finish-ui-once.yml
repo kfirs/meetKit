@@ -1,0 +1,28 @@
+name: One-shot MeetMeKit isolated normal Finish proof D1 UI navigation
+on:
+  push:
+    branches: [codex/meetkit-d1-normal-finish-ui]
+    paths: ['.github/workflows/meetmekit-d1-normal-finish-ui-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-d1-normal-finish-ui-one-shot
+  cancel-in-progress: false
+jobs:
+  isolated-synthetic-journey:
+    if: github.run_attempt == 1 && github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-d1-normal-finish-ui' && github.event.before == '922c1aea2fb2d441d3be6c2853f036d92a5f86cd'
+    env:
+      MEETKIT_CAPTURE_APPROVED_PARENT: 922c1aea2fb2d441d3be6c2853f036d92a5f86cd
+      MEETKIT_CAPTURE_LAB_RUN_ID: 52658287044
+      MEETKIT_CAPTURE_LAB_SHA: 72bc5a174797b0655815700911e99d02b62babe9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Stock virtual silence and normal Finish witness
+        shell: bash
+        run: bash experiments/full-journey-debug/ci-product-capture-once.sh
