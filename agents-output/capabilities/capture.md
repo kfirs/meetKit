@@ -12,6 +12,7 @@ MainActivity uses the existing private recorder, explicit visible consent, Andro
 - Never automatically start or resume capture from a remote action or process restart. Stop/release capture before sealing. No invented microphone state, transcript or agent review.
 - Keep unverified tail and uncertain mutable camera sources private; do not represent them as stable completed media. The existing explicit local-only recovery/export uses selected records.
 - Agent preferences are names/languages only, not verified authorization. Send to agent is disabled; no active models or backend route. Existing private HTTPS upload client needs owner-configured origin/credential and separate opt-in; no default or live qualification.
+- Private upload candidate guards job admission at 90, checks sealed size/hash and each chunk before transfer, and never creates a missing Keystore alias on a read. Server enforcement, queue draining and device validation remain open; see [upload reliability](../../docs/UPLOAD_RELIABILITY.md).
 - This baseline does not mount server routes, enable provider access, trigger hosted jobs or deliver a release APK. See [validation](../../docs/VALIDATION.md) for the exact prior emulator receipt/limitations.
 
 # Open these files
@@ -21,6 +22,9 @@ MainActivity uses the existing private recorder, explicit visible consent, Andro
 - `android/app/src/main/java/com/inpersonmeetkit/app/LegacyRecorder.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/PhotoProvider.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/UploadJob.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/UploadIntegrity.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/Secrets.java`
+- `android/tests/UploadIntegrityTest.java`
 - `android/app/src/main/java/com/inpersonmeetkit/app/ProductPreferences.java`
 - `android/tests/LegacyRecorderSafetyTest.java`
 - `android/tests/test_legacy_capture_safety_source.py`
