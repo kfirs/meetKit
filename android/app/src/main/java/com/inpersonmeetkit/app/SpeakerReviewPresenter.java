@@ -10,11 +10,11 @@ final class SpeakerReviewPresenter {
     static final int PAGE=20, MAX_EXAMPLE_CHARS=160;
     static final class Row {
         final SpeakerAliasModel.Key key;
-        final String anonymousLabel,displayLabel,sampleText;
+        final String anonymousLabel,displayLabel,sampleText,localAlias;final int sectionNumber,speakerNumber;
         final long startFrame,endFrame;
         final boolean canListen;
-        private Row(SpeakerAliasModel.Key k,String a,String d,String text,SpeakerAliasModel.SampleRange p){
-            key=k;anonymousLabel=a;displayLabel=d;sampleText=text;
+        private Row(SpeakerAliasModel.Key k,int section,String alias,String a,String d,String text,SpeakerAliasModel.SampleRange p){
+            key=k;sectionNumber=section;speakerNumber=k.speaker+1;localAlias=alias;anonymousLabel=a;displayLabel=d;sampleText=text;
             canListen=p!=null;startFrame=p==null?-1:p.lo;endFrame=p==null?-1:p.hi;
         }
     }
@@ -41,8 +41,8 @@ final class SpeakerReviewPresenter {
     }
     private String anonymous(SpeakerAliasModel.Key k){return "Section "+(section(k.segment)+1)+" · Speaker "+(k.speaker+1);}
     private String display(String exact,SpeakerAliasModel.Key k,SpeakerAlignmentPolicy.Check gate)throws Exception{
-        String name=aliases.localLabel(exact,k,gate),a=anonymous(k);
-        return name.equals(a)||name.equals("Speaker "+(k.speaker+1))?a:a+" · "+name;
+        String name=aliases.localAlias(exact,k,gate),a=anonymous(k);
+        return name==null?a:a+" · "+name;
     }
     private static String truncate(String text){
         if(text.length()<=MAX_EXAMPLE_CHARS)return text;
@@ -71,7 +71,8 @@ final class SpeakerReviewPresenter {
             gate.current();SpeakerAliasModel.Key k=keys.get(i);
             // Availability metadata only; explicit listen() is still required.
             SpeakerAliasModel.SampleRange p=aliases.availableSample(exact,k,gate);
-            rows.add(new Row(k,anonymous(k),display(exact,k,gate),example(k,p,gate),p));
+            String alias=aliases.localAlias(exact,k,gate),a=anonymous(k);
+            rows.add(new Row(k,section(k.segment)+1,alias,a,alias==null?a:a+" · "+alias,example(k,p,gate),p));
         }
         current(exact,gate);return Collections.unmodifiableList(rows);
     }

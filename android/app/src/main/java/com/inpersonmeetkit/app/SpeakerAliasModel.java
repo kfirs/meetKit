@@ -84,6 +84,11 @@ final class SpeakerAliasModel {
         }
         if(!visible)throw new IllegalArgumentException("speaker_name");gate.current();aliases.put(speaker,name);
     }
+    /** Exact user-entered alias only; presentation strings are not identity tokens. */
+    synchronized String localAlias(String exact,Key speaker,SpeakerAlignmentPolicy.Check gate)throws Exception{
+        current(exact,gate);if(!issued(speaker))throw new IllegalArgumentException("speaker_selection");
+        String name=aliases.get(speaker);gate.current();return name;
+    }
     synchronized String localLabel(String exact,Key speaker,SpeakerAlignmentPolicy.Check gate)throws Exception{
         current(exact,gate);if(speaker==null)return "Unknown speaker";if(!issued(speaker))throw new IllegalArgumentException("speaker_selection");
         String name=aliases.get(speaker);if(name!=null)return name;

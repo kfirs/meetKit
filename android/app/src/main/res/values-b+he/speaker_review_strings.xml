@@ -1,0 +1,26 @@
+<resources>
+    <string name="speaker_review_heading">סקירת דוברים</string>
+    <string name="speaker_review_intro">זיהוי הדוברים משוער ונפרד לכל קטע הקלטה. הוספת שמות אינה חובה והשמות נשארים בסקירה זו.</string>
+    <string name="speaker_review_unavailable">סקירת דוברים אינה זמינה: אין ציר זמן מקומי מאומת של הדוברים.</string>
+    <string name="speaker_review_open">סקירת דוברים שמורים</string>
+    <string name="speaker_review_previous">דוברים קודמים</string>
+    <string name="speaker_review_next">דוברים הבאים</string>
+    <string name="speaker_review_optional_name">שם הדובר (לא חובה)</string>
+    <string name="speaker_review_name_description">שם מקומי לדובר (לא חובה)</string>
+    <string name="speaker_review_save_name">שמירת שם מקומי</string>
+    <string name="speaker_review_remove_name">הסרת שם מקומי</string>
+    <string name="speaker_review_listen_unavailable">האזנה לדוגמה (לא זמינה)</string>
+    <string name="speaker_review_listen_description">האזנה אינה זמינה: אין נגן קטעים מאומת</string>
+    <string name="speaker_review_ready">פתחו את סקירת הדוברים השמורה והמאומתת.</string>
+    <string name="speaker_review_checking">סקירת הדוברים השמורה נבדקת…</string>
+    <string name="speaker_review_no_more">אין עוד דוברים שזוהו באופן משוער.</string>
+    <string name="speaker_review_estimated_local">זיהוי דוברים משוער · סקירה מקומית בלבד</string>
+    <string name="speaker_review_status_summary">%1$s\nמקטעי מילים ללא זיהוי: %2$d · חפיפה: %3$d. לא משייכים שמות לדוברים לא מזוהים.</string>
+    <string name="speaker_review_anonymous">קטע %1$d · דובר %2$d</string>
+    <string name="speaker_review_named">%1$s · %2$s</string>
+    <string name="speaker_review_sample">דוגמה משוערת · %1$s–%2$s בקטע זה</string>
+    <string name="speaker_review_seconds">%1$s שנ׳</string>
+    <string name="speaker_review_no_words">אין מילים מתוזמנות תואמות.</string>
+    <string name="speaker_review_no_sample">אין דוגמה מהימנה של דובר יחיד.</string>
+    <string name="speaker_review_name_for">שם לבחירה עבור %1$s</string>
+</resources>

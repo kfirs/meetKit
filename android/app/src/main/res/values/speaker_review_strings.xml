@@ -1,0 +1,26 @@
+<resources>
+    <string name="speaker_review_heading">Review speakers</string>
+    <string name="speaker_review_intro">Estimated speakers are separate for each recording section. Names are optional and stay in this review.</string>
+    <string name="speaker_review_unavailable">Speaker review unavailable: no verified local speaker timeline.</string>
+    <string name="speaker_review_open">Review saved speakers</string>
+    <string name="speaker_review_previous">Previous speakers</string>
+    <string name="speaker_review_next">Next speakers</string>
+    <string name="speaker_review_optional_name">Optional speaker name</string>
+    <string name="speaker_review_name_description">Optional local speaker name</string>
+    <string name="speaker_review_save_name">Save local name</string>
+    <string name="speaker_review_remove_name">Remove local name</string>
+    <string name="speaker_review_listen_unavailable">Listen to sample (unavailable)</string>
+    <string name="speaker_review_listen_description">Listen unavailable: no verified clip player</string>
+    <string name="speaker_review_ready">Open the verified saved speaker review.</string>
+    <string name="speaker_review_checking">Checking saved speaker review…</string>
+    <string name="speaker_review_no_more">No more estimated speakers.</string>
+    <string name="speaker_review_estimated_local">Estimated speakers · local review only</string>
+    <string name="speaker_review_status_summary">%1$s\nUnknown word supports: %2$d · overlap: %3$d. Unknowns are never assigned a name.</string>
+    <string name="speaker_review_anonymous">Section %1$d · Speaker %2$d</string>
+    <string name="speaker_review_named">%1$s · %2$s</string>
+    <string name="speaker_review_sample">Estimated sample · %1$s–%2$s in this section</string>
+    <string name="speaker_review_seconds">%1$s s</string>
+    <string name="speaker_review_no_words">No matching timed words available.</string>
+    <string name="speaker_review_no_sample">No reliable exclusive sample available.</string>
+    <string name="speaker_review_name_for">Optional name for %1$s</string>
+</resources>
