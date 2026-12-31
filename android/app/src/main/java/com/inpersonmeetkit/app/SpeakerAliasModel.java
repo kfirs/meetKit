@@ -60,6 +60,15 @@ final class SpeakerAliasModel {
         Preview p=known.get(speaker);if(p==null||!p.key.equals(speaker)||!timeline.identity.equals(p.timelineIdentity))throw new IllegalArgumentException("speaker_selection");
         gate.current();return p;
     }
+    /** Display-only bounds, deliberately not a replayable Preview capability. */
+    static final class SampleRange {
+        final long lo,hi;
+        private SampleRange(long lo,long hi){this.lo=lo;this.hi=hi;}
+    }
+    synchronized SampleRange availableSample(String exact,Key speaker,SpeakerAlignmentPolicy.Check gate)throws Exception{
+        current(exact,gate);if(!issued(speaker))throw new IllegalArgumentException("speaker_selection");
+        Preview p=known.get(speaker);gate.current();return p==null?null:new SampleRange(p.lo,p.hi);
+    }
     /** Future playback caller must re-check this and exact original media authority at use time. */
     synchronized boolean previewCurrent(String exact,Preview p,SpeakerAlignmentPolicy.Check gate)throws Exception{
         current(exact,gate);return p!=null&&issued(p.key)&&timeline.identity.equals(p.timelineIdentity)&&known.get(p.key)==p;

@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/java/com/inpe
 class VoiceModelRegistrySourceTest(unittest.TestCase):
     def test_no_registry_activation_or_new_authority(self):
         allowed = {"VoiceModelRegistry.java", "VoiceModelCatalog.java", "VoiceModelReleaseApproval.java",
-                   "VoiceModelRegistryMetadata.java", "VoiceModelSqliteCore.java", "AndroidVoiceModelRegistryStore.java", "ParakeetModelCandidate.java", "SpeakerDiarizationCandidate.java"}
+                   "VoiceModelRegistryMetadata.java", "VoiceModelSqliteCore.java", "AndroidVoiceModelRegistryStore.java", "ParakeetModelCandidate.java", "SpeakerDiarizationCandidate.java", "VoiceModelQualityEvidence.java"}
         for source in ROOT.glob("*.java"):
             if source.name not in allowed:
                 text = source.read_text()
@@ -33,6 +33,14 @@ class VoiceModelRegistrySourceTest(unittest.TestCase):
         self.assertNotRegex(candidate,r"\b(?:VoiceModelSqliteCore|VoiceModelRegistryMetadata|AndroidVoiceModelRegistryStore)\b")
         for source in ROOT.glob("*.java"):
             if source.name!="SpeakerDiarizationCandidate.java":self.assertNotIn("SpeakerDiarizationCandidate",source.read_text(),source.name)
+        quality=(ROOT/"VoiceModelQualityEvidence.java").read_text()
+        self.assertIn("quality_descriptor_identity",quality)
+        self.assertNotIn("Qualification.QUALIFIED",quality)
+        for forbidden in ("new VoiceModelRegistry(", "VoiceModelCatalog", "VoiceModelReleaseApproval", "EngineAdapter", "AssetStore", "Installer", "withSelected", ".install("):
+            self.assertNotIn(forbidden,quality)
+        for source in ROOT.glob("*.java"):
+            if source.name!="VoiceModelQualityEvidence.java":
+                self.assertNotIn("VoiceModelQualityEvidence",source.read_text(),source.name)
         registry=(ROOT/"VoiceModelRegistry.java").read_text()
         for forbidden in ("Class.forName", "DexClassLoader", "System.load", "HttpURLConnection", "java.net.", "ProcessBuilder"):
             self.assertNotIn(forbidden, registry)

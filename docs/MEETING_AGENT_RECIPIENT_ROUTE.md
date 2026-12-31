@@ -1,0 +1,22 @@
+# Local selected meeting recipient routing (inert follow-up)
+
+Exact base PR #44 0441b07cfead76b36da99bfa045511f1ddcd85fb. This source stage adds a metadata-only policy for the previously unimplemented choice between an ordinary meeting's explicitly selected configured recipient and a verified initiating agent. It does not register a normal factory, create credentials or grant trust, send/record, mount an external endpoint, or enable agent launch/wake.
+
+## Host composition
+
+A qualified host must independently identify the immutable original meeting and selected transcript seal/version, current verified owner, exact configured recipient principal/config/enrollment and current local pairing journal revision. Ordinary meetings have explicit ordinary origin; an initiated meeting has separate host-verified launch correlation to the same meeting and recipient. Unknown attribution is not ordinary. Do not trust title, Intent extras, arbitrary caller IDs or display labels. A stale/missing initiator, mismatch, or changed enrollment holds; never fall back to another recipient. Current implementation conservatively requires the pinned initiation pairing revision as well; later status-refresh continuity must be independently reviewed (do not silently treat a different revision as same authorization).
+
+The immutable preview takes metadata only. Current authority is host-injected and must verify exact source+recipient+pairing and initiation proof; it is not synthesized by the policy. Confirmation uses the exact displayed metadata and one deliberate tap, consumed at most once; lifecycle/selection/source/revocation or unavailable check retires it permanently. An exact current worker fence still needs to surround actual dispatch. The existing ProductHebrewShareSource, SelectedAgentDetailSession and AgentTranscriptHandoff continue to require current verified source, fresh local reopen and pairing permit, their actual independent one-use share consent, durable receipt and authenticated transport. This metadata helper cannot replace any of these checks. No production callsite added.
+
+A later qualified host may integrate the preview check into SelectedAgentDetailSession.Factory and use the pinned current pairing permit at its worker/fast/publication boundaries, only after actual authenticated private account/initiator provisioning and exact lifecycle testing. Do not save launch authority, raw text or consent in preferences/Bundle; no automatic dispatch. Real launch connector, actual remote identity, Android durable UI/result, and automatic wake remain held. The local fixture's owner receipt file is not a new production data store.
+
+## Actual independent/synthetic host fixture
+
+The test-only Java CLI models two separate synthetic paired recipients and fixed synthetic meeting selectors. The Python fixture exercises actual existing unmounted local ASGI/SQLite/MCP enrollment/typed manual retrieval/return (no listener/network). Two meetings choose the ordinary explicitly selected beta or exact verified synthetic initiating alpha; preview/no explicit tap and mismatched initiation create no request. Existing actual server independently requires active pairing, exact immutable selected envelope and private role auth. It binds manual inbox to the receipt, returns a typed synthetic summary to the exact same selection, writes exact receipt bytes to exclusive disposable owner fixture files, cold reopens local SQLite+receipt and verifies the returned result, then revokes and checks no further read. It does not represent actual independent agent reasoning or app UI. No raw media or real user data.
+
+New tests: 20 Java policy checks and 50 local integration assertions passed on JDK21 source/target8 and existing Python3.12 dependencies. Existing exact #44 backend module bytes unchanged. Jeopardized or absent authority cannot reenable a retired preview. No Android compile, emulator, actual provider, live wake or durable Android UI proof. Reproduce locally with existing JDK and Python project dev dependencies:
+```sh
+javac -source 8 -target 8 -d /tmp/meetkit-agent-route-classes android/app/src/main/java/com/inpersonmeetkit/app/MeetingAgentRecipientRoute.java android/tests/host/MeetingAgentRecipientRoute{Test,Fixture}.java
+java -cp /tmp/meetkit-agent-route-classes com.inpersonmeetkit.app.MeetingAgentRecipientRouteTest
+PYTHONPATH=. python tests/check_meeting_agent_route_local.py --classes /tmp/meetkit-agent-route-classes
+```
