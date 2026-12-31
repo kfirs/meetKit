@@ -24,3 +24,7 @@ MainActivity uses the existing private recorder, explicit visible consent, Andro
 - `android/app/src/main/java/com/inpersonmeetkit/app/ProductPreferences.java`
 - `android/tests/LegacyRecorderSafetyTest.java`
 - `android/tests/test_legacy_capture_safety_source.py`
+
+## Android platform/privacy candidate (Issue #15)
+
+The proposed detail-only Android 13+ Back callback dynamically registers while the selected meeting detail is resumed and visible, and retires on close, selection changes or lifecycle exit. Home navigation retains system Back and Android 8–12 retain the existing legacy override. The manifest excludes app data from both legacy backup and Android 12+ cloud/device transfer using explicit domain rules; the existing allowBackup=false remains. Text editors request no personalized keyboard learning; sensitive credential fields also exclude autofill, and all remain non-saved. These are source/host-qualified only, not actual Samsung D2D, keyboard compliance or predictive-gesture runtime claims. See [platform privacy qualification](../../docs/PLATFORM_PRIVACY_PATCH.md).
