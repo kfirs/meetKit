@@ -13,7 +13,7 @@ class Scope(unittest.TestCase):
   self.assertFalse((SRC/'DebugJourneyAgentBinding.java').exists())
   self.assertFalse((SRC/'AndroidSelectedTranscriptExclusiveWrite.java').exists())
   m=(SRC/'MainActivity.java').read_text()
-  self.assertIn('content://com.inpersonmeetkit.app.photos/',m)
+  self.assertIn('content://"+getPackageName()+".photos/',m)
   self.assertIn('Button send=button("Send to agent",()->{});identify(send,"agent_unavailable");send.setEnabled(false);',m)
   self.assertNotIn('ConfiguredAgentTransport',m)
   self.assertNotIn('journeytest.photos',m)

@@ -20,8 +20,9 @@ if name=="aapt2":
     elif args[0]=="link":
         assert val("--version-code")==os.environ["TEST_CODE"]
         assert val("--version-name")==os.environ["TEST_NAME"]
-        assert 'package="com.inpersonmeetkit.app"' in Path(val("--manifest")).read_text()
-        assert val("--min-sdk-version")=="26" and val("--target-sdk-version")=="35"
+        assert 'package="com.meetmekit.app"' in Path(val("--manifest")).read_text()
+        assert val("--custom-package")=="com.inpersonmeetkit.app"
+        assert val("--min-sdk-version")=="26" and val("--target-sdk-version")=="36"
         r=Path(val("--java"))/"com/inpersonmeetkit/app/R.java";r.parent.mkdir(parents=True);r.write_text("class R {}")
         with zipfile.ZipFile(val("-o"),"w") as z:z.writestr("AndroidManifest.xml","fixture")
     else:raise AssertionError("unexpected aapt2 invocation")
@@ -51,7 +52,7 @@ class DirectBuild(unittest.TestCase):
         (res.parent/"AndroidManifest.xml").write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"/>\n')
         java=res.parent/"java";java.mkdir();(java/"Demo.java").write_text("class Demo {}")
         self.jdk=self.root/"jdk";self.sdk=self.root/"sdk";bt=self.sdk/"build-tools/35.0.0";bt.mkdir(parents=True);(self.jdk/"bin").mkdir(parents=True)
-        platform=self.sdk/"platforms/android-35";platform.mkdir(parents=True);(platform/"android.jar").write_bytes(b"fixture")
+        platform=self.sdk/"platforms/android-36";platform.mkdir(parents=True);(platform/"android.jar").write_bytes(b"fixture")
         for name in ("aapt2","d8","zipalign","apksigner"):
             self.fake(bt/name)
         for name in ("javac","keytool"):self.fake(self.jdk/"bin"/name)
@@ -124,7 +125,8 @@ class DirectBuild(unittest.TestCase):
         self.assertIn("versionCode appVersionCode",s);self.assertIn("versionName appVersionName",s)
         self.assertIn("metadata.javaRelease != '8'",s)
         self.assertIn("sourceCompatibility sourceLevel; targetCompatibility sourceLevel",s)
-        self.assertIn("applicationId 'com.inpersonmeetkit.app'",s)
-        self.assertIn("compileSdk 35",s);self.assertIn("minSdk 26",s);self.assertIn("targetSdk 35",s)
+        self.assertIn("namespace 'com.inpersonmeetkit.app'",s)
+        self.assertIn("applicationId 'com.meetmekit.app'",s)
+        self.assertIn("compileSdk 36",s);self.assertIn("minSdk 26",s);self.assertIn("targetSdk 36",s)
         self.assertNotIn("minifyEnabled",s)
 if __name__=="__main__":unittest.main()

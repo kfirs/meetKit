@@ -74,3 +74,19 @@ Compact explicitly consented Start, editable nonpersisted local title, default-o
 ## Disabled product-local original audio witness
 
 The source-only [original capture witness](../../docs/LOCAL_HEBREW_ORIGINAL_CAPTURE_WITNESS.md) preserves normal native authority and Finish. Default-null provider, bounded optional Begin worker, immutable exact writer-backed durable SQLite v2 witness, no retrospective seal, no active transcription/agent. Actual Android and owner/install/pack provisioning gates remain held.
+
+## Google Play packaging readiness (`com.meetmekit.app`, API 36)
+
+Packaging targets Android 16 (`compileSdk`/`targetSdk 36`, AGP `8.12.3`) with checksum-pinned Gradle `8.13` wrapper, shared `android/build-config.properties` metadata, permanent `applicationId` `com.meetmekit.app` (preserving Java `namespace` `com.inpersonmeetkit.app` and `aapt2 --custom-package com.inpersonmeetkit.app`), dynamic `${applicationId}` / `getPackageName()` provider authorities, API 26+ adaptive launcher icons, explicit `jniLibs.useLegacyPackaging = false` (plus `keepDebugSymbols` for pinned `.so` files), gating Android Lint, and strict CLI-only opt-ins via `gradle.startParameter.projectProperties` (`meetkitReleaseSign=true` for upload signing; `meetkitOfflineHebrewPack=true` for qualification offline-pack bundling). Default `:app:bundleRelease` remains an unsigned capture-only bundle (`:app:assembleDebug` is development-signed; `./build-debug.sh --unsigned` is unsigned). Reproducible staging (`android/tools/stage_offline_hebrew_pack.py`) enforces owned stage/cache boundaries, non-destructive transactional swap, bounded HTTPS-only approved-host redirects, and `#32`'s exact `android/tools/offline_hebrew_pack.py` pins (including the 1,020-byte `NOTICES.txt`); Gradle verifies all 18 files in-JVM via `android/offline-hebrew-pack.gradle` (forbidding `-PmeetkitPython`), consumes a read-only per-build snapshot, and re-checks packaged AAB bytes before signing. Because installed product trust currently refuses nonempty `splitSourceDirs`, local ARM64 pilot qualification uses the universal single APK while Play-style splits are checked separately for aggregate inventory and 16 KiB alignment. R8/shrinking remains held; `LocalFlowQualification` stays strictly `com.inpersonmeetkit.app.journeytest` (debuggable only); actual ARM64 hardware inference, API 36 runtime behavior, side-by-side install migration, and Play Console registration/signing remain pending. See [Google Play release guide](../../docs/GOOGLE_PLAY_RELEASE.md), [offline Hebrew product pilot](../../docs/OFFLINE_HEBREW_PRODUCT_PILOT.md), and [privacy policy](../../docs/PRIVACY_POLICY.md).
+
+- `android/build.gradle`
+- `android/app/build.gradle`
+- `android/offline-hebrew-pack.gradle`
+- `android/build-config.properties`
+- `android/build-debug.sh`
+- `android/gradle/wrapper/gradle-wrapper.properties`
+- `android/tools/offline_hebrew_pack.py`
+- `android/tools/stage_offline_hebrew_pack.py`
+- `android/tests/test_build_hygiene_source.py`
+- `android/tests/test_google_play_readiness_source.py`
+- `android/tests/test_offline_hebrew_pack_source.py`

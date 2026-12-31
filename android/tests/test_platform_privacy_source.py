@@ -12,7 +12,7 @@ class PlatformPrivacy(unittest.TestCase):
         self.assertEqual(app.get(ANDROID+'allowBackup'),'false')
         self.assertEqual(app.get(ANDROID+'fullBackupContent'),'@xml/backup_rules')
         self.assertEqual(app.get(ANDROID+'dataExtractionRules'),'@xml/data_extraction_rules')
-        main=[a for a in app.findall('activity') if a.get(ANDROID+'name')=='.MainActivity']
+        main=[a for a in app.findall('activity') if a.get(ANDROID+'name') in ('.MainActivity','com.inpersonmeetkit.app.MainActivity')]
         self.assertEqual(len(main),1);self.assertEqual(main[0].get(ANDROID+'enableOnBackInvokedCallback'),'true')
     def check_exclusions(self,node):
         self.assertEqual(len(node),len(DOMAINS));self.assertTrue(all(c.tag=='exclude' and c.attrib=={'domain':c.get('domain'),'path':'.'} for c in node))

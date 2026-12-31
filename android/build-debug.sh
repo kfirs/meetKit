@@ -23,21 +23,24 @@ read -r version_code version_name java_release <<< "$metadata"
 # A future debug overlay must not be silently omitted by this main-only path.
 [[ ! -d app/src/debug ]] || { echo 'Debug source overlay requires Gradle; direct build not equivalent' >&2; exit 2; }
 : "${JAVA_HOME:?Set JAVA_HOME to JDK 17}"
-: "${ANDROID_HOME:?Set ANDROID_HOME to Android SDK with API 35 and build-tools 35.0.0}"
+: "${ANDROID_HOME:?Set ANDROID_HOME to Android SDK with API 36 and build-tools 35.0.0}"
 export PATH="$JAVA_HOME/bin:$PATH"
-sdk="$ANDROID_HOME/platforms/android-35/android.jar"
+sdk="$ANDROID_HOME/platforms/android-36/android.jar"
 bt="$ANDROID_HOME/build-tools/35.0.0"
+app_id="com.meetmekit.app"
+app_namespace="com.inpersonmeetkit.app"
 out=build/manual
 mkdir -p "$out"
 work="$(mktemp -d "$out/work.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/classes" "$work/generated" "$work/dex"
 
-# Generate resource IDs before compiling. Both source roots belong to this
+# Generate resource IDs in the Java namespace before compiling while setting the
+# Play application ID on the linked manifest. Both source roots belong to this
 # invocation only; stale generated or dex classes cannot leak into the APK.
-sed 's/<manifest /<manifest package="com.inpersonmeetkit.app" /' app/src/main/AndroidManifest.xml > "$work/AndroidManifest.xml"
+sed -e "s/<manifest /<manifest package=\"${app_id}\" /" -e "s/\${applicationId}/${app_id}/g" app/src/main/AndroidManifest.xml > "$work/AndroidManifest.xml"
 "$bt/aapt2" compile --dir app/src/main/res -o "$work/resources.zip"
-"$bt/aapt2" link -I "$sdk" --manifest "$work/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code "$version_code" --version-name "$version_name" --java "$work/generated" -o "$work/base.apk" "$work/resources.zip"
+"$bt/aapt2" link -I "$sdk" --manifest "$work/AndroidManifest.xml" --custom-package "$app_namespace" --min-sdk-version 26 --target-sdk-version 36 --version-code "$version_code" --version-name "$version_name" --java "$work/generated" -o "$work/base.apk" "$work/resources.zip"
 # Check discovery pipelines explicitly under pipefail; mapfile process
 # substitution alone would hide a failing find/sort and allow partial input.
 find app/src/main/java "$work/generated" -name '*.java' -print0 | LC_ALL=C sort -z > "$work/sources.list"

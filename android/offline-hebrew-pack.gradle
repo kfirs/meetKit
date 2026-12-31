@@ -1,0 +1,774 @@
+import groovy.json.JsonOutput
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.nio.file.FileSystems
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.util.Arrays
+import java.util.zip.ZipFile
+
+// Pure-JVM fail-closed offline Hebrew pack verification, private per-build
+// read-only snapshot creation, canonical receipt rehashing, and strict #32-parity
+// canonical ZIP + ELF64 16 KiB AAB verification.
+// Zero external interpreter execution (no meetkitPython override possible).
+// Threat-model note: this defends against accidental/TOCTOU drift, symlinks,
+// alias attacks, and malformed archives inside normal builds; a malicious
+// same-UID process on the build host can tamper with any local workspace file
+// or JVM process, and final AAB asset/native checks cannot prove unchanged
+// jar/DEX code provenance without separate reproducible/signed attestation.
+
+final long ALIGN_16K = 16384L
+final long MAX_ARCHIVE_BYTES = 512L * 1024L * 1024L
+final int MAX_ZIP_ENTRIES = 8192
+final int MAX_CD_BYTES = 8 * 1024 * 1024
+final String STAGE_MARKER_NAME = '.meetmekit-offline-hebrew-stage-marker'
+final String STAGE_MARKER_TEXT = 'meetmekit-offline-hebrew-stage-v1\n'
+final Set<String> OWNED_TOP_ENTRIES = [
+    STAGE_MARKER_NAME, 'assets', 'jniLibs', 'libs', 'stage-receipt.json'
+] as Set
+final Set<String> SNAPSHOT_TOP_ENTRIES = [
+    STAGE_MARKER_NAME, 'assets', 'jniLibs', 'libs', 'verified-snapshot-receipt.json'
+] as Set
+final Set<String> EXPECTED_SUBDIRS = [
+    'assets', 'assets/models', 'assets/licenses',
+    'jniLibs', 'jniLibs/arm64-v8a',
+    'libs',
+] as Set
+final boolean IS_POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains('posix')
+
+final Map<String, Map> PINNED_ASSETS = [
+    'assets/models/encoder.int8.onnx': [size: 70478964L, sha256: '6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd'],
+    'assets/models/decoder.int8.onnx': [size: 1049105L, sha256: 'feb03e7c8aa761593a9284a6fa1e91259be3702de75f630062256c1a59c5a906'],
+    'assets/models/joiner.int8.onnx': [size: 771805L, sha256: '1d2c6d8e6dabc5eb52de52e95718e9bdfbffbfe7ead3808fb5ffd74e83bd9cae'],
+    'assets/models/tokens.txt': [size: 17086L, sha256: 'e4ebb5e72a6aeef47437a55fa2308ebbedb7c51c557de7a89bf965c23ea9af4a'],
+    'assets/licenses/CC-BY-4.0.txt': [size: 17023L, sha256: 'd557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744'],
+    'assets/licenses/icefall-Apache-2.0.txt': [size: 11358L, sha256: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'],
+    'assets/licenses/kotlin-Apache-2.0.txt': [size: 11358L, sha256: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'],
+    'assets/licenses/onnxruntime-MIT.txt': [size: 1073L, sha256: '2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c'],
+    'assets/licenses/onnxruntime-third-party.txt': [size: 325054L, sha256: '0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2'],
+    'assets/licenses/sherpa-Apache-2.0.txt': [size: 11358L, sha256: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'],
+    'assets/licenses/zipformer-model-card.md': [size: 5003L, sha256: '22682db4469f60a4da510fc6ee552696890f8dc8ef11c8b408df6f2813a8a9fa'],
+    'assets/NOTICES.txt': [size: 1020L, sha256: '4dfa4599e0505cb52f5a526f1f542adba2699b91e519ab2f9ab44886e5c784e3'],
+]
+
+final Map<String, Map> PINNED_NATIVE = [
+    'arm64-v8a/libonnxruntime.so': [size: 22249560L, sha256: '33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1', loads: 4],
+    'arm64-v8a/libsherpa-onnx-jni.so': [size: 6957408L, sha256: '1df70a2f964d0a5d0ecc91c68fb989c2d3e65a012da20d64e7118994dac49853', loads: 3],
+]
+
+final Map<String, Map> PINNED_LIBS = [
+    'sherpa-onnx-classes.jar': [size: 263418L, sha256: '9a265f3a7f9e3c28aaa2f7922f4725d33b4b0b7e72f565851b841e0333dfd4b3'],
+    'kotlin-stdlib-1.7.20.jar': [
+        size: 1537347L,
+        sha1: '726594ea9ba2beb2ee113647fefa9a10f9fabe52',
+        sha256: '7779ec96b9acbf92ca023858ac04543f9d2c3bdf1722425fff42f25ff3acfc9b',
+    ],
+    'kotlin-stdlib-jdk7-1.7.20.jar': [
+        size: 45709L,
+        sha1: '2a729aa8763306368e665e2b747abd1dfd29b9d5',
+        sha256: '524da3c1a2ad56fd52c4ae2272ef3de421de8d2047ab1c51fc306d351243f2f5',
+    ],
+    'kotlin-stdlib-jdk8-1.7.20.jar': [
+        size: 19805L,
+        sha1: '0eac6656981d9d7156e838467d2d8d79093b1570',
+        sha256: '1da0d306c995945e1f807240ef64b5cd2dd5ac58612afb1a8596143d10b7ded5',
+    ],
+]
+
+def need = { Boolean ok, String reason ->
+    if (!ok) {
+        throw new GradleException("OFFLINE_HEBREW_PACK_HELD: ${reason}")
+    }
+}
+
+def toHex = { byte[] bytes ->
+    def sb = new StringBuilder(bytes.length * 2)
+    for (byte b : bytes) {
+        sb.append(String.format('%02x', b & 0xff))
+    }
+    return sb.toString()
+}
+
+def canonicalize = null
+canonicalize = { Object val ->
+    if (val instanceof Map) {
+        def sorted = new TreeMap<String, Object>()
+        val.each { k, v ->
+            need(k instanceof String, 'non_string_receipt_key')
+            sorted.put((String) k, canonicalize(v))
+        }
+        return sorted
+    }
+    if (val instanceof List) {
+        return val.collect { canonicalize(it) }
+    }
+    if (val instanceof Number) {
+        return ((Number) val).longValue()
+    }
+    return val
+}
+
+def verifyNotLinkOrAlias = { Path p, String label ->
+    BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes, LinkOption.NOFOLLOW_LINKS)
+    need(!attrs.isSymbolicLink() && !attrs.isOther(), "link_or_reparse_forbidden:${label}:${p}")
+    Path abs = p.toAbsolutePath().normalize()
+    Path real = p.toRealPath()
+    need(abs.toString().equalsIgnoreCase(real.toString()) && abs == real, "alias_path_mismatch:${label}:${p}")
+    return attrs
+}
+
+def verifyNoSymlinkChain = { Path raw, String label ->
+    for (int i = 0; i < raw.getNameCount(); i++) {
+        String seg = raw.getName(i).toString()
+        need(seg != '..' && !seg.contains('\\'), "unsafe_path_segment:${label}:${seg}")
+    }
+    Path abs = raw.toAbsolutePath().normalize()
+    Path cur = abs.getRoot()
+    for (int i = 0; i < abs.getNameCount(); i++) {
+        cur = cur.resolve(abs.getName(i))
+        if (Files.exists(cur, LinkOption.NOFOLLOW_LINKS)) {
+            verifyNotLinkOrAlias(cur, label)
+        }
+    }
+    return abs
+}
+
+def checkSingleHardlink = { Path p, String label ->
+    if (IS_POSIX) {
+        def nlink = Files.getAttribute(p, 'unix:nlink', LinkOption.NOFOLLOW_LINKS)
+        need(nlink instanceof Number && ((Number) nlink).intValue() == 1, "hardlink_alias_forbidden:${label}:${p}")
+    }
+}
+
+def sealFileReadOnly = { Path p, String label ->
+    if (IS_POSIX) {
+        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString('r--------'))
+    } else {
+        need(p.toFile().setReadOnly(), "unable_to_seal_file:${label}")
+    }
+}
+
+def sealDirReadOnly = { Path p, String label ->
+    if (IS_POSIX) {
+        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString('r-x------'))
+    } else {
+        need(p.toFile().setWritable(false, false), "unable_to_seal_dir:${label}")
+    }
+}
+
+def createPrivateDir = { Path p, String label ->
+    if (IS_POSIX) {
+        Files.createDirectories(p, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString('rwx------')))
+        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString('rwx------'))
+    } else {
+        Files.createDirectories(p)
+        File f = p.toFile()
+        f.setReadable(false, false); f.setReadable(true, true)
+        f.setWritable(false, false); f.setWritable(true, true)
+    }
+    verifyNotLinkOrAlias(p, label)
+}
+
+def verifyElfArm64 = { byte[] data, String label ->
+    need(data != null && data.length >= 64, "elf_too_small:${label}")
+    need(data[0] == 0x7f && data[1] == (byte) 'E' && data[2] == (byte) 'L' && data[3] == (byte) 'F'
+            && data[4] == 2 && data[5] == 1, "elf_header_invalid:${label}")
+    def bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+    int eType = bb.getShort(16) & 0xffff
+    int eMachine = bb.getShort(18) & 0xffff
+    int eVersion = bb.getInt(20)
+    need(eType == 3 && eMachine == 183 && eVersion == 1, "elf_not_aarch64_dyn:${label}")
+    long phoff = bb.getLong(32)
+    int ehsize = bb.getShort(52) & 0xffff
+    int phentsize = bb.getShort(54) & 0xffff
+    int phnum = bb.getShort(56) & 0xffff
+    need(ehsize == 64 && phentsize == 56 && phnum > 0 && phnum <= 128
+            && phoff >= 64L && phoff + (long) phentsize * phnum <= data.length, "elf_phdr_bounds:${label}")
+    int loads = 0
+    for (int i = 0; i < phnum; i++) {
+        int off = (int) (phoff + (long) i * phentsize)
+        int pType = bb.getInt(off)
+        if (pType == 1) {
+            loads++
+            long pOffset = bb.getLong(off + 8)
+            long pVaddr = bb.getLong(off + 16)
+            long pFilesz = bb.getLong(off + 32)
+            long pMemsz = bb.getLong(off + 40)
+            long pAlign = bb.getLong(off + 48)
+            need(pAlign >= ALIGN_16K && (pAlign & (pAlign - 1L)) == 0L, "elf_align_lt_16k:${label}")
+            need(Long.remainderUnsigned(pOffset, pAlign) == Long.remainderUnsigned(pVaddr, pAlign), "elf_offset_vaddr_mismatch:${label}")
+            need(pOffset >= 0L && pFilesz >= 0L && pMemsz >= 0L
+                    && pFilesz <= pMemsz && pOffset + pFilesz <= data.length, "elf_segment_bounds:${label}")
+        }
+    }
+    need(loads > 0, "elf_no_pt_load:${label}")
+    return loads
+}
+
+def walkTreeStrict = { Path root, Set<String> allowedTopEntries, String label ->
+    BasicFileAttributes rootAttrs = verifyNotLinkOrAlias(root, label)
+    need(rootAttrs.isDirectory(), "dir_missing:${label}")
+
+    Set<String> topEntries = [] as Set
+    Files.list(root).withCloseable { s -> s.forEach { topEntries.add(it.getFileName().toString()) } }
+    need(topEntries.contains(STAGE_MARKER_NAME), "missing_owned_marker:${label}")
+    need(allowedTopEntries.containsAll(topEntries), "unexpected_top_entries:${label}:${topEntries - allowedTopEntries}")
+
+    Path marker = root.resolve(STAGE_MARKER_NAME)
+    BasicFileAttributes mAttrs = verifyNotLinkOrAlias(marker, "${label}:marker")
+    need(mAttrs.isRegularFile(), "invalid_marker:${label}")
+    checkSingleHardlink(marker, "${label}:marker")
+    need(new String(Files.readAllBytes(marker), StandardCharsets.UTF_8) == STAGE_MARKER_TEXT, "marker_mismatch:${label}")
+
+    Set<String> foundDirs = [] as Set
+    Map<String, Path> foundFiles = [:]
+    Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
+        private String strictRel(Path p) {
+            Path relPath = root.relativize(p)
+            List<String> parts = []
+            for (int i = 0; i < relPath.getNameCount(); i++) {
+                String seg = relPath.getName(i).toString()
+                need(seg.length() > 0 && seg != '.' && seg != '..', "invalid_segment:${label}:${seg}")
+                for (int c = 0; c < seg.length(); c++) {
+                    int ch = seg.charAt(c)
+                    need(ch >= 32 && ch < 127 && ch != (int) ':' && ch != (int) '\\' && ch != (int) '/', "alias_or_invalid_char:${label}:${seg}")
+                }
+                parts.add(seg)
+            }
+            return parts.join('/')
+        }
+
+        @Override
+        FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+            verifyNotLinkOrAlias(dir, label)
+            need(attrs.isDirectory(), "not_directory:${label}:${dir}")
+            if (dir != root) {
+                String rel = strictRel(dir)
+                need(!foundDirs.contains(rel), "duplicate_dir_alias:${label}:${rel}")
+                foundDirs.add(rel)
+            }
+            return FileVisitResult.CONTINUE
+        }
+
+        @Override
+        FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+            verifyNotLinkOrAlias(file, label)
+            need(attrs.isRegularFile(), "non_regular_file:${label}:${file}")
+            checkSingleHardlink(file, label)
+            String rel = strictRel(file)
+            need(!foundFiles.containsKey(rel), "duplicate_file_alias:${label}:${rel}")
+            foundFiles[rel] = file
+            return FileVisitResult.CONTINUE
+        }
+
+        @Override
+        FileVisitResult visitFileFailed(Path file, IOException exc) {
+            throw new GradleException("OFFLINE_HEBREW_PACK_HELD: walk_failed:${label}:${file}:${exc.message}", exc)
+        }
+    })
+    need(foundDirs == EXPECTED_SUBDIRS, "subdirs_mismatch:${label}:${foundDirs}")
+    return foundFiles
+}
+
+def streamVerifyAndOptionallyCopy = { InputStream input, Path copyDest, Long expectedSize, String expectedSha256, String expectedSha1, Boolean collect, String label ->
+    need(expectedSize > 0L && expectedSize <= MAX_ARCHIVE_BYTES, "invalid_expected_size:${label}")
+    MessageDigest sha256 = MessageDigest.getInstance('SHA-256')
+    MessageDigest sha1 = expectedSha1 ? MessageDigest.getInstance('SHA-1') : null
+    ByteArrayOutputStream collected = collect ? new ByteArrayOutputStream((int) expectedSize) : null
+    OutputStream out = null
+    if (copyDest != null) {
+        need(!Files.exists(copyDest, LinkOption.NOFOLLOW_LINKS), "exclusive_dest_already_exists:${label}")
+        out = Files.newOutputStream(copyDest, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    }
+    long total = 0L
+    byte[] buf = new byte[65536]
+    try {
+        int n
+        while ((n = input.read(buf)) != -1) {
+            total += n
+            need(total <= expectedSize, "size_overflow:${label}")
+            sha256.update(buf, 0, n)
+            if (sha1 != null) sha1.update(buf, 0, n)
+            if (out != null) out.write(buf, 0, n)
+            if (collected != null) collected.write(buf, 0, n)
+        }
+    } finally {
+        if (out != null) out.close()
+    }
+    need(total == expectedSize, "size_mismatch:${label}:got=${total}:expected=${expectedSize}")
+    String actual256 = toHex(sha256.digest())
+    need(actual256 == expectedSha256, "sha256_mismatch:${label}")
+    if (sha1 != null) {
+        String actual1 = toHex(sha1.digest())
+        need(actual1 == expectedSha1, "sha1_mismatch:${label}")
+    }
+    return collected != null ? collected.toByteArray() : null
+}
+
+def expectedReceiptFilesMap = {
+    def expected = new TreeMap<String, Map>()
+    PINNED_ASSETS.each { String rel, Map pin ->
+        expected[rel] = canonicalize([bytes: pin.size, sha256: pin.sha256])
+    }
+    PINNED_NATIVE.each { String rel, Map pin ->
+        expected[('jniLibs/' + rel).toString()] = canonicalize([bytes: pin.size, sha256: pin.sha256, elf_load_segments_16k: pin.loads])
+    }
+    PINNED_LIBS.each { String name, Map pin ->
+        def entry = [bytes: pin.size, sha256: pin.sha256]
+        if (pin.sha1) entry.sha1 = pin.sha1
+        expected[('libs/' + name).toString()] = canonicalize(entry)
+    }
+    return expected
+}
+
+def buildExpectedReceipt = {
+    def receiptFiles = expectedReceiptFilesMap()
+    def receiptBody = canonicalize([
+        state: 'SNAPSHOT_VERIFIED',
+        assets_verified: PINNED_ASSETS.size(),
+        native_verified: PINNED_NATIVE.size(),
+        libs_verified: PINNED_LIBS.size(),
+        files: receiptFiles,
+    ])
+    String canonicalJson = JsonOutput.toJson(receiptBody)
+    String receiptDigest = toHex(
+        MessageDigest.getInstance('SHA-256').digest(canonicalJson.getBytes(StandardCharsets.UTF_8))
+    )
+    def receiptOut = new TreeMap<String, Object>(receiptBody)
+    receiptOut['receipt_sha256'] = receiptDigest
+    byte[] receiptBytes = (JsonOutput.prettyPrint(JsonOutput.toJson(receiptOut)) + '\n').getBytes(StandardCharsets.UTF_8)
+    return [digest: receiptDigest, bytes: receiptBytes, files: receiptFiles]
+}
+
+def verifyAndMaterializeSnapshot = { File stageDirFile, File snapshotDirFile ->
+    Path stageDir = verifyNoSymlinkChain(stageDirFile.toPath(), 'stage_dir')
+    Map<String, Path> foundStage = walkTreeStrict(stageDir, OWNED_TOP_ENTRIES, 'stage_dir')
+
+    Set<String> requiredStageFiles = (
+        PINNED_ASSETS.keySet().collect { it.toString() }
+        + PINNED_NATIVE.keySet().collect { ('jniLibs/' + it).toString() }
+        + PINNED_LIBS.keySet().collect { ('libs/' + it).toString() }
+        + [STAGE_MARKER_NAME]
+    ) as Set
+    Set<String> optionalStageFiles = ['stage-receipt.json'] as Set
+    need(foundStage.keySet().containsAll(requiredStageFiles), 'stage_missing_required_files')
+    need((requiredStageFiles + optionalStageFiles).containsAll(foundStage.keySet()), 'stage_unexpected_files')
+
+    Path snapDir = verifyNoSymlinkChain(snapshotDirFile.toPath(), 'snapshot_dir')
+    createPrivateDir(snapDir, 'snapshot_dir')
+    for (String sub : ['assets', 'assets/models', 'assets/licenses', 'jniLibs', 'jniLibs/arm64-v8a', 'libs']) {
+        createPrivateDir(snapDir.resolve(sub), "snapshot:${sub}")
+    }
+
+    Path markerDst = snapDir.resolve(STAGE_MARKER_NAME)
+    Files.write(markerDst, STAGE_MARKER_TEXT.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    sealFileReadOnly(markerDst, 'snapshot:marker')
+
+    def receiptFiles = new TreeMap<String, Map>()
+
+    PINNED_ASSETS.each { String fullRel, Map pin ->
+        Path src = foundStage[fullRel]
+        Path dst = snapDir.resolve(fullRel)
+        Files.newInputStream(src, LinkOption.NOFOLLOW_LINKS).withCloseable { ins ->
+            streamVerifyAndOptionallyCopy(ins, dst, pin.size, pin.sha256, null, false, fullRel)
+        }
+        sealFileReadOnly(dst, "snapshot:${fullRel}")
+        receiptFiles[fullRel] = canonicalize([bytes: pin.size, sha256: pin.sha256])
+    }
+
+    PINNED_NATIVE.each { String rel, Map pin ->
+        String fullRel = ('jniLibs/' + rel).toString()
+        Path src = foundStage[fullRel]
+        Path dst = snapDir.resolve(fullRel)
+        byte[] raw = Files.newInputStream(src, LinkOption.NOFOLLOW_LINKS).withCloseable { ins ->
+            streamVerifyAndOptionallyCopy(ins, dst, pin.size, pin.sha256, null, true, fullRel)
+        }
+        int loads = verifyElfArm64(raw, fullRel)
+        need(loads == pin.loads, "elf_loads_mismatch:${fullRel}")
+        sealFileReadOnly(dst, "snapshot:${fullRel}")
+        receiptFiles[fullRel] = canonicalize([bytes: pin.size, sha256: pin.sha256, elf_load_segments_16k: loads])
+    }
+
+    PINNED_LIBS.each { String name, Map pin ->
+        String fullRel = ('libs/' + name).toString()
+        Path src = foundStage[fullRel]
+        Path dst = snapDir.resolve(fullRel)
+        Files.newInputStream(src, LinkOption.NOFOLLOW_LINKS).withCloseable { ins ->
+            streamVerifyAndOptionallyCopy(ins, dst, pin.size, pin.sha256, pin.sha1, false, fullRel)
+        }
+        sealFileReadOnly(dst, "snapshot:${fullRel}")
+        def entry = [bytes: pin.size, sha256: pin.sha256]
+        if (pin.sha1) entry.sha1 = pin.sha1
+        receiptFiles[fullRel] = canonicalize(entry)
+    }
+
+    def expectedReceipt = buildExpectedReceipt()
+    need(receiptFiles == expectedReceipt.files, 'snapshot_receipt_expected_files_mismatch')
+    Path receiptPath = snapDir.resolve('verified-snapshot-receipt.json')
+    Files.write(
+        receiptPath,
+        (byte[]) expectedReceipt.bytes,
+        StandardOpenOption.CREATE_NEW,
+        StandardOpenOption.WRITE
+    )
+    sealFileReadOnly(receiptPath, 'snapshot:receipt')
+
+    // Seal nested directories bottom-up so no files can be added/swapped in place.
+    for (String sub : ['assets/models', 'assets/licenses', 'assets', 'jniLibs/arm64-v8a', 'jniLibs', 'libs']) {
+        sealDirReadOnly(snapDir.resolve(sub), "snapshot:${sub}")
+    }
+    sealDirReadOnly(snapDir, 'snapshot_dir')
+    return [snapshotDir: snapDir.toFile(), receiptSha256: (String) expectedReceipt.digest]
+}
+
+def reverifySnapshot = { File snapshotDirFile, String expectedReceiptSha ->
+    Path snapDir = verifyNoSymlinkChain(snapshotDirFile.toPath(), 'snapshot_dir')
+    Map<String, Path> found = walkTreeStrict(snapDir, SNAPSHOT_TOP_ENTRIES, 'snapshot_dir')
+
+    Set<String> exactExpectedFiles = (
+        PINNED_ASSETS.keySet().collect { it.toString() }
+        + PINNED_NATIVE.keySet().collect { ('jniLibs/' + it).toString() }
+        + PINNED_LIBS.keySet().collect { ('libs/' + it).toString() }
+        + [STAGE_MARKER_NAME, 'verified-snapshot-receipt.json']
+    ) as Set
+    need(found.keySet() == exactExpectedFiles, 'snapshot_inventory_mismatch')
+
+    // Strict bounded byte-for-byte comparison against independently computed canonical UTF-8
+    // receipt bytes (zero JSON parser coercion: rejects fractional numbers, duplicate keys,
+    // altered body/digest, trailing bytes, or oversized receipt files).
+    def expectedReceipt = buildExpectedReceipt()
+    need(
+        expectedReceiptSha instanceof String
+            && expectedReceiptSha ==~ /[0-9a-f]{64}/
+            && expectedReceiptSha == expectedReceipt.digest,
+        'snapshot_receipt_digest_mismatch'
+    )
+    byte[] expectedBytes = (byte[]) expectedReceipt.bytes
+    Path receiptPath = found['verified-snapshot-receipt.json']
+    byte[] actualBytes = Files.newInputStream(receiptPath, LinkOption.NOFOLLOW_LINKS).withCloseable { InputStream ins ->
+        ByteArrayOutputStream out = new ByteArrayOutputStream(expectedBytes.length)
+        byte[] buf = new byte[4096]
+        int total = 0
+        int n
+        while ((n = ins.read(buf)) != -1) {
+            total += n
+            need(total <= expectedBytes.length, 'snapshot_receipt_size_overflow')
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+    need(
+        actualBytes.length == expectedBytes.length && Arrays.equals(actualBytes, expectedBytes),
+        'snapshot_receipt_canonical_bytes_mismatch'
+    )
+
+    // Re-hash every single file inside the snapshot (assets, native .so + ELF 16 KiB, and all 4 jars).
+    PINNED_ASSETS.each { String fullRel, Map pin ->
+        Files.newInputStream(found[fullRel], LinkOption.NOFOLLOW_LINKS).withCloseable { ins ->
+            streamVerifyAndOptionallyCopy(ins, null, pin.size, pin.sha256, null, false, "snapshot:${fullRel}")
+        }
+    }
+    PINNED_NATIVE.each { String rel, Map pin ->
+        String fullRel = ('jniLibs/' + rel).toString()
+        byte[] raw = Files.newInputStream(found[fullRel], LinkOption.NOFOLLOW_LINKS).withCloseable { ins ->
+            streamVerifyAndOptionallyCopy(ins, null, pin.size, pin.sha256, null, true, "snapshot:${fullRel}")
+        }
+        int loads = verifyElfArm64(raw, "snapshot:${fullRel}")
+        need(loads == pin.loads, "snapshot_elf_loads_mismatch:${fullRel}")
+    }
+    PINNED_LIBS.each { String name, Map pin ->
+        String fullRel = ('libs/' + name).toString()
+        Files.newInputStream(found[fullRel], LinkOption.NOFOLLOW_LINKS).withCloseable { ins ->
+            streamVerifyAndOptionallyCopy(ins, null, pin.size, pin.sha256, pin.sha1, false, "snapshot:${fullRel}")
+        }
+    }
+}
+
+def verifyStrictBoundedZipCentralDirectory = { File zipFile ->
+    // Exact parity with #32's offline_hebrew_pack.py bounded_zip_directory + members(), plus
+    // strict Local File Header (PK\x03\x04) consistency checks BEFORE opening java.util.zip.ZipFile.
+    long fileSize = zipFile.length()
+    need(fileSize >= 22L && fileSize <= MAX_ARCHIVE_BYTES, 'zip_size_bounds')
+
+    int count
+    long cdStart
+    int cdSize
+    new RandomAccessFile(zipFile, 'r').withCloseable { RandomAccessFile raf ->
+        int tailLen = (int) Math.min(fileSize, 65557L)
+        long tailStart = fileSize - tailLen
+        byte[] tail = new byte[tailLen]
+        raf.seek(tailStart)
+        raf.readFully(tail)
+        int end = -1
+        for (int i = tailLen - 22; i >= 0; i--) {
+            if (tail[i] == 0x50 && tail[i + 1] == 0x4b && tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
+                end = i
+                break
+            }
+        }
+        need(end >= 0, 'zip_eocd_missing')
+        ByteBuffer eocd = ByteBuffer.wrap(tail, end, 22).slice().order(ByteOrder.LITTLE_ENDIAN)
+        int disk = eocd.getShort(4) & 0xffff
+        int firstDisk = eocd.getShort(6) & 0xffff
+        int diskCount = eocd.getShort(8) & 0xffff
+        count = eocd.getShort(10) & 0xffff
+        long rawCdSize = eocd.getInt(12) & 0xffffffffL
+        cdStart = eocd.getInt(16) & 0xffffffffL
+        int commentLen = eocd.getShort(20) & 0xffff
+        need(disk == 0 && firstDisk == 0 && diskCount == count && count > 0 && count <= MAX_ZIP_ENTRIES, 'zip_eocd_disk_or_count_invalid')
+        need(commentLen == tailLen - end - 22, 'zip_eocd_comment_or_trailing_bytes')
+        need(rawCdSize > 0L && rawCdSize <= MAX_CD_BYTES, 'zip_cd_size_bounds')
+        need(cdStart + rawCdSize == tailStart + end, 'zip_cd_offset_mismatch')
+        cdSize = (int) rawCdSize
+
+        byte[] cd = new byte[cdSize]
+        raf.seek(cdStart)
+        raf.readFully(cd)
+        ByteBuffer cdb = ByteBuffer.wrap(cd).order(ByteOrder.LITTLE_ENDIAN)
+        int pos = 0
+        int seen = 0
+        Map<String, Boolean> normalized = [:]
+        Set<String> exactNames = [] as Set
+        List<Map> cdEntries = []
+        while (pos < cdSize) {
+            need(pos + 46 <= cdSize, 'zip_cd_truncated_header')
+            need(cdb.getInt(pos) == 0x02014b50, 'zip_cd_bad_magic')
+            int flags = cdb.getShort(pos + 8) & 0xffff
+            int method = cdb.getShort(pos + 10) & 0xffff
+            long crc32 = cdb.getInt(pos + 16) & 0xffffffffL
+            long compSize = cdb.getInt(pos + 20) & 0xffffffffL
+            long uncompSize = cdb.getInt(pos + 24) & 0xffffffffL
+            int nameLen = cdb.getShort(pos + 28) & 0xffff
+            int extraLen = cdb.getShort(pos + 30) & 0xffff
+            int entryCommentLen = cdb.getShort(pos + 32) & 0xffff
+            long externalAttr = cdb.getInt(pos + 38) & 0xffffffffL
+            long localHeaderOffset = cdb.getInt(pos + 42) & 0xffffffffL
+            need((flags & 1) == 0, 'zip_encrypted_entry_forbidden')
+            need(compSize != 0xffffffffL && uncompSize != 0xffffffffL && localHeaderOffset != 0xffffffffL, 'zip_zip64_unsupported')
+            need(nameLen > 0 && nameLen <= 1024, 'zip_name_len_bounds')
+            need(pos + 46 + nameLen + extraLen + entryCommentLen <= cdSize, 'zip_cd_entry_overflow')
+
+            byte[] nameBytes = Arrays.copyOfRange(cd, pos + 46, pos + 46 + nameLen)
+            StringBuilder nameSb = new StringBuilder(nameLen)
+            for (int k = 0; k < nameLen; k++) {
+                int b = nameBytes[k] & 0xff
+                need(b >= 32 && b < 127 && b != (int) ':' && b != (int) '\\', "zip_invalid_name_char:${b}")
+                nameSb.append((char) b)
+            }
+            String name = nameSb.toString()
+            need(!exactNames.contains(name), "zip_duplicate_entry:${name}")
+            exactNames.add(name)
+
+            boolean isDir = name.endsWith('/')
+            String bare = isDir ? name.substring(0, name.length() - 1) : name
+            String[] parts = bare.split('/', -1)
+            need(parts.length > 0 && parts.length <= 32, "zip_path_depth_bounds:${name}")
+            for (String seg : parts) {
+                need(seg.length() > 0 && seg != '.' && seg != '..', "zip_unsafe_segment:${name}")
+            }
+            int mode = ((int) (externalAttr >>> 16)) & 0170000
+            int expectedMode = isDir ? 0040000 : 0100000
+            need(mode == 0 || mode == expectedMode, "zip_invalid_posix_mode:${name}:${Integer.toOctalString(mode)}")
+            need(!isDir || uncompSize == 0L, "zip_dir_nonzero_size:${name}")
+            need(!normalized.containsKey(bare), "zip_bare_name_collision:${bare}")
+            normalized[bare] = isDir
+            cdEntries.add([
+                name: name,
+                nameBytes: nameBytes,
+                flags: flags,
+                method: method,
+                crc32: crc32,
+                compSize: compSize,
+                uncompSize: uncompSize,
+                localHeaderOffset: localHeaderOffset,
+            ])
+
+            pos += 46 + nameLen + extraLen + entryCommentLen
+            seen++
+        }
+        need(pos == cdSize && seen == count, 'zip_cd_entry_count_mismatch')
+
+        // Reject files masquerading as any other member's parent directory.
+        normalized.keySet().each { String bare ->
+            String[] parts = bare.split('/', -1)
+            for (int i = 1; i < parts.length; i++) {
+                String prefix = parts[0..<i].join('/')
+                need(!normalized.containsKey(prefix) || normalized[prefix], "zip_file_as_parent_collision:${prefix}")
+            }
+        }
+
+        // Verify every Local File Header (PK\x03\x04) matches its Central Directory entry:
+        // flags, compression method, raw filename bytes, CRC32/sizes (or data descriptor),
+        // bounded within [0, cdStart), and non-overlapping local spans.
+        byte[] lfhBuf = new byte[30]
+        List<long[]> spans = []
+        for (Map entry : cdEntries) {
+            long loff = (long) entry.localHeaderOffset
+            String eName = (String) entry.name
+            byte[] cdNameBytes = (byte[]) entry.nameBytes
+            need(loff >= 0L && loff + 30L <= cdStart, "zip_lfh_offset_bounds:${eName}")
+            raf.seek(loff)
+            raf.readFully(lfhBuf)
+            ByteBuffer lf = ByteBuffer.wrap(lfhBuf).order(ByteOrder.LITTLE_ENDIAN)
+            need(lf.getInt(0) == 0x04034b50, "zip_lfh_bad_magic:${eName}")
+            int lfFlags = lf.getShort(6) & 0xffff
+            int lfMethod = lf.getShort(8) & 0xffff
+            long lfCrc = lf.getInt(14) & 0xffffffffL
+            long lfComp = lf.getInt(18) & 0xffffffffL
+            long lfUncomp = lf.getInt(22) & 0xffffffffL
+            int lfNameLen = lf.getShort(26) & 0xffff
+            int lfExtraLen = lf.getShort(28) & 0xffff
+            need((lfFlags & 1) == 0 && lfFlags == (int) entry.flags, "zip_lfh_flags_mismatch:${eName}")
+            need(lfMethod == (int) entry.method, "zip_lfh_method_mismatch:${eName}")
+            need(lfNameLen == cdNameBytes.length, "zip_lfh_name_len_mismatch:${eName}")
+            long dataEnd = loff + 30L + (long) lfNameLen + (long) lfExtraLen + (long) entry.compSize
+            need(dataEnd <= cdStart, "zip_lfh_data_overflow:${eName}")
+
+            byte[] lfNameBytes = new byte[lfNameLen]
+            raf.readFully(lfNameBytes)
+            need(Arrays.equals(lfNameBytes, cdNameBytes), "zip_lfh_name_mismatch:${eName}")
+
+            if ((lfFlags & 8) == 0) {
+                need(
+                    lfCrc == (long) entry.crc32
+                        && lfComp == (long) entry.compSize
+                        && lfUncomp == (long) entry.uncompSize,
+                    "zip_lfh_size_or_crc_mismatch:${eName}"
+                )
+            } else {
+                boolean zeroed = (lfCrc == 0L && lfComp == 0L && lfUncomp == 0L)
+                boolean matched = (lfCrc == (long) entry.crc32
+                    && lfComp == (long) entry.compSize
+                    && lfUncomp == (long) entry.uncompSize)
+                need(zeroed || matched, "zip_lfh_dd_header_invalid:${eName}")
+                need(dataEnd + 12L <= cdStart, "zip_lfh_dd_overflow:${eName}")
+                int ddReadLen = (int) Math.min(16L, cdStart - dataEnd)
+                byte[] dd = new byte[ddReadLen]
+                raf.seek(dataEnd)
+                raf.readFully(dd)
+                ByteBuffer ddb = ByteBuffer.wrap(dd).order(ByteOrder.LITTLE_ENDIAN)
+                boolean ddWithSig = (ddReadLen == 16
+                    && ddb.getInt(0) == 0x08074b50
+                    && (ddb.getInt(4) & 0xffffffffL) == (long) entry.crc32
+                    && (ddb.getInt(8) & 0xffffffffL) == (long) entry.compSize
+                    && (ddb.getInt(12) & 0xffffffffL) == (long) entry.uncompSize)
+                boolean ddNoSig = ((ddb.getInt(0) & 0xffffffffL) == (long) entry.crc32
+                    && (ddb.getInt(4) & 0xffffffffL) == (long) entry.compSize
+                    && (ddb.getInt(8) & 0xffffffffL) == (long) entry.uncompSize)
+                need(ddWithSig || ddNoSig, "zip_lfh_dd_mismatch:${eName}")
+                dataEnd += ddWithSig ? 16L : 12L
+            }
+            spans.add([loff, dataEnd] as long[])
+        }
+        spans.sort { a, b -> Long.compare(a[0], b[0]) }
+        long prevEnd = 0L
+        for (long[] span : spans) {
+            need(span[0] >= prevEnd, 'zip_lfh_overlapping_entries')
+            prevEnd = span[1]
+        }
+    }
+    return count
+}
+
+def verifyBuiltAabBytes = { File aabFile ->
+    Path p = verifyNoSymlinkChain(aabFile.toPath(), 'built_aab')
+    BasicFileAttributes attrs = verifyNotLinkOrAlias(p, 'built_aab')
+    need(attrs.isRegularFile(), 'built_aab_missing')
+    int expectedCount = verifyStrictBoundedZipCentralDirectory(aabFile)
+
+    Set<String> expectedAssetNames = PINNED_ASSETS.keySet().collect { ('base/' + it).toString() } as Set
+    Set<String> expectedLibNames = PINNED_NATIVE.keySet().collect { ('base/lib/' + it).toString() } as Set
+
+    new ZipFile(aabFile).withCloseable { ZipFile z ->
+        def entries = z.entries().toList()
+        need(entries.size() == expectedCount, 'built_aab_zipfile_count_mismatch')
+        def byName = [:]
+        Set<String> scoped = [] as Set
+        for (def e : entries) {
+            String name = e.getName()
+            need(!byName.containsKey(name), "built_aab_duplicate_entry:${name}")
+            byName[name] = e
+            if (!e.isDirectory() && (name.startsWith('assets/') || name.startsWith('lib/')
+                    || name.contains('/assets/') || name.contains('/lib/'))) {
+                scoped.add(name)
+            }
+        }
+        need(scoped == (expectedAssetNames + expectedLibNames), "built_aab_scoped_inventory_mismatch:${scoped}")
+        PINNED_ASSETS.each { String fullRel, Map pin ->
+            def e = byName[('base/' + fullRel).toString()]
+            z.getInputStream(e).withCloseable { ins ->
+                streamVerifyAndOptionallyCopy(ins, null, pin.size, pin.sha256, null, false, "aab:base/${fullRel}")
+            }
+        }
+        PINNED_NATIVE.each { String rel, Map pin ->
+            def e = byName[('base/lib/' + rel).toString()]
+            byte[] raw = z.getInputStream(e).withCloseable { ins ->
+                streamVerifyAndOptionallyCopy(ins, null, pin.size, pin.sha256, null, true, "aab:base/lib/${rel}")
+            }
+            int loads = verifyElfArm64(raw, "aab:base/lib/${rel}")
+            need(loads == pin.loads, "aab_elf_loads_mismatch:${rel}")
+        }
+    }
+}
+
+def deleteTreeSafe = { File rootFile ->
+    if (rootFile == null) return
+    Path root = rootFile.toPath().toAbsolutePath().normalize()
+    if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
+    if (Files.isSymbolicLink(root)) return
+    // Unseal ONLY real non-symlink directories inside root, never chmod/follow symlinks.
+    try {
+        Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
+            @Override
+            FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                if (attrs.isSymbolicLink() || !dir.toAbsolutePath().normalize().startsWith(root)) {
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+                if (IS_POSIX) {
+                    Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString('rwx------'))
+                } else {
+                    dir.toFile().setWritable(true, true)
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            @Override
+            FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                if (!file.toAbsolutePath().normalize().startsWith(root)) {
+                    return FileVisitResult.CONTINUE
+                }
+                if (!attrs.isSymbolicLink() && !IS_POSIX) {
+                    file.toFile().setWritable(true, true)
+                }
+                Files.deleteIfExists(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            @Override
+            FileVisitResult postVisitDirectory(Path dir, IOException exc) {
+                if (!Files.isSymbolicLink(dir) && dir.toAbsolutePath().normalize().startsWith(root)) {
+                    Files.deleteIfExists(dir)
+                }
+                return FileVisitResult.CONTINUE
+            }
+        })
+    } catch (Exception ignored) {
+    }
+}
+
+ext.meetkitOfflineHebrew = [
+    verifyAndMaterializeSnapshot: verifyAndMaterializeSnapshot,
+    reverifySnapshot: reverifySnapshot,
+    verifyStrictBoundedZipCentralDirectory: verifyStrictBoundedZipCentralDirectory,
+    verifyBuiltAabBytes: verifyBuiltAabBytes,
+    deleteTreeSafe: deleteTreeSafe,
+]
