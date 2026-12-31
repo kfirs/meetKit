@@ -24,9 +24,12 @@ final class MeetingStore {
     }
     static synchronized void save(Context c,JSONObject j)throws Exception {
         File d=dir(c,j.getString("meeting_id"));if(!d.exists()&&!d.mkdirs())throw new IOException("Cannot create meeting");
-        AtomicFile af=new AtomicFile(new File(d,"meeting.json"));FileOutputStream o=af.startWrite();
-        byte[] bytes=j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);try{o.write(bytes);af.finishWrite(o);}catch(Exception e){af.failWrite(o);throw e;}
+        // Invalidate even if a write/readback became uncertain.
+        try{
+            AtomicFile af=new AtomicFile(new File(d,"meeting.json"));FileOutputStream o=af.startWrite();
+            byte[] bytes=j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);try{o.write(bytes);af.finishWrite(o);}catch(Exception e){af.failWrite(o);throw e;}
         if((j.has(LegacyAudioCompletionWriter.FIELD)||CaptureOwnership.provisionedOrRequired(c))&&!Arrays.equals(bytes,af.readFully()))throw new IOException("Meeting write not confirmed");
+        }finally{LocalChanges.journal();}
     }
     static synchronized JSONObject create(Context c,String title,String endpoint,String key,boolean upload)throws Exception{
         LocalAudioProcessingGate.requireCaptureAdmission();
@@ -186,7 +189,7 @@ final class MeetingStore {
         add(c,meeting,new JSONObject().put("id",id()).put("kind",kind).put("captured_at",now()).put("text",text));
     }
     static String legacyPreference(Context c){return c.getSharedPreferences("state",0).getString("active","");}
-    private static void setLegacyPreference(Context c,String id)throws IOException{if(!c.getSharedPreferences("state",0).edit().putString("active",id).commit())throw new IOException("Unable to persist active meeting");}
+    private static void setLegacyPreference(Context c,String id)throws IOException{try{if(!c.getSharedPreferences("state",0).edit().putString("active",id).commit())throw new IOException("Unable to persist active meeting");}finally{LocalChanges.capture();}}
     static synchronized String active(Context c){
         if(!CaptureOwnership.provisionedOrRequired(c))return legacyPreference(c);
         try{CaptureOwnership.Owner owner=CaptureOwnership.current(c);return owner.mode==CaptureOwnership.Mode.LEGACY?owner.meeting:"";}
@@ -256,6 +259,32 @@ final class MeetingStore {
         out.sort((a,b)->b.optString("started_at").compareTo(a.optString("started_at")));return out;
     }
     static List<JSONObject> list(Context c){return recent(c,Integer.MAX_VALUE);}
+    /** Read-only legacy-capped history projection; media/credentials are not returned. */
+    static final class HistoryPage {
+        final List<JSONObject> rows;final boolean truncated,incomplete;
+        HistoryPage(List<JSONObject> rows,boolean truncated,boolean incomplete){this.rows=rows;this.truncated=truncated;this.incomplete=incomplete;}
+    }
+    static HistoryPage finishedHistory(Context c,int limit,java.util.function.BooleanSupplier current)throws IOException{
+        List<JSONObject> loaded=new ArrayList<>();
+        File[] dirs=root(c).listFiles(File::isDirectory);
+        if(dirs==null)throw new IOException("History unavailable");
+        Arrays.sort(dirs,(x,y)->Long.compare(y.lastModified(),x.lastModified()));
+        for(File d:dirs){
+            if(!current.getAsBoolean())throw new InterruptedIOException("History selection changed");
+            if(loaded.size()>limit)break;
+            try{loaded.add(load(c,d.getName()));}catch(Exception ignored){}
+        }
+        loaded.sort((x,y)->y.optString("started_at").compareTo(x.optString("started_at")));
+        List<JSONObject> rows=new ArrayList<>();
+        for(int i=0;i<Math.min(loaded.size(),limit);i++){
+            if(!current.getAsBoolean())throw new InterruptedIOException("History selection changed");
+            JSONObject row=loaded.get(i);
+            try{if("finished".equals(row.optString("state"))&&validId(row.optString("meeting_id")))rows.add(new JSONObject().put("meeting_id",row.optString("meeting_id")).put("title",row.optString("title","Meeting")).put("started_at",row.optString("started_at")).put("delivery",row.optString("delivery")));}catch(Exception unavailable){throw new IOException("History unavailable",unavailable);}
+        }
+        if(!current.getAsBoolean())throw new InterruptedIOException("History selection changed");
+        return new HistoryPage(rows,loaded.size()>limit,false);
+    }
+
     static List<File> localMedia(Context c,String id)throws Exception{
         // Old pending/recovered camera JPEGs are still potentially externally writable.
         // Never silently present or export them as a stable local asset.

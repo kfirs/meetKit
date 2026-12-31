@@ -57,3 +57,12 @@ See [camera storage safety follow-up](../../docs/CAMERA_STORAGE_SAFETY_FOLLOWUP.
 The proposed detail-only Android 13+ Back callback dynamically registers while the selected meeting detail is resumed and visible, and retires on close, selection changes or lifecycle exit. Home navigation retains system Back and Android 8–12 retain the existing legacy override. The manifest excludes app data from both legacy backup and Android 12+ cloud/device transfer using explicit domain rules; the existing allowBackup=false remains. Text editors request no personalized keyboard learning; sensitive credential fields also exclude autofill, and all remain non-saved. These are source/host-qualified only, not actual Samsung D2D, keyboard compliance or predictive-gesture runtime claims. See [platform privacy qualification](../../docs/PLATFORM_PRIVACY_PATCH.md).
 
 The combined source candidate and all fourteen review dispositions are tracked in [Issue #15 staged integration](../../docs/ISSUE15_STAGED_INTEGRATION.md). This is not the previously tested V3 app tree or a new runtime receipt.
+
+## Event-driven read refresh (source candidate)
+
+Confirmed ready idle can retire the 800 ms metadata refresh. Capture/finish uncertainty, lifecycle and permission transitions retain authoritative reads; the recorder safety watchdog is unchanged. Local journal and ownership writes invalidate UI by process-local epoch without delivering private payload; read-only history uses a bounded worker independent of mutation I/O. No Android device or journey performance claim.
+
+
+## Second-wave source candidate
+
+Compact explicitly consented Start, editable nonpersisted local title, default-off independent Upload switch and informational Meeting info disclosure are integrated with the event-driven idle refresh authority fence. A stale event generation immediately disables Start and title edits cannot re-enable it. Permissions require a new explicit tap. The local Playback/dark-window dialog theme and bounded date/locale display helpers are integrated separately; no complete Hebrew UI or physical accessibility claim. Prior D1 runtime proof for the exact #24 composite is not this changed second-wave source. See [second-wave integration](../../docs/SECOND_WAVE_SOURCE.md).

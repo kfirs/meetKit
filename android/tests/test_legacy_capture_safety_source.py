@@ -61,7 +61,10 @@ class ProductSafetySource(unittest.TestCase):
         self.assertIn("if(stopRequested||signals.faulted())throw new Hold",r)
     def test_no_permission_or_capture_surface_expansion(self):
         s=source("MainActivity.java");r=source("LegacyRecorder.java")
-        self.assertIn('if(!consent.isChecked())',s);self.assertIn('Build.VERSION.SDK_INT<29',s)
+        self.assertIn('start.setText("Agree & start meeting")',s);self.assertIn('start.setOnClickListener(this::startMeeting)',s)
+        self.assertIn('if(confirmedStart!=start||!visible||!captureForeground||tab!=0||!start.isEnabled()||!start.isShown())return;',s);self.assertIn('Build.VERSION.SDK_INT<29',s)
+        self.assertIn('m.optBoolean("consent")',source("CaptureService.java"))
+        self.assertIn('put("consent",true)',source("MeetingStore.java"))
         self.assertIn('setAudioChannels(1)',r);self.assertIn('setAudioSamplingRate(44100)',r)
         self.assertNotIn('TelephonyManager',r);self.assertNotIn('READ_PHONE_STATE',r)
 if __name__=='__main__':unittest.main()
