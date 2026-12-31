@@ -1,0 +1,27 @@
+# Inert until exact independent review and one authorized ref update.
+name: One-shot permissionless synthetic product workflow
+on:
+  push:
+    branches: [codex/meetkit-fixture-product-workflow-scripted]
+    paths: ['.github/workflows/meetmekit-fixture-product-workflow-scripted.yml']
+permissions:
+  contents: read
+concurrency:
+  group: meetmekit-fixture-product-workflow-one-shot
+  cancel-in-progress: false
+jobs:
+  permissionless-fixture:
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-fixture-product-workflow-scripted' && github.event.before == 'db70753a9d2c76d1e5d080e030dc67b6eb2ef03a' && github.run_attempt == 1
+    env:
+      MEETKIT_APPROVED_PARENT: db70753a9d2c76d1e5d080e030dc67b6eb2ef03a
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Permissionless synthetic product journal workflow
+        shell: bash
+        run: bash experiments/fixture-product-workflow/ci/ci-once.sh
