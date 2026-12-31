@@ -2,8 +2,8 @@
 name: One-shot permissionless synthetic product workflow
 on:
   push:
-    branches: [codex/meetkit-fixture-product-workflow-diagnostics]
-    paths: ['.github/workflows/meetmekit-fixture-product-workflow-diagnostics.yml']
+    branches: [codex/meetkit-fixture-product-workflow-admission]
+    paths: ['.github/workflows/meetmekit-fixture-product-workflow-admission.yml']
 permissions:
   contents: read
 concurrency:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   permissionless-fixture:
-    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-fixture-product-workflow-diagnostics' && github.event.before == 'REPLACE_WITH_APPROVED_EXACT_PARENT' && github.run_attempt == 1
+    if: github.repository == 'kfirs/meetKit' && github.ref == 'refs/heads/codex/meetkit-fixture-product-workflow-admission' && github.event.before == 'REPLACE_WITH_APPROVED_EXACT_PARENT' && github.run_attempt == 1
     env:
       MEETKIT_APPROVED_PARENT: REPLACE_WITH_APPROVED_EXACT_PARENT
     runs-on: ubuntu-24.04

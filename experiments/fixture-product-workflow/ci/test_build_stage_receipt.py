@@ -23,6 +23,6 @@ class Tests(unittest.TestCase):
   outer=(R/'ci-once.sh').read_text();template=(R/'workflow.template.yml').read_text()
   self.assertIn('"${GITHUB_RUN_ATTEMPT:-}" == 1',outer)
   self.assertIn('github.run_attempt == 1',template)
-  self.assertIn("branches: [codex/meetkit-fixture-product-workflow-diagnostics]",template)
+  self.assertIn("branches: [codex/meetkit-fixture-product-workflow-admission]",template)
   self.assertNotIn("workflow_dispatch",template)
 if __name__=='__main__':unittest.main()

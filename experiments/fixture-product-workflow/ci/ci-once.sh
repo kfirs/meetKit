@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
 repo=$PWD;lane="$repo/experiments/fixture-product-workflow";shared="$repo/experiments/product-ui-smoke";prior="$repo/experiments/product-transcription-smoke"
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-fixture-product-workflow-diagnostics && "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || { echo FIXTURE_WORKFLOW:HOLD_CONTEXT;exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-fixture-product-workflow-admission && "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || { echo FIXTURE_WORKFLOW:HOLD_CONTEXT;exit 1; }
 [[ "${MEETKIT_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_APPROVED_PARENT" ]] || { echo FIXTURE_WORKFLOW:HOLD_REVISION;exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
@@ -80,6 +80,7 @@ echo FIXTURE_WORKFLOW:ISOLATED
 set +e
 timeout -k 10 950 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/local/bin:/usr/bin:/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetmekit-ui-audio bash "$lane/ci/child.sh" "$repo" "$base" "$ns" "$(command -v python)" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
 rc=("${PIPESTATUS[@]}");set -e
+grep -E '^FIXTURE_ADMISSION:((BOUNDARY|START_COMMAND|OWN_WINDOW|READY_UI):PASS|HOLD_(GATE|COMMAND|DEVICE_INVENTORY|DEVICE_IDENTITY|PERMISSION|HOST_BOUNDARY|GRPC_ARGV|GRPC_LISTENER|WINDOW_READ|WINDOW_MISSING|WINDOW_DUPLICATE|WINDOW_NONE|WINDOW_FOREIGN|WINDOW_MALFORMED|APP_MISSING|APP_DUPLICATE|APP_NONE|APP_FOREIGN|APP_MALFORMED|UI_DUMP|UI_TREE|UI_STATUS|LAUNCH_COMMAND|LAUNCH_READY_TIMEOUT|STATUS_TIMEOUT|APP_HELD|APP_RESTART_REQUIRED|APP_CANCELED|APP_NO_SPEECH|TARGET|TARGET_AMBIGUOUS|MODAL_PREVIEW))$' "$base/child.log" | tail -16 || true
 grep -E '^FIXTURE_(CHILD:(BOOT|INSTALL|HOLD_[A-Z_]{1,32})|JOURNEY:([A-Z_0-9]{1,40}:PASS|HOLD_[A-Z_]{1,32}))$' "$base/child.log" | tail -24 || true
 [[ "${rc[*]}" == "0 0" ]] || { echo FIXTURE_WORKFLOW:HOLD_RUNTIME;exit 1; }
 python "$lane/ci/receipt.py" "$base/child.log" || { echo FIXTURE_WORKFLOW:HOLD_RECEIPT;exit 1; }
