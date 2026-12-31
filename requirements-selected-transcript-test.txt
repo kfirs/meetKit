@@ -1,0 +1,5 @@
+# Local synthetic reference tests only; no deployed app or listener.
+fastapi==0.141.1
+pydantic==2.13.4
+httpx==0.28.1
+mcp==1.29.0
