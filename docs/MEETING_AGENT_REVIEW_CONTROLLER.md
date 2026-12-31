@@ -1,0 +1,24 @@
+# Selected-meeting review presenter, source stage
+
+Cumulative base #44 0441b07cfead76b36da99bfa045511f1ddcd85fb plus previously frozen recipient route patch SHA d3d0b40af0144f9cd46af610138370dc06c4e9621b94777e129f015a1c0a611d. This narrow successor adds an inert common Java presenter and actual existing selected-session adapter source, not a new endpoint or production caller. MainActivity/AgentInsightPanel/ProductHebrewShareSource normal factories unchanged. No speaker UI overlap.
+
+## Lifecycle
+
+The controller expects the exact explicit verified recipient route and selected text within the 64KiB UTF-8 bound. On initial load, only the durable local receipt/result is read; no dispatch. View exposes exact verified destination label and principal, selected text only in the explicit preview, and review-required result only in current RESULT phase. Negative preview cancels without dispatch. A deliberate positive confirmation generates a one-use worker ticket; duplicated, old or canceled tickets cannot dispatch. Worker validates current route plus current exact host, consumes route confirmation, and passes a private one-use Confirmation to the actual host. Host independently creates existing AgentTranscriptHandoff consent only after that proof and durable pending/receipt absence. Unknown outcome blocks re-send, automatic checks and recovery. No automatic retry or wake. Cold reopen is read-only via a new current route and selected session; existing receipt and typed result are reused; no consent restoration or duplicate request.
+
+Host binds actual SelectedAgentDetailSession with exact owner, meeting, seal, version, recipient config/principal, current PairingPermit enrollment and journal revision (new narrow metadata comparator). Route authority is still separate, supplied by a qualified local host and independently verifies current initiation proof and selected scope. Actual send/pull/storage uses unchanged Handoff methods and existing worker authority; returned result is revalidated against exact durable receipt before bounded plain-text rendering. Original media, notes/photos, arbitrary URLs, inferred speaker names and provider credentials remain outside this seam.
+
+Caller owns serialized worker execution and lifecycle observation, must retire on every selection/tab/pause/capture/revoke and dispose the selected session via existing closeWorker after in-flight work drains. Synchronous fast check and gate must linearize publication with authority. Retired route immediately disables old presentation; UI-side retire clears preview/result/destination, old completion cannot revive. UI methods/retire must be called on owning UI thread; worker sees volatile retirement and host must retire the real authority immediately on observed revoke, before any async UI cleanup. No Android UI wiring or trusted factory registration included.
+
+## Validation and limits
+
+- 44 pure Java controller checks: explicit destination/preview, cancel, positive one-use, unknown delivery hold, actual source-route retirement, late result and callback denial, cold reopen, no duplicate send. In-memory synthetic host doubles.
+- 40 integrated local assertions: real new Java controller fixture process emits LOAD, PREVIEW_VISIBLE, SEND, CHECK, RESULT_VISIBLE, COLD_VISIBLE and RETIRED_CLEAR; Python uses existing authenticated unmounted in-process ASGI/SQLite/MCP with ephemeral synthetic roles, exact selected receipt, typed result, durable cold server read, cancellation and post-revoke denial. No sockets/providers; fixture passes only the actual verified returned summary (deterministic synthetic content) back to Java. It checks no request before consent and renders summary only; actual adapter additionally formats typed entries. A synthetic fixture receipt file is not a production store.
+- Local JDK21 -source 8 -target 8 and Python3.12, no actual Android/Gradle/runtime. The new real SelectedAgentDetailSession adapter and pairing comparator are inspected source-only, **not compiled in this environment** (pinned org.json/Android tools absent after cloud reset). They must be independently compiled and tested on exact existing dependencies before integration into the normal UI.
+
+From root after applying prior route patch and this successor, use a current JDK (no new downloads):
+```sh
+javac -source 8 -target 8 -d /tmp/meetkit-review-controller android/app/src/main/java/com/inpersonmeetkit/app/MeetingAgentRecipientRoute.java android/app/src/main/java/com/inpersonmeetkit/app/MeetingAgentReviewController.java android/tests/host/MeetingAgentRecipientRouteTest.java android/tests/host/MeetingAgentReviewController{Test,Fixture}.java
+java -cp /tmp/meetkit-review-controller com.inpersonmeetkit.app.MeetingAgentReviewControllerTest
+PYTHONPATH=. python tests/check_meeting_agent_review_controller_local.py --classes /tmp/meetkit-review-controller
+```

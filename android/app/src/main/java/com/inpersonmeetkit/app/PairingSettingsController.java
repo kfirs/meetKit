@@ -194,6 +194,10 @@ final class PairingSettingsController {
                 &&e.slot!=null&&enrollmentId.equals(e.slot.id)&&expires==e.slot.expires;}
             catch(Exception held){return false;}
         }
+        /** Worker-only metadata equality, never an independent grant. */
+        boolean matchesRoute(String exactEnrollment,long exactRevision){
+            return enrollmentId.equals(exactEnrollment)&&revision==exactRevision&&current();
+        }
         ConfiguredAgentEnrollment.Slot slot()throws Exception{
             need(current());Entry e=load();need(e!=null&&e.revision==revision&&phase(e)==Phase.ACTIVE);return e.slot;
         }

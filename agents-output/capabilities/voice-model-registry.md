@@ -24,3 +24,7 @@ The separate unregistered private metadata SQLite follow-up implements strict co
 ## Optional diarization candidate (held)
 
 [Offline diarization candidate](../../docs/OFFLINE_DIARIZATION_CANDIDATE.md) records separate typed model metadata for pyannote int8 + ERes2Net using the same pinned Sherpa runtime; it is not listed or registered in the app. Exact static ARM64 classes/JNI available; actual isolated synthetic x86 two-voice results promising, noisy three-voice quality and native cancellation failed qualification. No additional pack installed, no voice identity or external sharing, no Android/runtime release.
+
+## Independent quality receipt (inert host gate)
+
+[Voice model quality receipt R2](../../docs/VOICE_MODEL_QUALITY_RECEIPT.md) adds a typed expected ASR descriptor/runtime/geometry binding and exact canonical host metric gate; independently authenticated review and body digests are required. Synthetic arithmetic passage is METRICS_PASS_ONLY and cannot issue installation or release authority. No current caller or approval-v1 change; diarization, actual accuracy, device and model activation remain separately held.
