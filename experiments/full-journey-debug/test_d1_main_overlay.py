@@ -12,7 +12,7 @@ class Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             repo=Path(d);root=repo/'android/app/src/main/java';root.mkdir(parents=True)
             pins={"app_files":{},"runtime":{}}
-            for i in range(89):
+            for i in range(93):
                 p=root/f"File{i}.java";p.write_text("//synthetic")
                 pins["app_files"][p.relative_to(repo).as_posix()]={"bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
             verify_source(repo,pins)

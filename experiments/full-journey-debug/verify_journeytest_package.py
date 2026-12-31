@@ -3,7 +3,7 @@ import re,sys
 from pathlib import Path
 from xml.etree import ElementTree as ET
 PACKAGE='com.inpersonmeetkit.app.journeytest';SOURCE='com.inpersonmeetkit.app';NS='{http://schemas.android.com/apk/res/android}'
-PERMS={'android.permission.'+x for x in ('RECORD_AUDIO','FOREGROUND_SERVICE','FOREGROUND_SERVICE_MICROPHONE','POST_NOTIFICATIONS','INTERNET','ACCESS_NETWORK_STATE','RECEIVE_BOOT_COMPLETED')}
+PERMS={'android.permission.'+x for x in ('RECORD_AUDIO','FOREGROUND_SERVICE','FOREGROUND_SERVICE_MICROPHONE','POST_NOTIFICATIONS','INTERNET','ACCESS_NETWORK_STATE','RECEIVE_BOOT_COMPLETED','WAKE_LOCK')}
 COMPONENTS={SOURCE+'.'+x:k for x,k in [('MainActivity','activity'),('LivingMeetingDemoActivity','activity'),('CaptureService','service'),('UploadJob','service'),('CanonicalPhotoProvider','provider'),('PhotoProvider','provider')]}
 def require(ok,why):
     if not ok:raise ValueError(why)
@@ -23,6 +23,7 @@ root=ET.parse(sys.argv[1]).getroot();app=root.find('application');net=ET.parse(s
 require(root.get('package')==PACKAGE and app is not None,'source package')
 require({x.get(NS+'name') for x in root.findall('uses-permission')}==PERMS,'source permissions')
 require(app.get(NS+'allowBackup')=='false' and app.get(NS+'usesCleartextTraffic')=='false' and app.get(NS+'networkSecurityConfig')=='@xml/journeytest_network_security','source security flags')
+require(app.get(NS+'fullBackupContent')=='@xml/backup_rules' and app.get(NS+'dataExtractionRules')=='@xml/data_extraction_rules','source backup flags')
 require(app.get(NS+'label')=='MeetMeKit Synthetic Journey Test','source test label')
 require({x.get(NS+'name'):x.tag for x in app if x.tag in ('activity','service','provider','receiver')}==COMPONENTS,'source component set')
 require(all(x.get(NS+'exported')==('true' if x.get(NS+'name')==SOURCE+'.MainActivity' else 'false') for x in app if x.tag in ('activity','service','provider','receiver')),'source component exports')
@@ -35,6 +36,7 @@ actual={};providers={}
 for _,tag,a in blocks:
     if tag in ('activity','service','provider','receiver'):
         name=literal(a,'name');require(name and name not in actual,'actual duplicate');actual[name]=tag;require(flag(a,'exported',name==SOURCE+'.MainActivity'),'actual exported')
+        if name==SOURCE+'.MainActivity':require(flag(a,'enableOnBackInvokedCallback',True),'actual main Back flag')
         if tag=='provider':providers[name]=literal(a,'authorities')
 require(actual==COMPONENTS,'actual component set');require(providers=={SOURCE+'.CanonicalPhotoProvider':PACKAGE+'.canonical-photos',SOURCE+'.PhotoProvider':PACKAGE+'.photos'},'actual private provider authorities')
 nb=tree_blocks(network);require([tag for _,tag,_ in nb]==['network-security-config','base-config','domain-config','domain'],'actual network tree')

@@ -1,17 +1,17 @@
 {
   "main_base": "bf178bb3dfe87d28ddf199b0e6fc4a899cc433dd",
-  "main_patch_sha256": "93ab3c123c750ef1f779a3d369d6182e60c5c56801f2dcb1d2c5fce29ee7d3d6",
-  "main_archive_sha256": "2dbfd0f4ec6e5e1b46311465cd93f5abd866dc0831ed62cb62f09972240e1183",
-  "base": "91e3c5a0a0edb1e7fc1b185941f09ea59bbea8f7",
-  "scope": "Exact main-target R2 source; only prior reviewed test manifest and network XML overlay",
+  "main_patch_sha256": "31ba11b56d137980456bd1cf6a9cdd65f9b64c145a4fe6cf881d0193c8ec7d96",
+  "main_archive_sha256": "0e186147b9c1fe6b98095ee191fd23050225287b820c0f29862286dcafd8e1bf",
+  "base": "922c1aea2fb2d441d3be6c2853f036d92a5f86cd",
+  "scope": "Exact reviewed issue15 composite app source, only prior dedicated test manifest/network overlay plus explicit WAKE_LOCK/backup/Back union",
   "overlays": [
     "android/app/src/main/AndroidManifest.xml",
     "android/app/src/main/res/xml/journeytest_network_security.xml"
   ],
   "app_files": {
     "android/app/src/main/AndroidManifest.xml": {
-      "sha256": "8b22472ea37204445dacd2ab6e7709c1fe1ec88c7c6dcfdd0a2ecd6dfbc049aa",
-      "bytes": 2279
+      "sha256": "f78dc9ee54e2576d8504282deb89f80933ad670fdb290c04e63defc5217edf34",
+      "bytes": 2492
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/AgentInsightPanel.java": {
       "sha256": "64df8ae3daebf38b3032f194f2014f081ba36a053b6e73b8b0eed2f659f16f75",
@@ -22,8 +22,8 @@
       "bytes": 20314
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/AndroidCanonicalCompanion.java": {
-      "sha256": "4ad3ab987f48eb880f394aa8b43b2bd2b6028dd0327ffdc5825b71f4e66bf46c",
-      "bytes": 10530
+      "sha256": "865bc49e9b749c5d62023bf2ed0b8e22278a556880e13f12f686bcf274ed34f2",
+      "bytes": 10717
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/AndroidOwnerHistoryIndex.java": {
       "sha256": "6b06ec1d305ff936c67d196cb67ce12e2aa351cbf56af4e0875dbd42d537581e",
@@ -52,6 +52,10 @@
     "android/app/src/main/java/com/inpersonmeetkit/app/BoundedAgentCall.java": {
       "sha256": "53be6d23337bd1824833c279007e60c38906bedf0aac72cd11cd96cd077d43c9",
       "bytes": 4476
+    },
+    "android/app/src/main/java/com/inpersonmeetkit/app/BoundedPhotoJpeg.java": {
+      "sha256": "84fa5013f55befe26eb13118619c635c6cee2df8cc882641d129a91795304f8a",
+      "bytes": 4635
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/CanonicalCaptureLifecycle.java": {
       "sha256": "adee7dcf4bd9a308bab8a870ea9808ad2ca57ca28670142a9a8b1c796f9d64f0",
@@ -82,12 +86,20 @@
       "bytes": 7214
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/CaptureService.java": {
-      "sha256": "94365de5c7b166a0d7ea7046e0feb0fb959f63a1438e5059d6fdec732f5e6c36",
-      "bytes": 27659
+      "sha256": "b51f110e0283ad7ba5c06bd3faa182b81afc4bd6cb3eb64e8444a5afb3475c7c",
+      "bytes": 31937
+    },
+    "android/app/src/main/java/com/inpersonmeetkit/app/ConfiguredAgentPairingStatus.java": {
+      "sha256": "59ca7e871c2e0ec11cee86be2d7360f12fc76c705322f82ff8c05c9585bac21e",
+      "bytes": 2870
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/ConfiguredAgentTransport.java": {
       "sha256": "e8d56531ce65b33e40b1b616ac6597555551489a23b430630c5485c4945fef8a",
       "bytes": 8211
+    },
+    "android/app/src/main/java/com/inpersonmeetkit/app/DetailBackRegistration.java": {
+      "sha256": "754790e47f2460eb667e0dd951e51d96d01af7973db4ef42d493369d371131a3",
+      "bytes": 1745
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/DetailLayoutPolicy.java": {
       "sha256": "d3f7c155acdb5677add485815b7f5461749493eeb8325d573563ba6accd59b46",
@@ -98,8 +110,8 @@
       "bytes": 1220
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/FinishUiOutcome.java": {
-      "sha256": "8e7a3b4df6fd16b37640a76e7136c79619697d7500c7cb7d21edc62bc56ff88f",
-      "bytes": 2245
+      "sha256": "37b7285dc9ef6598a10e02cc76f9168767314b11856d132b747de6d5f740a471",
+      "bytes": 2431
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/FoundationPolicy.java": {
       "sha256": "5e1d30f861163385ec7c067b64c4d8cf59a8aed0600dc9bab8366ba1b2dbca70",
@@ -154,8 +166,8 @@
       "bytes": 4460
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/LegacyStartGesture.java": {
-      "sha256": "b9f83ceab0a07afc9f95effd692664dc53b2acc854ce6076c19646a884319cdc",
-      "bytes": 2109
+      "sha256": "8b5a1da393551f446817d55e5cfd1ce07801db86812e1f91b436bb3c2911c8a1",
+      "bytes": 2295
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/LegacyStopFence.java": {
       "sha256": "88b836f310755d6dd509d260f370f8528967cef242c07159d26c576567591637",
@@ -234,8 +246,8 @@
       "bytes": 2340
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/LocalMediaViewer.java": {
-      "sha256": "2ee872a740001cd61759a0add7cd60c8442db1d69865a763e25f790e54e77ea0",
-      "bytes": 2126
+      "sha256": "189278de2816a17baf9c0270fc86e71b01534cabd0c7e819e2cbcfebe4c96bac",
+      "bytes": 2454
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/LocalPlaybackPanel.java": {
       "sha256": "ed399ac69c860d97abffbd4cef56a2052171c1daef53b53f55bf184967b076be",
@@ -250,8 +262,8 @@
       "bytes": 21118
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java": {
-      "sha256": "97807d2e3a8d11e681c3f4906eb0b2e1e2eb0e9504c10e75673501a610f58931",
-      "bytes": 111522
+      "sha256": "794792a811bbc2a460a9bf4142cdd7d9ac9bce39f455bd7b3b66351f00254e99",
+      "bytes": 113255
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/MeetingElapsedDisplay.java": {
       "sha256": "83c36c20af7c2477645d23624c298b5bd73494a4dd27daef88e1309cede3d035",
@@ -262,8 +274,8 @@
       "bytes": 2350
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/MeetingStore.java": {
-      "sha256": "24246ce823ce481ab0e24b145864e8354bb0c967b5f8d27f658808875811b5a0",
-      "bytes": 23576
+      "sha256": "ff8ad5674868963f7c8f3758b89727c5cba34f5989b436c53d9667360f34ee9d",
+      "bytes": 23943
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/NativeOwnerHistoryBinding.java": {
       "sha256": "d1dcab4aa05974944f04a0be64416f7d8ed12b54b53a79cec21c8d06c028d113",
@@ -322,8 +334,8 @@
       "bytes": 10995
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/Secrets.java": {
-      "sha256": "a595296ab35235bf21f0926360d00214848950949dfedae27fa98099bbc93caf",
-      "bytes": 2210
+      "sha256": "e91de4b766f52084b63f5c44bfa73b09e993b8dc4b6d98b1fa1d261f40ed50ab",
+      "bytes": 2476
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/SelectedMediaFence.java": {
       "sha256": "0039ae46eb26bc9ee5ba0eaa8417cf2dc37c2d25675a62590162a6ab72c8b670",
@@ -361,9 +373,13 @@
       "sha256": "369b4986cbd14823e1a33562f1dbe56335897ff24518a25875a9813facb9bad8",
       "bytes": 2027
     },
+    "android/app/src/main/java/com/inpersonmeetkit/app/UploadIntegrity.java": {
+      "sha256": "604895a65cc5ba1eb2e6cf44b58d99ba9663772f246daa637efec984bb5f9e54",
+      "bytes": 3507
+    },
     "android/app/src/main/java/com/inpersonmeetkit/app/UploadJob.java": {
-      "sha256": "b05bbc8529586a4e825406e515ca6c03abdcab5c6cf3c7871bab501d511d9a6e",
-      "bytes": 10555
+      "sha256": "156bb710d5884b3624ce0ef239be0818dfa2592a0b92e8ecd8623a23c413ecc4",
+      "bytes": 11249
     },
     "android/app/src/main/java/com/inpersonmeetkit/app/VerifiedAudioCompletionSpike.java": {
       "sha256": "1ea38bcda084d0b4fbac5cb58321617fe1fbd509383c83b803993e6ce25bfd42",
@@ -392,6 +408,14 @@
     "android/app/src/main/res/values/styles.xml": {
       "sha256": "115b727ee36a4451e9254229e844529f0463ae80b3de23cc02850836fa42b46f",
       "bytes": 417
+    },
+    "android/app/src/main/res/xml/backup_rules.xml": {
+      "sha256": "be752db6bd509843918e1fcdcd7e19a59e2515e465b97339cfb71c423e387673",
+      "bytes": 593
+    },
+    "android/app/src/main/res/xml/data_extraction_rules.xml": {
+      "sha256": "7a33de5e675a2bf296449be01fd89a40b05370dee074087af817a0db56bfa737",
+      "bytes": 1122
     },
     "android/app/src/main/res/xml/journeytest_network_security.xml": {
       "sha256": "06762d851f711e66bd1650031be32c96db3ed4071c7b0fa238d824f2413b3516",

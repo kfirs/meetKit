@@ -54,6 +54,11 @@ pass;stage=PACKAGE
 "$bt/aapt" dump xmltree "$base/apk/journeytest-debug.apk" res/xml/journeytest_network_security.xml >"$base/network-security.txt"
 "$bt/aapt" dump badging "$base/apk/journeytest-debug.apk" >"$base/badging.txt"
 python "$repo/experiments/full-journey-debug/verify_journeytest_package.py" "$app/AndroidManifest.xml" "$app/res/xml/journeytest_network_security.xml" "$base/permissions.txt" "$base/manifest.txt" "$base/network-security.txt" "$base/badging.txt"
+"$bt/aapt" dump xmltree "$base/apk/journeytest-debug.apk" res/xml/backup_rules.xml >"$base/backup.xmltree"
+"$bt/aapt" dump xmltree "$base/apk/journeytest-debug.apk" res/xml/data_extraction_rules.xml >"$base/extraction.xmltree"
+"$bt/aapt" dump resources "$base/apk/journeytest-debug.apk" >"$base/resource-map.txt"
+python "$repo/experiments/full-journey-debug/verify_composite_privacy.py" "$app/res/xml/backup_rules.xml" "$app/res/xml/data_extraction_rules.xml" "$base/manifest.txt" "$base/backup.xmltree" "$base/extraction.xmltree" "$base/resource-map.txt"
+
 pass;stage=ASSETS
 python "$repo/experiments/full-journey-debug/verify_d1_apk_assets.py" "$base/apk/journeytest-debug.apk"
 python "$repo/experiments/full-journey-debug/verify_d1_main_snapshot.py" "$repo"

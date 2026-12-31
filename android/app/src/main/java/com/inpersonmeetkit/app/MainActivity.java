@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private LinearLayout meetingList,selectedPanel,selectedRows;private TextView selectedHeading,selectedStatus,selectedRange,selectedAgentStatus,selectedTransferDetail;
     private Button selectedPrev,selectedNext,selectedRefresh,selectedExport;
     private String selectedMeeting="";private long selectionGeneration=0;private final SelectedMediaFence selectedMediaFence=new SelectedMediaFence();
+    private final DetailBackRegistration detailBack=new DetailBackRegistration();
     private String pendingSelectedRefresh="";private AlertDialog selectedMediaDialog;private LegacySelectedMeeting selectedDetail;private int selectedPage=0;
     private int historyPage=0;private List<JSONObject> meetings=Collections.emptyList();private boolean historyTruncated;
     private long historyRequest=0,historyLoaded=-1;private Button previousPage,nextPage;
@@ -153,10 +154,10 @@ public class MainActivity extends Activity {
         controls(false,false,"",false);
     }
     @Override protected void onStart(){super.onStart();visible=true;idlePrivacyVerified=false;headerPrivacy.setText("Checking");verifiedOrigin="";verifiedKey="";invalidateUploadConsent();handler.post(tick);RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
-    @Override protected void onResume(){super.onResume();captureForeground=true;}
-    @Override protected void onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();super.onPause();}
+    @Override protected void onResume(){super.onResume();captureForeground=true;syncDetailBack();}
+    @Override protected void onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();detailBack.clear();super.onPause();}
     @Override protected void onStop(){super.onStop();cancelTranscript();visible=false;dismissPreferenceChoice();captureOrb.stop();historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}
-    @Override protected void onDestroy(){dismissPreferenceChoice();stopSelectedMedia();super.onDestroy();}
+    @Override protected void onDestroy(){detailBack.clear();dismissPreferenceChoice();stopSelectedMedia();super.onDestroy();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putInt("pendingPhotoRequest",pendingPhotoRequest);b.putString("exportMeeting",exportMeeting);b.putString("finishRequestId",finishRequestId);b.putLong("finishRequestAt",finishRequestAt);b.putString("finishFeedback",finishFeedback);b.putBoolean("finishAwaiting",finishAwaiting);b.putBoolean("finishTerminal",finishTerminal);b.putBoolean("finishFeedbackHiddenForStart",finishFeedbackHiddenForStart);}
     private final Runnable tick=new Runnable(){public void run(){if(visible){refresh();handler.postDelayed(this,800);}}};
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -286,10 +287,31 @@ public class MainActivity extends Activity {
         pageControls(previousPage,nextPage,historyPage>0,to<data.size());layout=previous;
     }
     private void closeSelectedMeeting(){
-        cancelTranscript();if(transcriptStart!=null)transcriptStatus.setText("No verified transcript loaded.");
+        detailBack.clear();cancelTranscript();if(transcriptStart!=null)transcriptStatus.setText("No verified transcript loaded.");
         historyFocus.advance();selectedMediaFence.invalidate();stopSelectedMedia();pendingSelectedRefresh="";selectedMeeting="";selectedDetail=null;selectedPage=0;
         selectedRows.removeAllViews();selectedHeading.setText("Selected meeting");selectedStatus.setText("");selectedRange.setText("");selectedAgentStatus.setText("");selectedTransferDetail.setText("");selectedPanel.setVisibility(View.GONE);meetingList.setVisibility(View.VISIBLE);
         if(tab==1)revealHistoryTarget(recent,()->visible&&!isDestroyed()&&tab==1&&selectedMeeting.isEmpty());
+    }
+    // The platform owns root-screen back and dialogs/IME. Register an
+    // API33+ callback only for the visible selected meeting, not globally.
+    private void syncDetailBack(){
+        if(Build.VERSION.SDK_INT<33)return;
+        final String meeting=selectedMeeting;final long generation=selectionGeneration;
+        boolean showing=visible&&captureForeground&&!isDestroyed()&&tab==1&&!meeting.isEmpty()
+                &&selectedPanel!=null&&selectedPanel.getVisibility()==View.VISIBLE;
+        detailBack.update(showing,generation,commit->Api33DetailBack.register(this,commit),()->{
+            if(visible&&captureForeground&&!isDestroyed()&&tab==1&&meeting.equals(selectedMeeting)&&generation==selectionGeneration)
+                closeSelectedMeeting();
+        });
+    }
+    // Keep API33 classes out of the compatibility path for API26-32.
+    private static final class Api33DetailBack{
+        static Runnable register(Activity activity,Runnable commit){
+            android.window.OnBackInvokedDispatcher dispatcher=activity.getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback callback=commit::run;
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,callback);
+            return ()->dispatcher.unregisterOnBackInvokedCallback(callback);
+        }
     }
     @Override public void onBackPressed(){if(tab==1&&!selectedMeeting.isEmpty()){closeSelectedMeeting();return;}super.onBackPressed();}
     private void loadSelectedMeeting(String mid,boolean resetPage){
@@ -297,7 +319,7 @@ public class MainActivity extends Activity {
         historyFocus.advance();selectedMediaFence.invalidate();stopSelectedMedia();
         cancelTranscript();if(transcriptStart!=null)transcriptStatus.setText("No verified transcript loaded.");selectedMeeting=mid;selectedDetail=null;if(resetPage)selectedPage=0;long generation=selectedMediaFence.open(mid);selectionGeneration=generation;
         pendingSelectedRefresh="";
-        meetingList.setVisibility(View.GONE);selectedPanel.setVisibility(View.VISIBLE);selectedRows.removeAllViews();
+        meetingList.setVisibility(View.GONE);selectedPanel.setVisibility(View.VISIBLE);selectedRows.removeAllViews();syncDetailBack();
         selectedHeading.setText("Loading selected meeting…");selectedStatus.setText("");selectedRange.setText("");selectedAgentStatus.setText("");selectedTransferDetail.setText("");pageControls(selectedPrev,selectedNext,false,false);selectedExport.setEnabled(false);
         revealHistoryTarget(selectedHeading,()->currentSelection(mid,generation));
         if(operation.get()){pendingSelectedRefresh=mid;return;}
@@ -450,7 +472,7 @@ public class MainActivity extends Activity {
     }
     private void navGlyph(Button b,String kind,boolean chosen){b.setCompoundDrawablesWithIntrinsicBounds(null,new MeetingGlyph(kind,dp(20),chosen?0xffd5aef5:MUTED),null,null);}
     private Button navButton(String text,Runnable r){Button b=new Button(this);b.setText(text);styleButton(b);b.setTextSize(12);b.setMinHeight(dp(52));b.setMinimumHeight(dp(52));b.setPadding(dp(4),dp(4),dp(4),dp(4));b.setCompoundDrawablePadding(dp(2));android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();bg.addState(new int[]{android.R.attr.state_selected},card(0xff2e2338,0xff59456d));bg.addState(new int[]{},card(0xff191520,0xff191520));b.setBackgroundTintList(null);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33d5aef5),bg,null));b.setTextColor(tint(MUTED,0xff81758c,0xffe4c7fa));b.setOnClickListener(v->r.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);layout.addView(b,lp);return b;}
-    private EditText field(String hint,boolean secret){EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setTextColor(INK);v.setHintTextColor(MUTED);v.setSingleLine(true);v.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT);v.setSaveEnabled(false);v.setMinimumHeight(dp(48));v.setPadding(dp(12),dp(10),dp(12),dp(10));v.setBackground(card(0xff17131f,0xff685782));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(5),0,dp(5));layout.addView(v,lp);return v;}
+    private EditText field(String hint,boolean secret){EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setTextColor(INK);v.setHintTextColor(MUTED);v.setSingleLine(true);v.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT);v.setSaveEnabled(false);v.setImeOptions(v.getImeOptions()|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);if(secret)v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);v.setMinimumHeight(dp(48));v.setPadding(dp(12),dp(10),dp(12),dp(10));v.setBackground(card(0xff17131f,0xff685782));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(5),0,dp(5));layout.addView(v,lp);return v;}
     private Button button(String text,Runnable r){Button b=new Button(this);b.setText(text);styleButton(b);b.setOnClickListener(v->r.run());layout.addView(b);return b;}
     private void toast(String s){if(!isDestroyed())Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void updateCaptureHero(boolean active){
@@ -541,7 +563,7 @@ public class MainActivity extends Activity {
                     if(!outcome.isEmpty()){
                         // Timeout/unavailable is a presentation result, NOT a terminal receipt.
                         // Keep the exact request ticket and keep polling for late durable completion.
-                        finishAwaiting=false;
+                        if(!FinishUiOutcome.SAVING.equals(outcome))finishAwaiting=false;
                         finishTerminal=FinishUiOutcome.terminal(rf,CaptureService.running,CaptureService.busy,CaptureService.launchPending,MeetingStore.validId(CaptureService.microphoneMeeting));
                         showFinishFeedback(outcome);
                     }
@@ -641,10 +663,10 @@ public class MainActivity extends Activity {
             if(startGesture==null){CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_GESTURE_UNAVAILABLE);CaptureService.launchPending=false;toast("Recording request expired or release unavailable. Review local state before retrying.");refresh();return;}
             i.putExtra("generation",startGesture.generation);
         }
-        try{if(action.equals("start")){startForegroundService(i);finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}else startService(i);
+        try{startService(i);if(action.equals("start")){finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}
             if("finish".equals(action)){finishRequestId=id;finishRequestAt=SystemClock.elapsedRealtime();finishAwaiting=true;finishTerminal=false;finishFeedbackHiddenForStart=false;showFinishFeedback("Finish requested. Saving may take a moment. Check microphone status.");}
         }
-        catch(Exception e){if(startGesture!=null)startGesture.revoke();if("start".equals(action)||"resume".equals(action))CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_START_REJECTED);CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
+        catch(Exception e){if(startGesture!=null)CaptureService.discardGesture(startGesture);if("start".equals(action)||"resume".equals(action))CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_START_REJECTED);CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
         refresh();
     }
     private void toggle(){

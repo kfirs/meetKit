@@ -128,6 +128,8 @@ final class MeetingStore {
             if(!CanonicalPhotoStaging.safe(temp)||!CanonicalPhotoStaging.safe(target)||target.exists()||!temp.createNewFile())throw new IOException("Camera snapshot not new");
         }
         // No global store lock during large reads, hashing or bitmap decode.
+        boolean moved=false;
+        try{
         CanonicalPhotoStaging.copyExact(source,temp);
         validator.validate(temp);
         JSONObject item=media(photo,"photo",temp,now()).put("filename",target.getName());
@@ -136,7 +138,13 @@ final class MeetingStore {
             if(!meeting.equals(active(c))||"finished".equals(j.optString("state"))||target.exists())throw new IOException("Camera result stale");
             // Both names are app-private; neither was ever granted to an external camera.
             java.nio.file.Files.move(temp.toPath(),target.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            moved=true;
             appendUnique(j,item);j.remove("open_photo");save(c,j);
+        }
+        }finally{
+            // Only the never-exposed private temporary inode, before publish.
+            // Camera source and moved canonical evidence are retained.
+            if(!moved&&CanonicalPhotoStaging.safe(temp)&&temp.isFile())java.nio.file.Files.deleteIfExists(temp.toPath());
         }
     }
     static synchronized void cancelPhoto(Context c,String meeting,String photo,int request)throws Exception{

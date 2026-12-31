@@ -27,7 +27,7 @@ def verify(repo,pins):
             actual.add(p.relative_to(repo).as_posix())
             need(len(actual)<=128,"APP_BOUND")
     need(actual==set(expected),"APP_INVENTORY")
-    need(len([x for x in actual if x.endswith(".java")])==89,"JAVA_INVENTORY")
+    need(len([x for x in actual if x.endswith(".java")])==93,"JAVA_INVENTORY")
     for rel,row in {**expected,**pins["runtime"]}.items():
         p=safe(repo,rel)
         need(not p.is_symlink() and p.is_file() and p.stat().st_size==row["bytes"],"SOURCE_SIZE")

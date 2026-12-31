@@ -810,9 +810,10 @@ def main():
     a=parser.parse_args();include_notes=a.scope=="full";animation=None
     from normal_finish_hooks import Hooks
     from normal_finish_oracle import Hold as D1Hold
+    from composite_wake_lock import no_seal_lock
     from d1_ui_actions import ModelUi,action_node,target_rect,body_rect,owned_body_target,scroll_rect,inside,READ_REASONS
     hooks=None
-    journey_markers=("D1_MODEL_SETTINGS","D1_MODEL_BUTTON","D1_MODEL_CONSENT","D1_MODEL_VERIFIED","D1_MODEL_CAPTURE","D1_MODEL_INSTALLATION","D1_WRITER_PROVENANCE","D1_COLD_PROVENANCE","D1_FINAL_STOP")
+    journey_markers=("D1_MODEL_SETTINGS","D1_MODEL_BUTTON","D1_MODEL_CONSENT","D1_MODEL_VERIFIED","D1_MODEL_CAPTURE","D1_MODEL_INSTALLATION","COMPOSITE_WAKE_RECORDING_ABSENT","D1_WRITER_PROVENANCE","COMPOSITE_WAKE_FINISHED_ABSENT","D1_COLD_PROVENANCE","D1_FINAL_STOP")
     seen_journey=[]
     def mark_journey(name):
         require(len(seen_journey)<len(journey_markers) and name==journey_markers[len(seen_journey)],"JOURNEY_STAGE_ORDER")
@@ -1169,7 +1170,7 @@ def main():
     try:
         print("PRODUCT_CAPTURE_SCOPE:"+("FULL_NOTE_AND_CORE" if include_notes else "CORE_ONLY_NOTE_NOT_EXERCISED"),flush=True)
         emit(stage,"BEGIN")
-        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-d1-normal-finish-ui" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1","RUNNER_SCOPE")
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-d1-composite" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
         verify_virtual_audio_environment(os.environ)
         require(re.fullmatch(r"emulator-[0-9]+",a.serial) is not None and re.fullmatch(r"[A-Za-z0-9_-]+",a.avd) is not None,"EMULATOR_SCOPE")
@@ -1256,7 +1257,7 @@ def main():
         wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
         meeting=selected_meeting();require(not observed_start_id or observed_start_id==meeting,"START_JOURNAL_OWNER_CHANGED")
         wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True)
-        assert_op(True);notice(True);first_view=settled_active_view("recording",meeting);animation_capture("recording",meeting);print("PRODUCT_CAPTURE_VIEWPORT:RECORDING:PASS",flush=True);stage_pass()
+        assert_op(True);notice(True);first_view=settled_active_view("recording",meeting);no_seal_lock(sh("dumpsys","power",timeout=5),int(uid));mark_journey("COMPOSITE_WAKE_RECORDING_ABSENT");animation_capture("recording",meeting);print("PRODUCT_CAPTURE_VIEWPORT:RECORDING:PASS",flush=True);stage_pass()
         if include_notes:
             stage_begin("NOTE")
             tap_add_note(first_view,meeting);type_fixture("Quick note",NOTE)
@@ -1300,7 +1301,7 @@ def main():
         # can reach the terminal local message before the first UI dump.
         from product_usability_observer import app_semantic_node
         def finish_receipt(terminal=False):
-            choices=("Meeting saved locally. Open Meetings to review.",) if terminal else ("Finish requested. Saving may take a moment. Check microphone status.","Meeting saved locally. Open Meetings to review.")
+            choices=("Meeting saved locally. Open Meetings to review.",) if terminal else ("Finish requested. Saving may take a moment. Check microphone status.","Saving and verifying audio…","Meeting saved locally. Open Meetings to review.")
             deadline=time.monotonic()+15
             for _ in range(5):
                 tree=dump();require(note_own_window(sh("dumpsys","window",timeout=5)),"FINISH_RECEIPT_WINDOW")
@@ -1325,7 +1326,7 @@ def main():
                 ms=validate_audio(src,item,*intervals[i],Path(d),frames_observer=hooks.native_audio_frames)
                 print("PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:"+str(ms),flush=True)
                 src.unlink()
-        hooks.finished(meeting);stage_pass()
+        hooks.finished(meeting);no_seal_lock(sh("dumpsys","power",timeout=5),int(uid));mark_journey("COMPOSITE_WAKE_FINISHED_ABSENT");stage_pass()
         stage_begin("HISTORY")
         def history():
             tap("Meetings");tap("Open meeting: "+TITLE)
