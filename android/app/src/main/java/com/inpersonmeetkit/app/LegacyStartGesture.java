@@ -19,8 +19,10 @@ final class LegacyStartGesture {
         this.meeting=meeting;this.action=action;this.generation=generation;this.issued=issued;
     }
     private boolean alive(long now){return !revoked&&!admitted&&now>=issued&&now-issued<=MAX_AGE_MS;}
+    synchronized boolean pending(long now){return !dispatched&&alive(now);}
+    boolean matches(String meeting,String action,String generation){return this.meeting.equals(meeting)&&this.action.equals(action)&&this.generation.equals(generation);}
     synchronized boolean dispatch(String meeting,String action,String generation,long now){
-        if(dispatched||!alive(now)||!this.meeting.equals(meeting)||!this.action.equals(action)||!this.generation.equals(generation))return false;
+        if(dispatched||!alive(now)||!matches(meeting,action,generation))return false;
         dispatched=true;return true;
     }
     synchronized boolean fresh(long now){return dispatched&&alive(now);}

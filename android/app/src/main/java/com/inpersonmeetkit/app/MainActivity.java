@@ -26,6 +26,7 @@ import java.util.function.BooleanSupplier;
 
 public class MainActivity extends Activity {
     private static final ExecutorService IO=Executors.newSingleThreadExecutor();
+    private static final ExecutorService TRANSCRIPTION=Executors.newSingleThreadExecutor();
     private static final ExecutorService PLAYBACK=Executors.newSingleThreadExecutor();
     private static final ExecutorService RECONCILE=Executors.newSingleThreadExecutor();
     private static final AtomicBoolean operation=new AtomicBoolean();
@@ -39,9 +40,11 @@ public class MainActivity extends Activity {
     private LegacyStartGesture startGesture;private LegacyStartGesture.Tap pendingStartTap;private boolean captureForeground;
     private String finishRequestId="",finishFeedback="";private long finishRequestAt;private boolean finishAwaiting,finishTerminal,finishFeedbackHiddenForStart;
     private boolean visible,refreshing;private String activeId="",activeState="",activePhotoId="";private long lastCommand=0;
+    private LegacyTranscriptProductCoordinator.Request transcriptRequest;private TextView transcriptStatus,modelStatus;private Button transcriptStart,transcriptReopen,transcriptCancel,modelInstall;
     private LinearLayout meetingList,selectedPanel,selectedRows;private TextView selectedHeading,selectedStatus,selectedRange,selectedAgentStatus,selectedTransferDetail;
     private Button selectedPrev,selectedNext,selectedRefresh,selectedExport;
     private String selectedMeeting="";private long selectionGeneration=0;private final SelectedMediaFence selectedMediaFence=new SelectedMediaFence();
+    private final DetailBackRegistration detailBack=new DetailBackRegistration();
     private String pendingSelectedRefresh="";private AlertDialog selectedMediaDialog;private LegacySelectedMeeting selectedDetail;private int selectedPage=0;
     private int historyPage=0;private List<JSONObject> meetings=Collections.emptyList();private boolean historyTruncated;
     private long historyRequest=0,historyLoaded=-1;private Button previousPage,nextPage;
@@ -115,7 +118,12 @@ public class MainActivity extends Activity {
         layout=selectedPanel;selectedRows=new LinearLayout(this);selectedRows.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(selectedRows);
         LinearLayout evidencePaging=paging();layout=evidencePaging;selectedPrev=pagingButton("Previous evidence page",()->changeEvidencePage(-1));selectedNext=pagingButton("Next evidence page",()->changeEvidencePage(1));layout=selectedPanel;pageControls(selectedPrev,selectedNext,false,false);
         compactLabel("Labels do not verify media bytes; open an item to review it.").setTextColor(MUTED);selectedRefresh=button("Refresh selected meeting",()->loadSelectedMeeting(selectedMeeting,false));subtle(selectedRefresh);
-        heading("Transcript");label("Unavailable — no verified transcript for this legacy record.");
+        heading("Transcript");transcriptStatus=label("Unavailable — no verified transcript for this legacy record.");
+        if(LegacyTranscriptProductCoordinator.available(this)){
+            transcriptStart=button("Transcribe saved audio (Hebrew)",()->requestTranscript(false));primary(transcriptStart);
+            transcriptReopen=button("Reopen verified Hebrew transcript",()->requestTranscript(true));subtle(transcriptReopen);
+            transcriptCancel=button("Cancel local transcription",this::cancelTranscript);subtle(transcriptCancel);transcriptCancel.setEnabled(false);
+        }
         heading("Agent review");selectedAgentStatus=compactLabel("");selectedAgentStatus.setTextColor(MUTED);selectedTransferDetail=compactLabel("");selectedTransferDetail.setTextColor(MUTED);
         Button send=button("Send to agent",()->{});identify(send,"agent_unavailable");send.setEnabled(false);
         agentsPanel=panel();layout=agentsPanel;heading("Settings");compactLabel("No verified agent connection is available here yet. Names stay on this device; no sharing is granted.").setTextColor(MUTED);layout=section();TextView agentsTitle=heading("Agents");agentsTitle.setTextSize(18);agentsTitle.setPadding(0,dp(3),0,dp(3));
@@ -125,7 +133,11 @@ public class MainActivity extends Activity {
         removeAgent=button("Remove selected name",this::removeAgentPreference);
         compactLabel("Preferred transcript language");languageChoice=preferenceChoiceButton(()->openPreferenceChoice(false));
         savePreferences=button("Save agent and language preferences",this::saveProductPreferences);primary(savePreferences);
-        preferenceHelp=compactLabel("");preferenceHelp.setTextColor(MUTED);compactLabel("No offline processing can start yet. Saving preferences does not download models, start transcription or send any meeting.").setTextColor(MUTED);
+        preferenceHelp=compactLabel("");preferenceHelp.setTextColor(MUTED);
+        if(LegacyTranscriptProductCoordinator.available(this)){
+            modelStatus=compactLabel("Hebrew local test model: installation not checked.");modelInstall=button("Install Hebrew offline model (72.3 MB)",this::requestModelInstall);
+            compactLabel("Install explicitly before recording. Saving preferences never sends meeting data.").setTextColor(MUTED);
+        }else compactLabel("No offline processing can start yet. Saving preferences does not download models, start transcription or send any meeting.").setTextColor(MUTED);
         savedPreferences=ProductPreferences.decode(getSharedPreferences("product-display-preferences",0).getString("v1",""));draftPreferences=savedPreferences;
         bindProductPreferences();
         layout=agentsPanel;layout=section();heading("Private server (existing upload path)");label("Upload is separate from agent delivery. You choose it for each meeting.").setTextColor(MUTED);
@@ -142,10 +154,10 @@ public class MainActivity extends Activity {
         controls(false,false,"",false);
     }
     @Override protected void onStart(){super.onStart();visible=true;idlePrivacyVerified=false;headerPrivacy.setText("Checking");verifiedOrigin="";verifiedKey="";invalidateUploadConsent();handler.post(tick);RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
-    @Override protected void onResume(){super.onResume();captureForeground=true;}
-    @Override protected void onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();super.onPause();}
-    @Override protected void onStop(){super.onStop();visible=false;dismissPreferenceChoice();captureOrb.stop();historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}
-    @Override protected void onDestroy(){dismissPreferenceChoice();stopSelectedMedia();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();captureForeground=true;syncDetailBack();}
+    @Override protected void onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();detailBack.clear();super.onPause();}
+    @Override protected void onStop(){super.onStop();cancelTranscript();visible=false;dismissPreferenceChoice();captureOrb.stop();historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}
+    @Override protected void onDestroy(){detailBack.clear();dismissPreferenceChoice();stopSelectedMedia();super.onDestroy();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putInt("pendingPhotoRequest",pendingPhotoRequest);b.putString("exportMeeting",exportMeeting);b.putString("finishRequestId",finishRequestId);b.putLong("finishRequestAt",finishRequestAt);b.putString("finishFeedback",finishFeedback);b.putBoolean("finishAwaiting",finishAwaiting);b.putBoolean("finishTerminal",finishTerminal);b.putBoolean("finishFeedbackHiddenForStart",finishFeedbackHiddenForStart);}
     private final Runnable tick=new Runnable(){public void run(){if(visible){refresh();handler.postDelayed(this,800);}}};
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -160,6 +172,7 @@ public class MainActivity extends Activity {
     private TextView heading(String s){TextView v=label(s);v.setTextSize(22);v.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);if(Build.VERSION.SDK_INT>=28)v.setAccessibilityHeading(true);return v;}
     private void styleCheck(CheckBox box){box.setTextColor(INK);box.setTextSize(16);box.setMinHeight(dp(48));box.setButtonTintList(android.content.res.ColorStateList.valueOf(AMBER));}
     private void showTab(int requested,boolean refreshNow){
+        if(tab!=requested)cancelTranscript();
         if(requested!=0&&LivingProductState.mustShowCapture(!activeId.isEmpty(),CaptureService.running,CaptureService.launchPending))requested=0;
         if((requested!=1||refreshNow)&&!selectedMeeting.isEmpty())closeSelectedMeeting();
         dismissPreferenceChoice();historyFocus.advance();if(tab!=requested)cameraForegroundEpoch++;tab=requested;headerPrivacy.setVisibility(tab==0?View.VISIBLE:View.GONE);capturePanel.setVisibility(tab==0?View.VISIBLE:View.GONE);meetingsPanel.setVisibility(tab==1?View.VISIBLE:View.GONE);agentsPanel.setVisibility(tab==2?View.VISIBLE:View.GONE);
@@ -233,7 +246,7 @@ public class MainActivity extends Activity {
         }catch(Exception ignored){removeAgent.setEnabled(false);removeAgent.setVisibility(View.GONE);}
     }
     private void showSavedPreference(){
-        preferenceSummary.setText((savedPreferences.selected.isEmpty()?"Agent preference: No default (local only)":"Agent preference: "+savedPreferences.selected+" (not connected)")+"\nTranscript language preference: "+ProductPreferences.languageLabel(savedPreferences.language)+". Processing is unavailable.");
+        preferenceSummary.setText((savedPreferences.selected.isEmpty()?"Agent preference: No default (local only)":"Agent preference: "+savedPreferences.selected+" (not connected)")+"\nTranscript language preference: "+ProductPreferences.languageLabel(savedPreferences.language)+(LegacyTranscriptProductCoordinator.available(this)?". Hebrew model requires explicit install and selection.":". Processing is unavailable."));
     }
     private void addAgentPreference(){
         try{draftPreferences=currentPreferenceDraft().add(agentName.getText().toString());agentName.setText("");bindProductPreferences();}
@@ -274,17 +287,39 @@ public class MainActivity extends Activity {
         pageControls(previousPage,nextPage,historyPage>0,to<data.size());layout=previous;
     }
     private void closeSelectedMeeting(){
+        detailBack.clear();cancelTranscript();if(transcriptStart!=null)transcriptStatus.setText("No verified transcript loaded.");
         historyFocus.advance();selectedMediaFence.invalidate();stopSelectedMedia();pendingSelectedRefresh="";selectedMeeting="";selectedDetail=null;selectedPage=0;
         selectedRows.removeAllViews();selectedHeading.setText("Selected meeting");selectedStatus.setText("");selectedRange.setText("");selectedAgentStatus.setText("");selectedTransferDetail.setText("");selectedPanel.setVisibility(View.GONE);meetingList.setVisibility(View.VISIBLE);
         if(tab==1)revealHistoryTarget(recent,()->visible&&!isDestroyed()&&tab==1&&selectedMeeting.isEmpty());
+    }
+    // The platform owns root-screen back and dialogs/IME. Register an
+    // API33+ callback only for the visible selected meeting, not globally.
+    private void syncDetailBack(){
+        if(Build.VERSION.SDK_INT<33)return;
+        final String meeting=selectedMeeting;final long generation=selectionGeneration;
+        boolean showing=visible&&captureForeground&&!isDestroyed()&&tab==1&&!meeting.isEmpty()
+                &&selectedPanel!=null&&selectedPanel.getVisibility()==View.VISIBLE;
+        detailBack.update(showing,generation,commit->Api33DetailBack.register(this,commit),()->{
+            if(visible&&captureForeground&&!isDestroyed()&&tab==1&&meeting.equals(selectedMeeting)&&generation==selectionGeneration)
+                closeSelectedMeeting();
+        });
+    }
+    // Keep API33 classes out of the compatibility path for API26-32.
+    private static final class Api33DetailBack{
+        static Runnable register(Activity activity,Runnable commit){
+            android.window.OnBackInvokedDispatcher dispatcher=activity.getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback callback=commit::run;
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,callback);
+            return ()->dispatcher.unregisterOnBackInvokedCallback(callback);
+        }
     }
     @Override public void onBackPressed(){if(tab==1&&!selectedMeeting.isEmpty()){closeSelectedMeeting();return;}super.onBackPressed();}
     private void loadSelectedMeeting(String mid,boolean resetPage){
         if(!MeetingStore.validId(mid)||tab!=1||!activeId.isEmpty()||CaptureService.running||CaptureService.launchPending)return;
         historyFocus.advance();selectedMediaFence.invalidate();stopSelectedMedia();
-        selectedMeeting=mid;selectedDetail=null;if(resetPage)selectedPage=0;long generation=selectedMediaFence.open(mid);selectionGeneration=generation;
+        cancelTranscript();if(transcriptStart!=null)transcriptStatus.setText("No verified transcript loaded.");selectedMeeting=mid;selectedDetail=null;if(resetPage)selectedPage=0;long generation=selectedMediaFence.open(mid);selectionGeneration=generation;
         pendingSelectedRefresh="";
-        meetingList.setVisibility(View.GONE);selectedPanel.setVisibility(View.VISIBLE);selectedRows.removeAllViews();
+        meetingList.setVisibility(View.GONE);selectedPanel.setVisibility(View.VISIBLE);selectedRows.removeAllViews();syncDetailBack();
         selectedHeading.setText("Loading selected meeting…");selectedStatus.setText("");selectedRange.setText("");selectedAgentStatus.setText("");selectedTransferDetail.setText("");pageControls(selectedPrev,selectedNext,false,false);selectedExport.setEnabled(false);
         revealHistoryTarget(selectedHeading,()->currentSelection(mid,generation));
         if(operation.get()){pendingSelectedRefresh=mid;return;}
@@ -297,6 +332,59 @@ public class MainActivity extends Activity {
     private boolean currentSelection(String mid,long generation){
         return visible&&!isDestroyed()&&tab==1&&mid.equals(selectedMeeting)&&selectedMediaFence.current(mid,generation)&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending;
     }
+
+    private void cancelTranscript(){
+        LegacyTranscriptProductCoordinator.Request current=transcriptRequest;
+        if(current!=null){current.cancel();if(transcriptStatus!=null)transcriptStatus.setText("Cancellation requested; native cleanup pending.");}
+    }
+    private void requestModelInstall(){
+        if(!visible||isDestroyed()||tab!=2||transcriptRequest!=null||operation.get())return;
+        new AlertDialog.Builder(this).setTitle("Install Hebrew offline model?").setMessage("Verify and install the bundled 72.3 MB Hebrew model on this device. No network transfer. This is an isolated test build; existing recordings have no retroactive completion proof.")
+          .setNegativeButton("Cancel",null).setPositiveButton("Install",(d,w)->{
+            if(!visible||isDestroyed()||tab!=2||transcriptRequest!=null)return;
+            LegacyTranscriptProductCoordinator.Request req=new LegacyTranscriptProductCoordinator.Request();transcriptRequest=req;
+            modelInstall.setEnabled(false);modelStatus.setText("Verifying model files…");
+            TRANSCRIPTION.execute(()->{boolean ok=false;try{LegacyTranscriptProductCoordinator.installBundledPack(getApplicationContext(),req);ok=true;}catch(Exception|LinkageError unavailable){}
+                boolean success=ok;handler.post(()->{if(transcriptRequest!=req)return;transcriptRequest=null;if(isDestroyed())return;modelInstall.setEnabled(true);
+                    if(visible&&tab==2)modelStatus.setText(success&&req.current()?"Hebrew offline model verified. Record a new meeting.":"Model install not verified. Retry explicitly.");});});
+          }).show();
+    }
+    private void requestTranscript(boolean reopen){
+        if(selectedDetail==null||transcriptRequest!=null||operation.get()||playbackActive.get()||!currentSelection(selectedMeeting,selectionGeneration))return;
+        String mid=selectedMeeting;long generation=selectionGeneration;
+        if(reopen){beginTranscript(mid,generation,true);return;}
+        new AlertDialog.Builder(this).setTitle("Transcribe saved audio locally in Hebrew?").setMessage("Only this finished meeting's verified saved audio is processed on this device. Notes, photos and retained camera files are excluded. No agent transfer.")
+          .setNegativeButton("Cancel",null).setPositiveButton("Transcribe",(d,w)->beginTranscript(mid,generation,false)).show();
+    }
+    private void beginTranscript(String mid,long generation,boolean reopen){
+        if(transcriptRequest!=null||!currentSelection(mid,generation)||playbackActive.get()||operation.get())return;
+        LegacyTranscriptProductCoordinator.Request req=new LegacyTranscriptProductCoordinator.Request();transcriptRequest=req;
+        transcriptStart.setEnabled(false);transcriptReopen.setEnabled(false);transcriptCancel.setEnabled(true);
+        transcriptStatus.setText(reopen?"Verifying saved transcript…":"Processing verified saved audio…");
+        TRANSCRIPTION.execute(()->{
+            LegacyTranscriptWorkerSpike.Result r=null;boolean ok=false,claimed=false;LegacyTranscriptProductCoordinator.VerifiedDisplay checked=null;
+            try{r=LegacyTranscriptProductCoordinator.execute(getApplicationContext(),mid,req,reopen);ok=true;claimed=req.publicationClaimed();
+                if(r!=null&&req.current()){checked=LegacyTranscriptProductCoordinator.openDisplay(getApplicationContext(),mid,r.key,req);r=checked.result;}
+            }catch(Exception|LinkageError unavailable){if(checked==null&&r==null)claimed=req.publicationClaimed();ok=false;}
+            LegacyTranscriptWorkerSpike.Result result=r;boolean success=ok,publicationClaimed=claimed;LegacyTranscriptProductCoordinator.VerifiedDisplay displayLease=checked;
+            handler.post(()->{try{if(transcriptRequest!=req)return;transcriptRequest=null;if(isDestroyed())return;
+                transcriptStart.setEnabled(true);transcriptReopen.setEnabled(true);transcriptCancel.setEnabled(false);
+                if(!currentSelection(mid,generation))return;
+                if(!req.current()){
+                    transcriptStatus.setText(publicationClaimed?"Cancellation arrived after the publication claim. Reopen explicitly to verify the saved outcome.":"Canceled before new publication. No new transcript version was saved.");return;
+                }
+                if(!success){transcriptStatus.setText("Transcript unavailable. Verify model installation and a new normal-Finish recording. Retry explicitly.");return;}
+                if(result==null){transcriptStatus.setText("No verified transcript version saved.");return;}
+                if(displayLease==null||!displayLease.publicationAllowed()){transcriptStatus.setText("Result selection changed; reopen explicitly.");return;}
+                StringBuilder display=new StringBuilder("Verified saved-audio result (Hebrew) · local only\nSource integrity verified. Transcription may be inaccurate and covers only these saved audio segments, not necessarily the whole meeting.\n");
+                display.append("Transcript version: ").append(result.key).append("\n");
+                for(LegacyTranscriptWorkerSpike.Segment row:result.ordered)
+                    display.append("\nSaved audio segment · ").append(row.frames/16000).append(" seconds\n").append(row.text.isEmpty()?"No speech transcribed":row.text).append("\n");
+                transcriptStatus.setText(display.toString());
+            }finally{if(displayLease!=null)TRANSCRIPTION.execute(()->{try{displayLease.close();}catch(Exception ignored){}});}});
+        });
+    }
+
     private void revealHistoryTarget(TextView target,BooleanSupplier stillCurrent){
         final long focusEpoch=historyFocus.snapshot();
         target.post(()->{
@@ -384,7 +472,7 @@ public class MainActivity extends Activity {
     }
     private void navGlyph(Button b,String kind,boolean chosen){b.setCompoundDrawablesWithIntrinsicBounds(null,new MeetingGlyph(kind,dp(20),chosen?0xffd5aef5:MUTED),null,null);}
     private Button navButton(String text,Runnable r){Button b=new Button(this);b.setText(text);styleButton(b);b.setTextSize(12);b.setMinHeight(dp(52));b.setMinimumHeight(dp(52));b.setPadding(dp(4),dp(4),dp(4),dp(4));b.setCompoundDrawablePadding(dp(2));android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();bg.addState(new int[]{android.R.attr.state_selected},card(0xff2e2338,0xff59456d));bg.addState(new int[]{},card(0xff191520,0xff191520));b.setBackgroundTintList(null);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33d5aef5),bg,null));b.setTextColor(tint(MUTED,0xff81758c,0xffe4c7fa));b.setOnClickListener(v->r.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);layout.addView(b,lp);return b;}
-    private EditText field(String hint,boolean secret){EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setTextColor(INK);v.setHintTextColor(MUTED);v.setSingleLine(true);v.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT);v.setSaveEnabled(false);v.setMinimumHeight(dp(48));v.setPadding(dp(12),dp(10),dp(12),dp(10));v.setBackground(card(0xff17131f,0xff685782));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(5),0,dp(5));layout.addView(v,lp);return v;}
+    private EditText field(String hint,boolean secret){EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setTextColor(INK);v.setHintTextColor(MUTED);v.setSingleLine(true);v.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT);v.setSaveEnabled(false);v.setImeOptions(v.getImeOptions()|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);if(secret)v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);v.setMinimumHeight(dp(48));v.setPadding(dp(12),dp(10),dp(12),dp(10));v.setBackground(card(0xff17131f,0xff685782));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(5),0,dp(5));layout.addView(v,lp);return v;}
     private Button button(String text,Runnable r){Button b=new Button(this);b.setText(text);styleButton(b);b.setOnClickListener(v->r.run());layout.addView(b);return b;}
     private void toast(String s){if(!isDestroyed())Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void updateCaptureHero(boolean active){
@@ -475,7 +563,7 @@ public class MainActivity extends Activity {
                     if(!outcome.isEmpty()){
                         // Timeout/unavailable is a presentation result, NOT a terminal receipt.
                         // Keep the exact request ticket and keep polling for late durable completion.
-                        finishAwaiting=false;
+                        if(!FinishUiOutcome.SAVING.equals(outcome))finishAwaiting=false;
                         finishTerminal=FinishUiOutcome.terminal(rf,CaptureService.running,CaptureService.busy,CaptureService.launchPending,MeetingStore.validId(CaptureService.microphoneMeeting));
                         showFinishFeedback(outcome);
                     }
@@ -520,6 +608,7 @@ public class MainActivity extends Activity {
     }
     private void startMeeting(){
         if(!captureForeground)return;
+        if(!LocalAudioProcessingGate.cancelBeforeCapture()){toast("Local transcription is stopping. Tap Start again after cleanup.");return;}
         if(Build.VERSION.SDK_INT<29){toast("Verified recording requires Android 10 or later.");return;}
         if(!consent.isChecked()){toast("Ask everyone for consent before starting.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1);return;}
@@ -574,10 +663,10 @@ public class MainActivity extends Activity {
             if(startGesture==null){CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_GESTURE_UNAVAILABLE);CaptureService.launchPending=false;toast("Recording request expired or release unavailable. Review local state before retrying.");refresh();return;}
             i.putExtra("generation",startGesture.generation);
         }
-        try{if(action.equals("start")){startForegroundService(i);finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}else startService(i);
+        try{startService(i);if(action.equals("start")){finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}
             if("finish".equals(action)){finishRequestId=id;finishRequestAt=SystemClock.elapsedRealtime();finishAwaiting=true;finishTerminal=false;finishFeedbackHiddenForStart=false;showFinishFeedback("Finish requested. Saving may take a moment. Check microphone status.");}
         }
-        catch(Exception e){if(startGesture!=null)startGesture.revoke();if("start".equals(action)||"resume".equals(action))CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_START_REJECTED);CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
+        catch(Exception e){if(startGesture!=null)CaptureService.discardGesture(startGesture);if("start".equals(action)||"resume".equals(action))CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_START_REJECTED);CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
         refresh();
     }
     private void toggle(){

@@ -131,13 +131,21 @@ final class AndroidCanonicalCompanion implements CanonicalCaptureLifecycle.Camer
     private void notifyUi(Pending p,boolean saved,boolean recovery){Completion c=completion;if(c!=null)main.post(()->c.finished(p.ticket.meeting,saved,recovery));}
     /** JPEG format/size validation suitable for the canonical lifecycle's photo port. */
     static CanonicalCaptureLifecycle.Validation validateJpeg(File f)throws Exception{
-        if(!CanonicalPhotoStaging.safe(f)||!f.isFile()||f.length()<4||f.length()>CanonicalPhotoStaging.MAX_BYTES)throw new IOException("invalid_photo");
-        try(RandomAccessFile in=new RandomAccessFile(f,"r")){
-            if(in.readUnsignedShort()!=0xffd8)throw new IOException("invalid_jpeg");in.seek(in.length()-2);if(in.readUnsignedShort()!=0xffd9)throw new IOException("invalid_jpeg_end");
-        }
-        BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),bounds);
-        if(!"image/jpeg".equals(bounds.outMimeType)||bounds.outWidth<=0||bounds.outHeight<=0||(long)bounds.outWidth*bounds.outHeight>20_000_000L)throw new IOException("invalid_photo_dimensions");
-        Bitmap bitmap=BitmapFactory.decodeFile(f.getPath());if(bitmap==null)throw new IOException("photo_decode_failed");bitmap.recycle();
+        Bitmap bitmap=null;
+        try{
+            BoundedPhotoJpeg.inspect(f);
+            BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeFile(f.getPath(),bounds);
+            if(!"image/jpeg".equals(bounds.outMimeType))throw new IOException("invalid_photo_mime");
+            BoundedPhotoJpeg.dimensions(bounds.outWidth,bounds.outHeight);
+            BitmapFactory.Options opts=new BitmapFactory.Options();
+            opts.inSampleSize=LocalMediaPresentation.photoSample(bounds.outWidth,bounds.outHeight);
+            opts.inPreferredConfig=Bitmap.Config.RGB_565;
+            bitmap=BitmapFactory.decodeFile(f.getPath(),opts);
+            if(bitmap==null||bitmap.getWidth()<1||bitmap.getHeight()<1||bitmap.getWidth()>1024||bitmap.getHeight()>1024||bitmap.getAllocationByteCount()>4L*1024*1024)
+                throw new IOException("photo_decode_failed");
+        }catch(OutOfMemoryError memory){throw new IOException("photo_decode_memory");}
+        finally{if(bitmap!=null)bitmap.recycle();}
         return new CanonicalCaptureLifecycle.Validation("image/jpeg",0,true);
     }
 }

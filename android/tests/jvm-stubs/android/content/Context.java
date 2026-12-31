@@ -8,5 +8,6 @@ public final class Context {
     private final Map<String,SharedPreferences> preferences=new HashMap<>();
     public Context(File dir){this.dir=dir;}
     public File getFilesDir(){return dir;}
+    public File getNoBackupFilesDir(){File backup=new File(dir,"no_backup");backup.mkdirs();return backup;}
     public SharedPreferences getSharedPreferences(String key,int mode){return preferences.computeIfAbsent(key,k->new SharedPreferences());}
 }
