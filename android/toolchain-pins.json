@@ -1,0 +1,234 @@
+{
+  "declared_constraints": {
+    "agp_plugin": {
+      "declared_in": "android/build.gradle",
+      "immutable_pin": false,
+      "pin_class": "declared_constraint_not_immutable_artifact",
+      "plugin_id": "com.android.application",
+      "rationale": "A bare Gradle plugin version string and local Gradle dependency cache are mutable resolution state, not an immutable binary artifact pin, unless backed by separate Gradle dependency verification metadata.",
+      "version": "8.12.3"
+    },
+    "android_sdk_catalog_packages": {
+      "build_tools_version": "35.0.0",
+      "immutable_pin": false,
+      "license_policy": "owner_interactive_acceptance_required_never_embedded",
+      "packages": [
+        "cmdline-tools;19.0",
+        "platform-tools",
+        "platforms;android-36",
+        "build-tools;35.0.0"
+      ],
+      "pin_class": "declared_constraint_not_immutable_artifact",
+      "platform_tools_reference": "37.0.1",
+      "rationale": "sdkmanager package coordinates identify upstream catalog entries rather than immutable digests; only verified extracted artifact digests (such as platforms/android-36/android.jar) are immutable pins, and Google Android SDK licenses are never embedded or auto-accepted."
+    },
+    "jdk": {
+      "immutable_pin": false,
+      "java_release_target": 8,
+      "min_major": 17,
+      "pin_class": "declared_constraint_not_immutable_artifact",
+      "rationale": "OS/apt JDK packages receive mutable security updates and are verified by major version compatibility rather than treated as an immutable binary pin.",
+      "reference_major": 21
+    },
+    "os_reference": {
+      "arch": "x86_64",
+      "distribution": "Ubuntu 24.04 LTS",
+      "immutable_pin": false,
+      "pin_class": "declared_constraint_not_immutable_artifact",
+      "rationale": "Host OS and apt repositories are mutable and recorded for environment reference only."
+    },
+    "python": {
+      "immutable_pin": false,
+      "min_version": "3.10",
+      "pin_class": "declared_constraint_not_immutable_artifact",
+      "rationale": "Host Python 3 runtime is a mutable OS package; repo verification tools use Python stdlib only.",
+      "reference_version": "3.12"
+    }
+  },
+  "immutable_artifacts": {
+    "android_platform_36_jar": {
+      "bytes": 27768026,
+      "immutable_pin": true,
+      "sdk_relpath": "platforms/android-36/android.jar",
+      "sha256": "d9eb9da824d9e247a352f570f01e1169e725b2954bca9e283a71786c59b59f9a",
+      "source_properties": {
+        "AndroidVersion.ApiLevel": "36",
+        "AndroidVersion.ExtensionLevel": "17",
+        "AndroidVersion.IsBaseSdk": "true",
+        "Pkg.Revision": "2",
+        "Platform.Version": "16"
+      }
+    },
+    "bundletool_jar": {
+      "bytes": 32520401,
+      "filename": "bundletool-all-1.18.3.jar",
+      "immutable_pin": true,
+      "sha256": "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29",
+      "urls": [
+        "https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar"
+      ]
+    },
+    "gradle_distribution": {
+      "filename": "gradle-8.13-bin.zip",
+      "immutable_pin": true,
+      "sha256": "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78",
+      "url": "https://services.gradle.org/distributions/gradle-8.13-bin.zip"
+    },
+    "gradle_wrapper_jar": {
+      "bytes": 43705,
+      "immutable_pin": true,
+      "repo_relpath": "android/gradle/wrapper/gradle-wrapper.jar",
+      "sha256": "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f"
+    },
+    "offline_hebrew_pack": {
+      "aar": {
+        "bytes": 58117176,
+        "cache_relpath": "sherpa-onnx-2.0.4.aar",
+        "immutable_pin": true,
+        "sha256": "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc"
+      },
+      "assets": {
+        "assets/licenses/CC-BY-4.0.txt": {
+          "bytes": 17023,
+          "immutable_pin": true,
+          "sha256": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744"
+        },
+        "assets/licenses/icefall-Apache-2.0.txt": {
+          "bytes": 11358,
+          "immutable_pin": true,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        "assets/licenses/kotlin-Apache-2.0.txt": {
+          "bytes": 11358,
+          "immutable_pin": true,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        "assets/licenses/onnxruntime-MIT.txt": {
+          "bytes": 1073,
+          "immutable_pin": true,
+          "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+        },
+        "assets/licenses/onnxruntime-third-party.txt": {
+          "bytes": 325054,
+          "immutable_pin": true,
+          "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2"
+        },
+        "assets/licenses/sherpa-Apache-2.0.txt": {
+          "bytes": 11358,
+          "immutable_pin": true,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        "assets/licenses/zipformer-model-card.md": {
+          "bytes": 5003,
+          "immutable_pin": true,
+          "sha256": "22682db4469f60a4da510fc6ee552696890f8dc8ef11c8b408df6f2813a8a9fa"
+        },
+        "assets/models/decoder.int8.onnx": {
+          "bytes": 1049105,
+          "immutable_pin": true,
+          "sha256": "feb03e7c8aa761593a9284a6fa1e91259be3702de75f630062256c1a59c5a906"
+        },
+        "assets/models/encoder.int8.onnx": {
+          "bytes": 70478964,
+          "immutable_pin": true,
+          "sha256": "6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd"
+        },
+        "assets/models/joiner.int8.onnx": {
+          "bytes": 771805,
+          "immutable_pin": true,
+          "sha256": "1d2c6d8e6dabc5eb52de52e95718e9bdfbffbfe7ead3808fb5ffd74e83bd9cae"
+        },
+        "assets/models/tokens.txt": {
+          "bytes": 17086,
+          "immutable_pin": true,
+          "sha256": "e4ebb5e72a6aeef47437a55fa2308ebbedb7c51c557de7a89bf965c23ea9af4a"
+        }
+      },
+      "classes_jar": {
+        "bytes": 263418,
+        "immutable_pin": true,
+        "sha256": "9a265f3a7f9e3c28aaa2f7922f4725d33b4b0b7e72f565851b841e0333dfd4b3"
+      },
+      "kotlin_jars": {
+        "kotlin-stdlib-1.7.20.jar": {
+          "bytes": 1537347,
+          "cache_relpath": "kotlin/kotlin-stdlib-1.7.20.jar",
+          "immutable_pin": true,
+          "sha1": "726594ea9ba2beb2ee113647fefa9a10f9fabe52",
+          "sha256": "7779ec96b9acbf92ca023858ac04543f9d2c3bdf1722425fff42f25ff3acfc9b"
+        },
+        "kotlin-stdlib-jdk7-1.7.20.jar": {
+          "bytes": 45709,
+          "cache_relpath": "kotlin/kotlin-stdlib-jdk7-1.7.20.jar",
+          "immutable_pin": true,
+          "sha1": "2a729aa8763306368e665e2b747abd1dfd29b9d5",
+          "sha256": "524da3c1a2ad56fd52c4ae2272ef3de421de8d2047ab1c51fc306d351243f2f5"
+        },
+        "kotlin-stdlib-jdk8-1.7.20.jar": {
+          "bytes": 19805,
+          "cache_relpath": "kotlin/kotlin-stdlib-jdk8-1.7.20.jar",
+          "immutable_pin": true,
+          "sha1": "0eac6656981d9d7156e838467d2d8d79093b1570",
+          "sha256": "1da0d306c995945e1f807240ef64b5cd2dd5ac58612afb1a8596143d10b7ded5"
+        }
+      },
+      "native": {
+        "libonnxruntime.so": {
+          "bytes": 22249560,
+          "elf_load_segments_16k": 4,
+          "immutable_pin": true,
+          "sha256": "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1"
+        },
+        "libsherpa-onnx-jni.so": {
+          "bytes": 6957408,
+          "elf_load_segments_16k": 3,
+          "immutable_pin": true,
+          "sha256": "1df70a2f964d0a5d0ecc91c68fb989c2d3e65a012da20d64e7118994dac49853"
+        }
+      },
+      "notices": {
+        "bytes": 1020,
+        "immutable_pin": true,
+        "repo_relpath": "android/tools/offline-hebrew-NOTICES.txt",
+        "sha256": "4dfa4599e0505cb52f5a526f1f542adba2699b91e519ab2f9ab44886e5c784e3"
+      }
+    }
+  },
+  "recovery_scope": {
+    "fresh_cloud_recovery_complete": false,
+    "mode": "partial_warm_cache_verifier_not_fresh_cloud_recovery",
+    "unverified_fresh_cloud_gaps": [
+      "upstream_sdk_platform_and_build_tools_download_archives",
+      "executed_sdk_host_binaries_aapt2_zipalign_adb",
+      "host_jdk_distribution_archive_and_os_packages",
+      "extracted_gradle_distribution_and_maven_agp_dependency_closure"
+    ]
+  },
+  "schema_version": 1,
+  "security_policy": {
+    "approved_https_hosts": [
+      "github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com",
+      "services.gradle.org"
+    ],
+    "embed_sdk_licenses": false,
+    "forbidden_cache_patterns": [
+      "*.jks",
+      "*.keystore",
+      "keystore.properties",
+      "*.p12",
+      "*.pfx",
+      "*.pem",
+      "*.key",
+      ".env",
+      ".env.*",
+      "*secret*",
+      "*auth_token*",
+      "*access_token*",
+      "*api_token*",
+      "*oauth*",
+      "*credential*"
+    ]
+  }
+}
