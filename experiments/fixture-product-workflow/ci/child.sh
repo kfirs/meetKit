@@ -108,7 +108,8 @@ read -r topology radio <<<"$classification"
 echo "FIXTURE_CHILD:$topology"
 echo "FIXTURE_CHILD:$radio"
 # No gRPC controller is used; explicit port suppresses default listener.
-[[ -z "$(ss -H -ltnp 'sport = :8554')" ]] || { echo FIXTURE_CHILD:HOLD_GRPC_PRESENT;exit 1; }
+grpc_rows=$(timeout -k 1 5 ss -H -ltnp 'sport = :8554') || { echo FIXTURE_CHILD:HOLD_GRPC_READ;exit 1; }
+[[ -z "$grpc_rows" ]] || { echo FIXTURE_CHILD:HOLD_GRPC_PRESENT;exit 1; }
 # Runtime console/ADB ownership positive on exact observed loopback pair or singleton.
 PYTHONPATH="$repo/experiments/full-journey-debug/runner" "$python" - "$epid" <<'PYSOCK'
 import subprocess,sys

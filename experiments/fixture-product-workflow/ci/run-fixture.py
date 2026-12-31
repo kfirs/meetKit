@@ -49,15 +49,31 @@ def find(root,label):
  m=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',nodes[0].get('bounds',''));need(m)
  x,y,X,Y=map(int,m.groups());need(0<=x<X<=720 and 0<=y<Y<=1280 and X-x>=96 and Y-y>=96)
  return (str((x+X)//2),str((y+Y)//2))
-def tap(args,label):
+def tap(args,label,modal_check=None):
  for i in range(5):
-  r=xml();xy=find(r,label)
+  r=xml();
+  if modal_check is not None:modal_check(r)
+  xy=find(r,label)
   if xy is not None:
-   boundary(args);need(find(xml(),label)==xy);sh('input','tap',*xy);return
+   boundary(args);recheck=xml();
+   if modal_check is not None:modal_check(recheck)
+   need(find(recheck,label)==xy);sh('input','tap',*xy);return
   # Only own scroll view, bounded exact swipe for this 720x1280 disposable configuration.
   if i==4:break
   boundary(args);foreground();sh('input','swipe','360','1050','360','350','400')
  raise RuntimeError('target')
+def recognized(root):
+ raw=ui.nodes(root,'Actual synthetic model transcript')
+ prefix='ACTUAL MODEL TEXT · synthetic only · review required\n'
+ tail='\nSynthetic source frames: 254976\nSynthetic fixture provenance: '
+ need(raw.startswith(prefix));text,sep,_=raw[len(prefix):].rpartition(tail)
+ need(bool(sep) and 0<len(text)<=4096);return text
+def modal_oracle(root,recipient,text):
+ expected=recipient+'\n\nOnly this recognized fixed synthetic AAC text, no audio/photos/notes: \n'+text
+ owned=[n.get('text','') for n in root.iter('node') if n.get('package')==P]
+ need(owned.count('Share synthetic transcript only?')==1 and owned.count(expected)==1)
+def share(args,label,recipient,text):
+ tap(args,label);tap(args,'Share synthetic text',lambda r:modal_oracle(r,recipient,text))
 def wait_status(expected,seconds=120):
  end=time.monotonic()+seconds
  while time.monotonic()<end:
@@ -94,8 +110,8 @@ def main():
   j,d=export_journal(args,'journal-first');mark('JOURNAL_FINISHED')
   stage='MODEL';tap(args,'Install verified offline fixture model');wait_status({'MODEL_PACK_VERIFIED'},180);mark('MODEL_VERIFIED')
   stage='ASR';tap(args,'Transcribe fixed synthetic AAC');r=wait_status({'SYNTHETIC_TRANSCRIPT_READY'},180);m=ui.verify(r,'ready',exact_journal(args,j,'journal-asr'))
-  need(m['word_edits']==0 and m['critical_matches']==8 and m['reference_words']==24 and m['frames']==254976);mark('ASR_24_WORDS_8_TERMS')
-  stage='SCRIPTED';tap(args,'Share with scripted test fixture');tap(args,'Share synthetic text');r=wait_status({'SCRIPTED_FIXTURE_REQUEST_ACCEPTED — no AI'})
+  need(m['word_edits']==0 and m['critical_matches']==8 and m['reference_words']==24 and m['frames']==254976);text=recognized(r);mark('ASR_24_WORDS_8_TERMS')
+  stage='SCRIPTED';share(args,'Share with scripted test fixture','Scripted local fixture (not an AI or connected agent)',text);r=wait_status({'SCRIPTED_FIXTURE_REQUEST_ACCEPTED — no AI'})
   ui.verify(r,'scripted-receipt',exact_journal(args,j,'journal-scripted'));tap(args,'Check scripted fixture result');r=wait_status({'FIXTURE_RESULT_STORED_VERIFIED'})
   stored=ui.verify(r,'stored',exact_journal(args,j,'journal-stored'));need(stored['result_kind']=='scripted');mark('SCRIPTED_RESULT_STORED')
   stage='COLD';boundary(args);sh('am','force-stop',P);launch(args);tap(args,'Reopen exact synthetic transcript');r=wait_status({'SYNTHETIC_TRANSCRIPT_REOPENED'})
@@ -103,7 +119,7 @@ def main():
   tap(args,'Check scripted fixture result');r=wait_status({'FIXTURE_RESULT_COLD_READ_VERIFIED'})
   cold_result=ui.verify(r,'cold',exact_journal(args,j,'journal-cold'))
   need(cold_result['displayed_result_sha256']==stored['displayed_result_sha256']);mark('SCRIPTED_RESULT_COLD')
-  stage='MANUAL';tap(args,'Stage synthetic text for manual reviewer');tap(args,'Share synthetic text');r=wait_status({'MANUAL_SYNTHETIC_REQUEST_STAGED — no external delivery'})
+  stage='MANUAL';share(args,'Stage synthetic text for manual reviewer','Manual synthetic reviewer (authenticated test-file return only; not a connected agent)',text);r=wait_status({'MANUAL_SYNTHETIC_REQUEST_STAGED — no external delivery'})
   ui.verify(r,'manual-receipt',exact_journal(args,j,'journal-manual'))
   ex=args.base/'manual-fixture-exchange-v1';ex.mkdir()
   boundary(args)
