@@ -1,5 +1,5 @@
 <resources>
-    <!-- Explicit Settings choice dialogs only, not global theme or OS permissions. -->
+    <!-- Shared app-owned native dark dialogs, not OS permission or document-picker UI. -->
     <style name="MeetMeKitPreferenceDialogTheme" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#FFA24E</item>

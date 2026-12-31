@@ -29,6 +29,6 @@ class FinishUiBoundary(unittest.TestCase):
   self.assertNotIn('finishFeedback',status_line)
   self.assertIn('showFinishFeedback(outcome)',S)
   self.assertIn('message.isEmpty()||finishFeedbackHiddenForStart?View.GONE:View.VISIBLE',S)
-  self.assertIn('if(action.equals("start")){startForegroundService(i);finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}else startService(i)',S)
+  self.assertIn('startService(i);if(action.equals("start")){finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}',S)
   self.assertIn('if(!requestedFinish.isEmpty()&&requestedFinish.equals(finishRequestId)&&requestedFinishAt==finishRequestAt&&!finishTerminal)',S)
 if __name__=='__main__':unittest.main()

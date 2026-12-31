@@ -7,9 +7,14 @@ S=(P/'MainActivity.java').read_text();ORB=(P/'LivingCaptureOrb.java').read_text(
 class NativeErgonomics(unittest.TestCase):
     def test_primary_action_order_and_consent(self):
         body=S.split('setupPanel=section()',1)[1].split('layout=capturePanel;captureActions',1)[0]
-        self.assertLess(body.index('consent=new CheckBox'),body.index('start=button("Start meeting",this::startMeeting)'))
-        self.assertLess(body.index('start=button('),body.index('preferenceSummary='))
-        self.assertLess(body.index('uploadDestination='),body.index('share=new CheckBox'))
+        self.assertLess(body.index('consentNotice=compactLabel("Tap only if everyone agrees to recording and photos."'),body.index('start.setText("Agree & start meeting")'))
+        self.assertIn('start.setOnClickListener(this::startMeeting)',body)
+        self.assertLess(body.index('start.setText('),body.index('share=new Switch'))
+        self.assertLess(body.index('share=new Switch'),body.index('meetingInfoToggle=button('))
+        self.assertLess(body.index('meetingInfoToggle=button('),body.index('preferenceSummary='))
+        self.assertIn('share.setChecked(false);share.setEnabled(false)',body)
+        self.assertIn('Optional destination: "+verifiedOrigin',S)
+        self.assertIn('meetingInfoDetails.setVisibility(View.GONE)',body)
         self.assertIn('share.setOnCheckedChangeListener',body)
         self.assertIn('share.isChecked()&&uploadVerified?"Upload selected · "+verifiedOrigin',S)
         self.assertIn('b.setMinHeight(dp(60))',S)

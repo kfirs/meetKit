@@ -14,7 +14,10 @@ final class OfflineProcessingOptions {
         choices.put(new JSONObject().put("language","he").put("label","Hebrew").put("model_revision",MODEL_REVISION)
                 .put("state","device_and_app_qualification_required").put("runtime_available",false)
                 .put("runtime_status",LocalInstalledHebrewJob.availability("he").getString("state")).put("start_available",false));
-        choices.put(new JSONObject().put("language","en").put("label","English").put("state","unqualified_model").put("start_available",false));
+        choices.put(new JSONObject().put("language","en").put("label","English").put("state","unqualified_model").put("start_available",false)
+                .put("candidate_model_revision",EnglishModelCandidate.REVISION).put("candidate_model_bytes",EnglishModelCandidate.MODEL_BYTES)
+                .put("candidate_model_type",EnglishModelCandidate.MODEL_TYPE).put("candidate_quality_and_device_qualification","pending")
+                .put("runtime_available",EnglishModelCandidate.productAvailable()));
         choices.put(new JSONObject().put("language","mixed").put("label","Mixed Hebrew / English").put("state","unqualified_model").put("start_available",false));
         return new JSONObject().put("selected_language",selected==null?JSONObject.NULL:selected).put("choices",choices)
                 .put("automatic_download",false).put("real_meeting_processing_available",false)

@@ -1,0 +1,12 @@
+MeetMeKit optional offline Hebrew transcription — proposed pilot component notice, not an activation statement.
+Model: zipformer2-66m-streaming-he by Yakov Kolani (thewh1teagle), trained on ivrit.ai Hebrew audio; original INT8 export revision 6c07526ebfdfc71d12ed4ce6aaebe32774a2613a, CC BY 4.0.
+https://huggingface.co/thewh1teagle/zipformer2-66m-streaming-he/tree/6c07526ebfdfc71d12ed4ce6aaebe32774a2613a
+https://creativecommons.org/licenses/by/4.0/
+Training corpus information: https://www.ivrit.ai/en/the-license/
+Base model from k2-fsa/icefall, Apache-2.0. Model files and tokens are the unmodified upstream INT8 export, and the full model card and license texts accompany them.
+Runtime: k2-fsa/sherpa-onnx v2.0.4 official Android AAR, Apache-2.0.
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4
+ONNX Runtime MIT and third-party notices; Kotlin stdlib 1.7.20 Apache-2.0.
+https://github.com/microsoft/onnxruntime
+https://kotlinlang.org/
+No synthetic fixture recordings or TTS model are part of this pack.
