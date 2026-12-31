@@ -24,3 +24,5 @@ MainActivity uses the existing private recorder, explicit visible consent, Andro
 - `android/app/src/main/java/com/inpersonmeetkit/app/ProductPreferences.java`
 - `android/tests/LegacyRecorderSafetyTest.java`
 - `android/tests/test_legacy_capture_safety_source.py`
+
+Source-stage optional normal-Finish proof and local transcript integration are not enabled in this normal package. Existing local capture/export behavior remains the qualified V3 baseline; see [local transcript and selected-agent handoff source](native-transcript-agent-handoff.md) for separate qualification gates.
