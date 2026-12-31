@@ -27,7 +27,7 @@ class PlatformPrivacy(unittest.TestCase):
         self.assertIn('visible&&captureForeground&&!isDestroyed()&&tab==1&&!meeting.isEmpty()',s)
         self.assertIn('meeting.equals(selectedMeeting)&&generation==selectionGeneration',s)
         self.assertIn('PRIORITY_DEFAULT,callback',s);self.assertIn('dispatcher.unregisterOnBackInvokedCallback(callback)',s)
-        self.assertIn('captureForeground=false;cameraForegroundEpoch++;captureOrb.stop()',s);self.assertIn('startGesture.revoke();detailBack.clear();super.onPause()',s)
+        self.assertIn('captureForeground=false;cameraForegroundEpoch++;captureOrb.stop()',s);self.assertIn('startGesture.revoke();detailBack.clear();if(connectionPanel!=null)connectionPanel.detach();retireSelectedAgent();super.onPause()',s)
         self.assertIn('closeSelectedMeeting(){\n        detailBack.clear()',s)
         self.assertIn('onDestroy(){detailBack.clear()',s)
         self.assertIn('selectedPanel.setVisibility(View.VISIBLE);selectedRows.removeAllViews();syncDetailBack()',s)

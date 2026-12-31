@@ -117,6 +117,7 @@ final class LegacyTranscriptProductCoordinator {
             context=c;this.meeting=meeting;sourceVersion=version;this.ids=java.util.Collections.unmodifiableList(new java.util.ArrayList<>(ids));request=req;lease=l;initial=p;
         }
         SelectedTranscriptProjection selected(){return initial;}
+        boolean fastCurrent(SelectedTranscriptProjection expected){return !closed&&expected==initial&&request.current()&&LocalAudioProcessingGate.currentFast(lease);}
         // For the final UI publication only, after background current() succeeds.
         boolean publicationAllowed(){return request.current()&&LocalAudioProcessingGate.currentFast(lease)&&lease.claimPublication();}
         synchronized boolean current(SelectedTranscriptProjection expected)throws Exception{

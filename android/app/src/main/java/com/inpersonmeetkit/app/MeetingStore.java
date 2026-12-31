@@ -219,6 +219,9 @@ final class MeetingStore {
     }
     static synchronized JSONObject finish(Context c,String id)throws Exception{return finish(c,id,null,null);}
     static synchronized JSONObject finish(Context c,String id,LegacyAudioCompletionWriter.Prepared audioSeal,LegacyAudioCompletionWriter.FinishGuard guard)throws Exception{
+        return finish(c,id,audioSeal,guard,null);
+    }
+    static synchronized JSONObject finish(Context c,String id,LegacyAudioCompletionWriter.Prepared audioSeal,LegacyAudioCompletionWriter.FinishGuard guard,ProductLocalCaptureProof.Session product)throws Exception{
         JSONObject j=load(c,id);if(!"finishing".equals(j.optString("state"))||j.has("open_segment")||j.has("open_photo")||"interrupted".equals(j.optString("state")))throw new IOException("Unreviewed partial recording");
         // Atomic normal Finish is the only receipt writer. Unavailable or
         // mismatched proof retains the normal local record without a seal.
@@ -226,7 +229,7 @@ final class MeetingStore {
         if(audioSeal!=null)try{completion=audioSeal.receiptIfCurrent(j,active(c),guard);}catch(Exception unavailable){/* optional proof only */}
         j.remove(LegacyAudioCompletionWriter.FIELD);if(completion!=null)j.put(LegacyAudioCompletionWriter.FIELD,completion);
         j.put("ended_at",now()).put("state","finished").put("delivery",j.getBoolean("automatic_upload")?"pending":j.optBoolean("recovery_required")?"local (recovery)":"local");save(c,j);
-        if(completion!=null)try{LegacyAudioProvenance.publishFromNormalFinish(c,j,completion);}catch(Exception unavailable){/* Normal recording retained; missing private witness holds processing. */}
+        if(completion!=null)try{if(product==null)LegacyAudioProvenance.publishFromNormalFinish(c,j,completion);else product.captureFinished(audioSeal,j,completion);}catch(Exception unavailable){/* Normal recording retained; missing private witness holds processing. */}
         clearFinishedActive(c,id);return j;
     }
     static synchronized void delivery(Context c,String id,String status)throws Exception{JSONObject j=load(c,id);j.put("delivery",status);save(c,j);}
