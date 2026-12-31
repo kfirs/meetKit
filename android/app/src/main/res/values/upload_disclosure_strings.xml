@@ -1,0 +1,14 @@
+<resources>
+    <!-- Display only: never grant upload, change a destination, or alter a receipt. -->
+    <string name="upload_meeting_switch">Upload this meeting</string>
+    <string name="upload_meeting_accessibility">Automatic upload after this meeting finishes</string>
+    <string name="upload_off_unconfigured">Upload off · choose a server in Settings</string>
+    <string name="upload_off_configured">Upload off · automatic upload disabled</string>
+    <string name="upload_selected">Upload selected</string>
+    <string name="upload_destination_unverified">No verified upload destination.</string>
+    <string name="upload_destination">Destination: %1$s</string>
+    <string name="upload_disclosure">Off by default. If enabled, meeting ID, title, timestamps, consent record, item details and eligible audio, photos, notes and marked moments go to your configured HTTPS server after the meeting finishes. Upload may retry in the background.</string>
+    <string name="upload_settings_help">Upload is separate from agent delivery and is chosen per meeting. Your server may store the meeting; its privacy and deletion rules apply.</string>
+    <string name="upload_save_title">Save server for future meetings?</string>
+    <string name="upload_save_message">Only meetings you independently select for automatic upload will be sent to %1$s. Existing meeting destinations stay unchanged.</string>
+</resources>

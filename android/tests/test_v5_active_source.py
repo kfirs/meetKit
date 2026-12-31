@@ -16,17 +16,22 @@ class ActiveV5(unittest.TestCase):
   ids={n.attrib['name'] for n in ET.parse(R/'app/src/main/res/values/product_ui_ids.xml').getroot()};self.assertIn('capture_add_note',ids)
  def test_draft_open_explicit_no_automatic_write_and_exact_owner(self):
   self.assertIn('noteEntry.setVisibility(View.GONE)',S);self.assertIn('noteEntry.setVisibility(View.VISIBLE)',S)
-  draft=S.split('private boolean canOpenNote(',1)[1].split('private void subtle(',1)[0]
-  self.assertIn('owner.equals(activeId)',draft);self.assertIn('owner.equals(CaptureService.notificationMeeting)&&owner.equals(CaptureService.microphoneMeeting)&&!CaptureService.inputUnconfirmed',draft);self.assertIn('noteDraftMeeting.equals(owner)',draft)
-  self.assertIn('Discard draft',draft);self.assertNotIn('MeetingStore.add',draft);self.assertNotIn('add("note"',draft)
-  self.assertIn('!value.isEmpty()&&canOpenNote(noteDraftMeeting))add("note",value,submitted)',S)
-  self.assertIn('if(!noteDraftMeeting.equals(activeId)&&noteEntry.getVisibility()==View.VISIBLE)noteEntry.setVisibility(View.GONE)',S)
-  self.assertIn('NoteDraftPresentation.matches(owner,activeId,noteDraftMeeting,submittedRaw,note.getText().toString())',S)
-  # The isolated emulator workflow/fixture is intentionally not in this baseline.
-  # This test retains the exact product-source assertions; see historical run in docs/VALIDATION.md.
-  self.assertIn('if(kind.equals("note"))completeSavedNote(id,submittedRaw)',S)
-  self.assertIn('if(getCurrentFocus()==note&&note.getWindowToken()!=null)',S)
-  self.assertIn('owner.equals(noteDraftMeeting)&&note.length()==0&&noteEntry.getVisibility()==View.GONE)scroll.scrollTo(0,0)',S)
+  draft=S.split('private static QuickNoteDraft.Scope liveNoteScope()',1)[1].split('private void subtle(',1)[0]
+  self.assertIn('owner.equals(CaptureService.microphoneMeeting)',draft)
+  self.assertIn('scope.meeting.equals(activeId)&&scope.generation.equals(activeAudioGeneration)',draft)
+  self.assertIn('shownEpoch==LocalChanges.BUS.epoch()',draft)
+  self.assertIn('owner.same(current)&&addNote.isEnabled()&&!operation.get()',draft)
+  self.assertNotIn('MeetingStore.add',draft);self.assertNotIn('submitQuickNote()',draft)
+  self.assertIn('button("Discard draft",this::discardQuickNote)',S)
+  self.assertIn('button("Save note",this::submitQuickNote)',S)
+  self.assertIn('quickNote.canSubmit(owner,submitted)||!operation.compareAndSet(false,true)',S)
+  self.assertIn('final QuickNoteDraft.SaveTicket ticket=quickNote.beginSave(owner,submitted)',S)
+  self.assertIn('synchronized(MeetingStore.class)',S)
+  self.assertIn('owner.generation.equals(segment.optString("id"))',S)
+  self.assertIn('MeetingStore.addText(app,owner.meeting,"note",value)',S)
+  self.assertIn('getCurrentFocus()==note&&note.getWindowToken()!=null',S)
+  self.assertIn('quickNote.scope()==null&&noteEntry.getVisibility()==View.GONE)scroll.scrollTo(0,0)',S)
+  # Actual layout/rotation and save interruption remain device qualification gates.
  def test_no_hidden_warning_in_compact_active_copy(self):
   self.assertIn('boolean cleanActiveCopy=!uncertain&&(exactLive||exactPause)&&captureStatus.startsWith',S)
   self.assertIn('captureStatus.split("\\n",-1).length==2',S)

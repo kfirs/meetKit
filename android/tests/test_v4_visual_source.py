@@ -10,7 +10,7 @@ class VisualV4(unittest.TestCase):
  def test_local_badge_exact_and_disclosure_only(self):
   self.assertIn('rid.equals(observedOwner)&&!rprivacy.isEmpty()?rprivacy:"Status unknown"',S)
   self.assertIn('upload instanceof Boolean?((Boolean)upload?"Upload approved":"Local only"):"Status unknown"',S)
-  self.assertIn('share.isChecked()&&uploadVerified?"Upload selected · "+verifiedOrigin',S)
+  self.assertIn('share.isChecked()&&uploadVerified?R.string.upload_selected',S)
   helper=S.split('private void toggleMeetingInfo()',1)[1].split('private void showUploadChoice()',1)[0]
   self.assertIn('meetingInfoDetails.setVisibility(open?View.VISIBLE:View.GONE)',helper)
   self.assertNotIn('setChecked',helper);self.assertNotIn('uploadVerified=',helper)

@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private final HistoryFocusEpoch historyFocus=new HistoryFocusEpoch();
     private LivingCaptureOrb captureOrb;private FrameLayout orbFrame;private LinearLayout hero,heroCopy,captureFooter,noteEntry;private TextView heroHeading,elapsedValue,elapsedCaption;private LinearLayout evidenceChipGroup;private final TextView[] evidenceChipViews=new TextView[3];private final MeetingElapsedDisplay elapsedDisplay=new MeetingElapsedDisplay();private ScrollView scroll;private Button captureNav,meetingsNav,agentsNav;private int tab=0;private String historySignature="";
     private static final int BG=0xff0f0e15, SURFACE=0xff252230, INK=0xfff8f1ea, MUTED=0xffd7cedf, AMBER=0xffffa24e;
-    private EditText title,endpoint,token,note;private TextView consentNotice,titleError;private Switch share;private Button start,pause,photo,mark,addNote,saveNote,finish,saveConfig,retry,history,review,resolvePhoto;
+    private EditText title,endpoint,token,note;private TextView consentNotice,titleError;private Switch share;private Button start,pause,photo,mark,addNote,saveNote,discardNote,finish,saveConfig,retry,history,review,resolvePhoto;
     private boolean setupStartEligible,titleNeedsNewDefault;
     private PairingSettingsPanel connectionPanel; private ProductHebrewSetupPanel hebrewSetupPanel;
     private ProductHebrewDetailPanel productHebrewDetail;
@@ -53,10 +53,11 @@ public class MainActivity extends Activity {
      * qualified same-package host may override this dependency in a future build. */
     SelectedAgentDetailSession.Factory trustedSelectedAgentFactory(){return null;}
 
-    private String pendingMeeting,pendingPhoto,exportMeeting,noteDraftMeeting="";private int pendingPhotoRequest;private long cameraForegroundEpoch;
+    private String pendingMeeting,pendingPhoto,exportMeeting;private int pendingPhotoRequest;
+    private QuickNoteDraft quickNote=new QuickNoteDraft();private boolean updatingNoteView;private long cameraForegroundEpoch;
     private LegacyStartGesture startGesture;private LegacyStartGesture.Tap pendingStartTap;private boolean captureForeground;
     private String finishRequestId="",finishFeedback="";private long finishRequestAt;private boolean finishAwaiting,finishTerminal,finishFeedbackHiddenForStart;
-    private boolean visible;private final LocalRefreshGate refreshGate=new LocalRefreshGate();private LocalChangeBus.Subscription changes;private long shownEpoch=-1;private boolean pollForSafety=true;private String activeId="",activeState="",activePhotoId="";private long lastCommand=0;
+    private boolean visible;private final LocalRefreshGate refreshGate=new LocalRefreshGate();private LocalChangeBus.Subscription changes;private long shownEpoch=-1;private boolean pollForSafety=true;private String activeId="",activeState="",activePhotoId="",activeAudioGeneration="";private long lastCommand=0;
     private LegacyTranscriptProductCoordinator.Request transcriptRequest;private TextView transcriptStatus,modelStatus;private Button transcriptStart,transcriptReopen,transcriptCancel,modelInstall;
     private LinearLayout meetingList,selectedPanel,selectedRows;private TextView selectedHeading,selectedStatus,selectedRange,selectedAgentStatus,selectedTransferDetail;
     private Button selectedPrev,selectedNext,selectedRefresh,selectedExport;
@@ -66,7 +67,7 @@ public class MainActivity extends Activity {
     private int historyPage=0;private List<JSONObject> meetings=Collections.emptyList();private boolean historyTruncated,historyIncomplete;
     private final SharedPreferences.OnSharedPreferenceChangeListener authPrefs=(prefs,key)->LocalChanges.config();
     private long historyRequest=0,historyLoaded=-1;private AtomicBoolean historyWork;private Button previousPage,nextPage;
-    private TextView uploadChoiceSummary,headerPrivacy;private LinearLayout meetingInfoDetails;private Button meetingInfoToggle;private boolean idlePrivacyVerified;private String verifiedOrigin="",verifiedKey="",consentedOrigin="",consentedKey="";
+    private TextView uploadDisclosure,uploadChoiceSummary,headerPrivacy;private LinearLayout meetingInfoDetails;private Button meetingInfoToggle;private boolean idlePrivacyVerified;private String verifiedOrigin="",verifiedKey="",consentedOrigin="",consentedKey="";
     private boolean uploadVerified;
     private ProductPreferences savedPreferences=ProductPreferences.empty(),draftPreferences=ProductPreferences.empty();
     private TextView preferenceSummary,preferenceHelp;private EditText agentName;private Button addAgent,removeAgent,savePreferences;
@@ -75,7 +76,7 @@ public class MainActivity extends Activity {
     private static final AtomicInteger playbackGeneration=new AtomicInteger();private static MediaPlayer player; // playback worker only
     private LocalPlaybackSession localPlayback; // main thread only
 
-    @Override public void onCreate(Bundle b){super.onCreate(b);agentDetailFactory=trustedSelectedAgentFactory();
+    @Override public void onCreate(Bundle b){super.onCreate(b);quickNote=QuickNoteDraft.restore(getLastNonConfigurationInstance());agentDetailFactory=trustedSelectedAgentFactory();
         if(b!=null){pendingMeeting=b.getString("pendingMeeting");pendingPhoto=b.getString("pendingPhoto");pendingPhotoRequest=b.getInt("pendingPhotoRequest",0);exportMeeting=b.getString("exportMeeting");finishRequestId=b.getString("finishRequestId","");finishRequestAt=b.getLong("finishRequestAt");finishFeedback=b.getString("finishFeedback","");finishAwaiting=b.getBoolean("finishAwaiting");finishTerminal=b.getBoolean("finishTerminal");finishFeedbackHiddenForStart=b.getBoolean("finishFeedbackHiddenForStart");}
         scroll=new ScrollView(this);scroll.setFillViewport(true);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(2),dp(16),dp(16));root.setBackgroundColor(BG);root.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);scroll.addView(root);
@@ -104,19 +105,25 @@ public class MainActivity extends Activity {
         layout=capturePanel;setupPanel=section();layout=setupPanel;title=field("Meeting title",false);title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(MeetingStartSetup.MAX_TITLE)});
         titleNeedsNewDefault=false;title.setText(newMeetingTitle());
         titleError=compactLabel("Enter a meeting title.");titleError.setTextColor(AMBER);titleError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);titleError.setVisibility(View.GONE);identify(titleError,"capture_title_error");
-        consentNotice=compactLabel("Tap only if everyone agrees to recording and photos.");consentNotice.setTextColor(MUTED);
-        start=new Button(this);start.setText("Agree & start meeting");start.setSingleLine(false);styleButton(start);recordAction(start);start.setContentDescription("Agree and start meeting. Confirms everyone agrees to recording and photos.");start.setOnClickListener(this::startMeeting);start.setEnabled(false);LinearLayout.LayoutParams startGap=new LinearLayout.LayoutParams(-1,-2);startGap.bottomMargin=dp(8);layout.addView(start,startGap);
-        title.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){refreshStartTitle();}public void afterTextChanged(android.text.Editable e){}});refreshStartTitle();
-        share=new Switch(this);share.setText("Upload this meeting");share.setSingleLine(false);share.setTextColor(tint(INK,0xffa9a0b6,INK));share.setTextSize(14);share.setContentDescription("Automatic upload after this meeting finishes");share.setMinHeight(dp(48));share.setMinimumHeight(dp(48));share.setSwitchMinWidth(dp(48));share.setPadding(0,dp(4),0,dp(4));share.setShowText(false);share.setSaveEnabled(false);share.setChecked(false);share.setEnabled(false);share.setThumbTintList(new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff81758c,AMBER,0xffd7cedf}));share.setTrackTintList(new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff55415f,0xffa66b46,0xff55415f}));layout.addView(share,new LinearLayout.LayoutParams(-1,-2));
-        uploadChoiceSummary=compactLabel("Upload off · stays on this device");uploadChoiceSummary.setTextColor(MUTED);uploadChoiceSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);identify(uploadChoiceSummary,"capture_upload_options");
+        uploadDisclosure=compactLabel(getString(R.string.upload_disclosure)+"\n"+getString(R.string.upload_destination_unverified));uploadDisclosure.setSingleLine(false);uploadDisclosure.setTextColor(MUTED);uploadDisclosure.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);identify(uploadDisclosure,"capture_upload_disclosure");
+        share=new Switch(this);share.setText(R.string.upload_meeting_switch);share.setSingleLine(false);share.setTextColor(tint(INK,0xffa9a0b6,INK));share.setTextSize(14);share.setContentDescription(getString(R.string.upload_meeting_accessibility));share.setMinHeight(dp(48));share.setMinimumHeight(dp(48));share.setSwitchMinWidth(dp(48));share.setPadding(0,dp(4),0,dp(4));share.setShowText(false);share.setSaveEnabled(false);share.setChecked(false);share.setEnabled(false);share.setThumbTintList(new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff81758c,AMBER,0xffd7cedf}));share.setTrackTintList(new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff55415f,0xffa66b46,0xff55415f}));layout.addView(share,new LinearLayout.LayoutParams(-1,-2));
+        uploadChoiceSummary=compactLabel(getString(R.string.upload_off_unconfigured));uploadChoiceSummary.setSingleLine(false);uploadChoiceSummary.setTextColor(MUTED);uploadChoiceSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);identify(uploadChoiceSummary,"capture_upload_options");
         share.setOnCheckedChangeListener((v,checked)->{
             consentedOrigin=checked&&uploadVerified?verifiedOrigin:"";consentedKey=checked&&uploadVerified?verifiedKey:"";
             if(checked&&!uploadVerified)share.setChecked(false);showUploadChoice();
         });
+        consentNotice=compactLabel("Tap only if everyone agrees to recording and photos.");consentNotice.setTextColor(MUTED);
+        start=new Button(this);start.setText("Agree & start meeting");start.setSingleLine(false);styleButton(start);recordAction(start);start.setContentDescription("Agree and start meeting. Confirms everyone agrees to recording and photos.");start.setOnClickListener(this::startMeeting);start.setEnabled(false);LinearLayout.LayoutParams startGap=new LinearLayout.LayoutParams(-1,-2);startGap.bottomMargin=dp(8);layout.addView(start,startGap);
+        title.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){refreshStartTitle();}public void afterTextChanged(android.text.Editable e){}});refreshStartTitle();
         meetingInfoToggle=button("Meeting info ▾",this::toggleMeetingInfo);meetingInfoToggle.setTextSize(14);meetingInfoToggle.setTextColor(MUTED);meetingInfoToggle.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);meetingInfoToggle.setPadding(0,dp(4),0,dp(4));meetingInfoToggle.setBackgroundTintList(null);meetingInfoToggle.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33d5aef5),new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT),null));meetingInfoToggle.setContentDescription("Meeting info, collapsed");identify(meetingInfoToggle,"capture_meeting_info");
         meetingInfoDetails=new LinearLayout(this);meetingInfoDetails.setOrientation(LinearLayout.VERTICAL);setupPanel.addView(meetingInfoDetails,new LinearLayout.LayoutParams(-1,-2));meetingInfoDetails.setVisibility(View.GONE);layout=meetingInfoDetails;compactLabel((Build.VERSION.SDK_INT<29?"Recording requires Android 10 or later.":"Pause for breaks. Segments are limited to 60 minutes or 64 MB.")+"\nThe decorative recording ring is not an audio-level display.").setTextColor(MUTED);preferenceSummary=compactLabel("");preferenceSummary.setTextColor(MUTED);layout=setupPanel;
         layout=capturePanel;captureActions=new LinearLayout(this);captureActions.setOrientation(LinearLayout.VERTICAL);captureActions.setPadding(0,dp(4),0,dp(4));capturePanel.addView(captureActions,new LinearLayout.LayoutParams(-1,-2));layout=captureActions;LinearLayout momentActions=paging();layout=momentActions;photo=momentAction("Take photo","photo",this::camera);addNote=momentAction("Add note","note",this::openNoteDraft);mark=momentAction("Mark important moment","highlight",()->add("highlight","Important moment"));layout=captureActions;
-        noteEntry=section();layout=noteEntry;note=field("Quick note",false);note.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});saveNote=button("Save note",()->{String submitted=note.getText().toString(),value=submitted.trim();if(!value.isEmpty()&&canOpenNote(noteDraftMeeting))add("note",value,submitted);});noteEntry.setVisibility(View.GONE);
+        noteEntry=section();layout=noteEntry;note=field("Quick note",false);note.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);note.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(QuickNoteDraft.MAX_TEXT)});
+        note.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int c,int f){}
+            public void onTextChanged(CharSequence s,int st,int before,int count){if(!updatingNoteView)quickNote.edit(freshNoteScope(),s.toString());}
+            public void afterTextChanged(android.text.Editable e){}
+        });saveNote=button("Save note",this::submitQuickNote);discardNote=button("Discard draft",this::discardQuickNote);subtle(discardNote);noteEntry.setVisibility(View.GONE);
         layout=captureActions;review=button("Review interrupted local media",()->reviewMeeting(activeId,true));
         resolvePhoto=button("Resolve pending photo locally",this::resolvePendingPhoto);
         meetingsPanel=panel();meetingList=new LinearLayout(this);meetingList.setOrientation(LinearLayout.VERTICAL);meetingsPanel.addView(meetingList);layout=meetingList;heading("Previous meetings");recent=label("Loading your local meetings…");recent.setTextColor(MUTED);historyRows=new LinearLayout(this);historyRows.setOrientation(LinearLayout.VERTICAL);layout.addView(historyRows);
@@ -168,7 +175,7 @@ public class MainActivity extends Activity {
         }else compactLabel("No offline processing can start yet. Saving preferences does not download models, start transcription or send any meeting.").setTextColor(MUTED);
         savedPreferences=ProductPreferences.decode(getSharedPreferences("product-display-preferences",0).getString("v1",""));draftPreferences=savedPreferences;
         bindProductPreferences();
-        layout=agentsPanel;layout=section();heading("Private server (existing upload path)");label("Upload is separate from agent delivery. You choose it for each meeting.").setTextColor(MUTED);
+        layout=agentsPanel;layout=section();heading("Private server (existing upload path)");label(getString(R.string.upload_settings_help)).setTextColor(MUTED);
         endpoint=field("HTTPS server origin (optional)",false);token=field("Writer token (never displayed or sent except to this server)",true);token.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
         endpoint.setText(getSharedPreferences("upload-config",0).getString("origin",""));
         android.text.TextWatcher edits=new android.text.TextWatcher(){
@@ -184,9 +191,10 @@ public class MainActivity extends Activity {
     @Override protected void onStart(){super.onStart();visible=true;setupStartEligible=false;start.setEnabled(false);idlePrivacyVerified=false;headerPrivacy.setText("Checking");verifiedOrigin="";verifiedKey="";invalidateUploadConsent();
         Handler mainDispatcher=new Handler(Looper.getMainLooper());LocalChanges.install(mainDispatcher::post);ProductHebrewTrustRegistry.restoreExisting(this);refreshGate.start();pollForSafety=true;shownEpoch=-1;subscribeChanges();getSharedPreferences("upload-config",0).registerOnSharedPreferenceChangeListener(authPrefs);getSharedPreferences("secrets",0).registerOnSharedPreferenceChangeListener(authPrefs);historyRequest++;historyLoaded=-1;refresh();RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
     @Override protected void onResume(){super.onResume();captureForeground=true;if(tab==2&&connectionPanel!=null)connectionPanel.attach();if(tab==2&&hebrewSetupPanel!=null)hebrewSetupPanel.attach();attachProductHebrewDetail();syncDetailBack();markRefreshUnknown();refresh();}
-    @Override protected void onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(hebrewSetupPanel!=null)hebrewSetupPanel.detach();retireProductHebrewDetail();if(startGesture!=null)startGesture.revoke();detailBack.clear();if(connectionPanel!=null)connectionPanel.detach();retireSelectedAgent();super.onPause();}
+    @Override protected void onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();quickNote.suspend();hideNoteDraftView();if(hebrewSetupPanel!=null)hebrewSetupPanel.detach();retireProductHebrewDetail();if(startGesture!=null)startGesture.revoke();detailBack.clear();if(connectionPanel!=null)connectionPanel.detach();retireSelectedAgent();super.onPause();}
     @Override protected void onStop(){super.onStop();cancelTranscript();visible=false;dismissPreferenceChoice();captureOrb.stop();refreshGate.stop();if(changes!=null){changes.close();changes=null;}cancelHistoryRead();getSharedPreferences("upload-config",0).unregisterOnSharedPreferenceChangeListener(authPrefs);getSharedPreferences("secrets",0).unregisterOnSharedPreferenceChangeListener(authPrefs);historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}
-    @Override protected void onDestroy(){detailBack.clear();dismissPreferenceChoice();stopSelectedMedia();retireProductHebrewDetail();if(hebrewSetupPanel!=null)hebrewSetupPanel.detach();if(connectionPanel!=null)connectionPanel.detach();retireSelectedAgent();super.onDestroy();}
+    @Override public Object onRetainNonConfigurationInstance(){return isChangingConfigurations()&&!finishAwaiting?quickNote.retain(liveNoteScope()):null;}
+    @Override protected void onDestroy(){detailBack.clear();quickNote.clear();hideNoteDraftView();dismissPreferenceChoice();stopSelectedMedia();retireProductHebrewDetail();if(hebrewSetupPanel!=null)hebrewSetupPanel.detach();if(connectionPanel!=null)connectionPanel.detach();retireSelectedAgent();super.onDestroy();}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingMeeting",pendingMeeting);b.putString("pendingPhoto",pendingPhoto);b.putInt("pendingPhotoRequest",pendingPhotoRequest);b.putString("exportMeeting",exportMeeting);b.putString("finishRequestId",finishRequestId);b.putLong("finishRequestAt",finishRequestAt);b.putString("finishFeedback",finishFeedback);b.putBoolean("finishAwaiting",finishAwaiting);b.putBoolean("finishTerminal",finishTerminal);b.putBoolean("finishFeedbackHiddenForStart",finishFeedbackHiddenForStart);}
     private final Runnable tick=new Runnable(){public void run(){
         if(!visible)return;
@@ -195,6 +203,8 @@ public class MainActivity extends Activity {
     private void scheduleSafetyPoll(){handler.removeCallbacks(tick);if(visible&&pollForSafety)handler.postDelayed(tick,800);}
     private void markRefreshUnknown(){
         shownEpoch=-1;pollForSafety=true;setupStartEligible=false;start.setEnabled(false);
+        quickNote.retireUnless(liveNoteScope());quickNote.suspend();hideNoteDraftView();
+        addNote.setEnabled(false);saveNote.setEnabled(false);discardNote.setEnabled(false);note.setEnabled(false);
         if(idlePrivacyVerified){idlePrivacyVerified=false;headerPrivacy.setText("Checking");}
     }
     private void subscribeChanges(){
@@ -593,7 +603,14 @@ public class MainActivity extends Activity {
     private void toggleMeetingInfo(){boolean open=meetingInfoDetails.getVisibility()!=View.VISIBLE;meetingInfoDetails.setVisibility(open?View.VISIBLE:View.GONE);meetingInfoToggle.setText(open?"Meeting info ▴":"Meeting info ▾");meetingInfoToggle.setContentDescription("Meeting info, "+(open?"expanded":"collapsed"));}
     private void showUploadChoice(){
         // Display-only; exact checked state/origin/key gates remain in startMeeting.
-        String message=share.isChecked()&&uploadVerified?"Upload selected · "+verifiedOrigin:uploadVerified?"Upload off · stays on this device\nOptional destination: "+verifiedOrigin:"Upload off · local only · configure in Settings";if(!message.contentEquals(uploadChoiceSummary.getText()))uploadChoiceSummary.setText(message);if(idlePrivacyVerified&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending&&!operation.get()){String privacy=share.isChecked()&&uploadVerified?"Upload chosen":"Local only";if(!privacy.contentEquals(headerPrivacy.getText()))headerPrivacy.setText(privacy);}
+        String message=getString(share.isChecked()&&uploadVerified?R.string.upload_selected:uploadVerified?R.string.upload_off_configured:R.string.upload_off_unconfigured);
+        String disclosure=getString(R.string.upload_disclosure)+"\n"+(uploadVerified?getString(R.string.upload_destination,uploadOriginLabel(verifiedOrigin)):getString(R.string.upload_destination_unverified));
+        if(!disclosure.contentEquals(uploadDisclosure.getText()))uploadDisclosure.setText(disclosure);
+        if(!message.contentEquals(uploadChoiceSummary.getText()))uploadChoiceSummary.setText(message);if(idlePrivacyVerified&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending&&!operation.get()){String privacy=share.isChecked()&&uploadVerified?"Upload chosen":"Local only";if(!privacy.contentEquals(headerPrivacy.getText()))headerPrivacy.setText(privacy);}
+    }
+    private String uploadOriginLabel(String origin){
+        return android.text.BidiFormatter.getInstance(getResources().getConfiguration().getLocales().get(0))
+            .unicodeWrap(origin,android.text.TextDirectionHeuristics.LTR);
     }
     private void invalidateUploadConsent(){
         uploadVerified=false;share.setChecked(false);consentedOrigin="";consentedKey="";share.setEnabled(false);
@@ -604,7 +621,7 @@ public class MainActivity extends Activity {
         boolean current=credentialsValid&&LivingProductState.uploadMatches(origin,key,config.getString("origin",""),config.getString("key",""),endpoint.getText().toString(),!token.getText().toString().isEmpty());
         if(!current||!origin.equals(verifiedOrigin)||!key.equals(verifiedKey)){share.setChecked(false);consentedOrigin="";consentedKey="";}
         verifiedOrigin=origin;verifiedKey=key;uploadVerified=current;
-        share.setEnabled(current&&ready&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending);showUploadChoice();
+        showUploadChoice();share.setEnabled(current&&ready&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending);
     }
     private void identify(View view,String name){int id=getResources().getIdentifier(name,"id",getPackageName());if(id!=0)view.setId(id);if("history_row".equals(name)||"audio_play".equals(name)||"photo_view".equals(name))view.setSaveFromParentEnabled(false);}
     private LinearLayout historyPair(boolean horizontal){LinearLayout group=new LinearLayout(this);group.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);group.setBaselineAligned(false);group.setGravity(android.view.Gravity.CENTER_VERTICAL);layout.addView(group,new LinearLayout.LayoutParams(-1,-2));return group;}
@@ -615,11 +632,63 @@ public class MainActivity extends Activity {
     private void styleButton(Button b){b.setTextColor(tint(INK,0xffa9a0b6,0xff17121e));b.setBackgroundTintList(tint(0xff3b304d,0xff272330,0xffc6b2f2));b.setAllCaps(false);b.setTextSize(16);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));}
     private void primary(Button b){b.setBackgroundTintList(tint(AMBER,0xff392c35,AMBER));b.setTextColor(tint(BG,0xffa9a0b6,BG));}
     private Button momentAction(String text,String glyph,Runnable action){Button b=pagingButton(text,action);subtle(b);b.setTextSize(13);b.setMinHeight(dp(64));b.setMinimumHeight(dp(64));b.setPadding(dp(5),dp(6),dp(5),dp(6));b.setCompoundDrawablesWithIntrinsicBounds(null,new MeetingGlyph(glyph,dp(20),INK),null,null);b.setCompoundDrawablePadding(dp(3));LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)b.getLayoutParams();lp.setMargins(dp(3),0,dp(3),0);b.setLayoutParams(lp);return b;}
-    private boolean canOpenNote(String owner){return visible&&captureForeground&&!isDestroyed()&&addNote.isEnabled()&&MeetingStore.validId(owner)&&owner.equals(activeId)&&CaptureService.running&&owner.equals(CaptureService.notificationMeeting)&&owner.equals(CaptureService.microphoneMeeting)&&!CaptureService.inputUnconfirmed&&"recording".equals(activeState);}
-    private void openNoteDraft(){String owner=activeId;if(!canOpenNote(owner))return;
-        if(!noteDraftMeeting.equals(owner)&&note.length()>0){new AlertDialog.Builder(this).setTitle("Previous unsaved note").setMessage("This draft belongs to an earlier meeting and will not be attached here. Discard it to open a new note.").setNegativeButton("Cancel",null).setPositiveButton("Discard draft",(d,w)->{if(canOpenNote(owner)){note.setText("");showNoteDraft(owner);}}).show();return;}
-        showNoteDraft(owner);}
-    private void showNoteDraft(String owner){if(!canOpenNote(owner))return;noteDraftMeeting=owner;noteEntry.setVisibility(View.VISIBLE);note.post(()->{if(!canOpenNote(owner)||!noteDraftMeeting.equals(owner)||!note.isEnabled()||!note.isShown())return;note.requestFocus();note.requestRectangleOnScreen(new Rect(0,0,note.getWidth(),note.getHeight()),false);});}
+    private static QuickNoteDraft.Scope liveNoteScope(){
+        String owner=CaptureService.notificationMeeting,generation=CaptureService.commandGeneration;
+        return CaptureService.running&&!CaptureService.inputUnconfirmed&&owner.equals(CaptureService.microphoneMeeting)?
+            QuickNoteDraft.Scope.of(owner,generation):null;
+    }
+    private QuickNoteDraft.Scope exactNoteScope(){
+        QuickNoteDraft.Scope scope=liveNoteScope();
+        return scope!=null&&scope.meeting.equals(activeId)&&scope.generation.equals(activeAudioGeneration)&&"recording".equals(activeState)&&!finishAwaiting?scope:null;
+    }
+    private QuickNoteDraft.Scope freshNoteScope(){
+        return visible&&captureForeground&&!isDestroyed()&&tab==0&&shownEpoch>=0&&shownEpoch==LocalChanges.BUS.epoch()?exactNoteScope():null;
+    }
+    private boolean canOpenNote(QuickNoteDraft.Scope owner){
+        QuickNoteDraft.Scope current=freshNoteScope();
+        return owner!=null&&owner.same(current)&&addNote.isEnabled()&&!operation.get()&&!CaptureService.busy&&!CaptureService.launchPending;
+    }
+    private void setNoteViewText(String text){
+        if(note==null||text.contentEquals(note.getText()))return;
+        updatingNoteView=true;try{note.setText(text);}finally{updatingNoteView=false;}
+    }
+    private void hideNoteDraftView(){
+        if(noteEntry==null||note==null)return;
+        noteEntry.setVisibility(View.GONE);setNoteViewText("");
+    }
+    private void releaseNoteEditorFocus(){
+        if(note!=null&&getCurrentFocus()==note&&note.getWindowToken()!=null){
+            android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);
+            try{if(ime!=null)ime.hideSoftInputFromWindow(note.getWindowToken(),0);}catch(RuntimeException ignored){/* best-effort only */}
+            note.clearFocus();
+        }
+    }
+    private void discardQuickNote(){quickNote.clear();releaseNoteEditorFocus();hideNoteDraftView();}
+    private void observeQuickNote(boolean good){
+        if(!good||shownEpoch!=LocalChanges.BUS.epoch()){quickNote.retireUnless(liveNoteScope());quickNote.suspend();hideNoteDraftView();return;}
+        QuickNoteDraft.Scope exact=exactNoteScope();quickNote.observe(exact,true);
+        QuickNoteDraft.Scope current=freshNoteScope();
+        if(!canOpenNote(current)||!quickNote.shown(current))hideNoteDraftView();
+        else{
+            setNoteViewText(quickNote.text(current));noteEntry.setVisibility(View.VISIBLE);
+            if(quickNote.takeRestoredReveal(current))note.post(()->{if(canOpenNote(current)&&quickNote.shown(current)&&note.isShown())note.requestRectangleOnScreen(new Rect(0,0,note.getWidth(),note.getHeight()),false);});
+        }
+        if(canOpenNote(current)&&quickNote.takeUnknownNotice(current))toast("Note save not confirmed. Check saved items before adding it again.");
+    }
+    private void openNoteDraft(){
+        QuickNoteDraft.Scope owner=freshNoteScope();if(!canOpenNote(owner))return;
+        if(quickNote.unknown(owner)){
+            new AlertDialog.Builder(this).setTitle("Previous note save not confirmed")
+                .setMessage("The previous note may already be saved. Its submitted text will not be restored or retried. Check saved items before adding it again.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Start blank note",(d,w)->{if(canOpenNote(owner)&&quickNote.acknowledgeUnknownAndOpenBlank(owner))showNoteDraft(owner);}).show();return;
+        }
+        if(quickNote.open(owner))showNoteDraft(owner);
+    }
+    private void showNoteDraft(QuickNoteDraft.Scope owner){
+        if(!canOpenNote(owner)||!quickNote.shown(owner))return;
+        setNoteViewText(quickNote.text(owner));noteEntry.setVisibility(View.VISIBLE);
+        note.post(()->{if(!canOpenNote(owner)||!quickNote.shown(owner)||!note.isEnabled()||!note.isShown())return;note.requestFocus();note.requestRectangleOnScreen(new Rect(0,0,note.getWidth(),note.getHeight()),false);});
+    }
     private void subtle(Button b){b.setBackgroundTintList(null);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33d5aef5),card(0xff211929,0xff55415f),null));b.setTextColor(tint(INK,0xffa9a0b6,INK));b.setTextSize(14);}
     private void recordAction(Button b){b.setMinimumHeight(dp(60));b.setMinHeight(dp(60));b.setTextSize(19);b.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);android.graphics.drawable.StateListDrawable fill=new android.graphics.drawable.StateListDrawable();fill.addState(new int[]{-android.R.attr.state_enabled},card(0xff392c35,0xff57434d));fill.addState(new int[]{},gradientCard(0xffffba77,0xfff58a31,0xffffb36e));b.setBackgroundTintList(null);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x3317121e),fill,null));b.setTextColor(tint(BG,0xffa9a0b6,BG));}
     private void pauseAction(Button b){
@@ -657,7 +726,7 @@ public class MainActivity extends Activity {
         pause.setEnabled(microphoneActive||(active&&live&&ready&&state.equals("paused")&&pendingPhoto==null&&activePhotoId.isEmpty()));
         String pauseLabel=microphoneActive?"Pause microphone":state.equals("paused")?"Resume recording":"Pause microphone";
         if(!pauseLabel.contentEquals(pause.getText()))pause.setText(pauseLabel);
-        boolean capture=active&&live&&ready&&state.equals("recording")&&pendingPhoto==null&&activePhotoId.isEmpty();photo.setEnabled(capture);mark.setEnabled(capture);boolean noteReady=capture&&MeetingStore.validId(activeId)&&activeId.equals(CaptureService.notificationMeeting)&&activeId.equals(CaptureService.microphoneMeeting)&&!CaptureService.inputUnconfirmed;if(!noteDraftMeeting.equals(activeId)&&noteEntry.getVisibility()==View.VISIBLE)noteEntry.setVisibility(View.GONE);addNote.setEnabled(noteReady);saveNote.setEnabled(noteReady);note.setEnabled(noteReady);
+        boolean capture=active&&live&&ready&&state.equals("recording")&&pendingPhoto==null&&activePhotoId.isEmpty();photo.setEnabled(capture);mark.setEnabled(capture);boolean noteReady=capture&&freshNoteScope()!=null;addNote.setEnabled(noteReady);saveNote.setEnabled(noteReady);discardNote.setEnabled(noteReady);note.setEnabled(noteReady);if(!noteReady)hideNoteDraftView();
         finish.setVisibility(active?View.VISIBLE:View.GONE);
         boolean finishing=finishAwaiting||state.equals("finishing");
         finish.setEnabled(!finishing&&active&&ready&&((state.equals("interrupted")&&!live)||(pendingPhoto==null&&activePhotoId.isEmpty()&&(state.equals("recording")||state.equals("paused")))));
@@ -683,7 +752,7 @@ public class MainActivity extends Activity {
         final String requestedFinish=finishTerminal?"":finishRequestId;final long requestedFinishAt=finishRequestAt;
         final String previousOrigin=verifiedOrigin,previousKey=verifiedKey;final boolean previousVerified=uploadVerified;
         IO.execute(()->{
-            String id="",state="",photoId="",display="Ready",origin="",key="",finishState="",persistedStart="",evidenceText="",privacyState="",captureTitle="";boolean ok=true,credentialValid=false;
+            String id="",state="",photoId="",audioGeneration="",display="Ready",origin="",key="",finishState="",persistedStart="",evidenceText="",privacyState="",captureTitle="";boolean ok=true,credentialValid=false;
             try{
                 SharedPreferences config=getSharedPreferences("upload-config",0);origin=config.getString("origin","");key=config.getString("key","");
                 if(!origin.isEmpty()&&!key.isEmpty()&&origin.equals(ServerOrigin.parse(origin))&&getSharedPreferences("secrets",0).contains(key)){
@@ -699,6 +768,7 @@ public class MainActivity extends Activity {
                             MeetingStore.interrupt(this,id);m=MeetingStore.load(this,id);state="interrupted";
                         }
                         JSONObject openPhoto=m.optJSONObject("open_photo");photoId=openPhoto==null?"":openPhoto.optString("id");
+                        JSONObject openAudio=m.optJSONObject("open_segment");audioGeneration=openAudio==null?"":openAudio.optString("id");
                         persistedStart=m.optString("started_at");captureTitle=m.optString("title","Meeting");Object upload=m.opt("automatic_upload");privacyState=upload instanceof Boolean?((Boolean)upload?"Upload approved":"Local only"):"Status unknown";JSONArray evidence=m.getJSONArray("items");if(evidence.length()<=1000){int photos=0,notes=0,marks=0;boolean complete=true;for(int i=0;i<evidence.length();i++){JSONObject item=evidence.optJSONObject(i);if(item==null){complete=false;break;}String kind=item.optString("kind");if("photo".equals(kind))photos++;else if("note".equals(kind))notes++;else if("highlight".equals(kind))marks++;else if(!"audio".equals(kind)){complete=false;break;}}evidenceText=complete?photos+" photos · "+notes+" notes · "+marks+" highlights":evidence.length()+" saved items";}else evidenceText=evidence.length()+" saved items";
                         display=state.toUpperCase(Locale.ROOT)+" • "+m.optString("title")+" • "+evidence.length()+" saved items"+(photoId.isEmpty()?"":"\nPhoto pending — pause microphone any time; return from camera or resolve locally after pausing.");
                     }
@@ -706,13 +776,13 @@ public class MainActivity extends Activity {
                 if(id.isEmpty()&&CaptureOwnership.provisionedOrRequired(this)&&CaptureOwnership.current(this).mode==CaptureOwnership.Mode.CANONICAL){ok=false;display="Another local capture requires review. New recording is blocked."; }
                 if(MeetingStore.validId(requestedFinish)){try{finishState=MeetingStore.load(this,requestedFinish).optString("state");}catch(Exception unavailable){finishState="unavailable";}}
             }catch(Exception e){ok=false;display="Meeting data unavailable. Local files retained.";}
-            final String rid=id,rs=state,rp=photoId,rd=display,rf=finishState,rstart=persistedStart,revidence=evidenceText,rprivacy=privacyState,rtitle=captureTitle;final boolean good=ok,checked=credentialValid;final String savedOrigin=origin,savedKey=key;
+            final String rid=id,rs=state,rp=photoId,rgen=audioGeneration,rd=display,rf=finishState,rstart=persistedStart,revidence=evidenceText,rprivacy=privacyState,rtitle=captureTitle;final boolean good=ok,checked=credentialValid;final String savedOrigin=origin,savedKey=key;
             handler.post(()->{
                 if(requestedEpoch!=LocalChanges.BUS.epoch()&&visible){markRefreshUnknown();refreshGate.invalidate();}
                 if(!refreshGate.complete(ticket,true)){drainRefresh();scheduleSafetyPoll();return;}
                 if(isDestroyed()||!visible)return;
                 shownEpoch=requestedEpoch;
-                activeId=rid;activeState=rs;activePhotoId=rp;
+                activeId=rid;activeState=rs;activePhotoId=rp;activeAudioGeneration=rgen;
                 if(pendingPhoto!=null&&(!pendingPhoto.equals(rp)||!rid.equals(pendingMeeting))){pendingPhoto=null;pendingMeeting=null;pendingPhotoRequest=0;}
                 // A new, exact, admitted recorder supersedes old Finish feedback. Dispatch alone does not.
                 if(!finishRequestId.isEmpty()&&!finishRequestId.equals(rid)&&"recording".equals(rs)&&good&&CaptureService.running&&!CaptureService.inputUnconfirmed&&rid.equals(CaptureService.microphoneMeeting)){
@@ -739,6 +809,7 @@ public class MainActivity extends Activity {
                 boolean exactPause=CaptureService.running&&"paused".equals(rs)&&MeetingStore.validId(rid)&&rid.equals(observedOwner)&&!MeetingStore.validId(CaptureService.microphoneMeeting);String shownStatus=friendlyIdle?"Ready · no meeting recording":captureStatus;boolean cleanActiveCopy=!uncertain&&(exactLive||exactPause)&&captureStatus.startsWith((exactLive?"Microphone recording":"Paused · microphone off")+"\n")&&captureStatus.split("\n",-1).length==2;if(cleanActiveCopy){String title=rtitle.replace('\n',' ').replace('\r',' ');shownStatus=(exactLive?"Microphone recording":"Paused · microphone off")+"\n"+LegacySelectedMeeting.limited(title,80);}if(!shownStatus.contentEquals(status.getText()))status.setText(shownStatus);String elapsed=good?elapsedDisplay.observe(rid,rstart,System.currentTimeMillis(),SystemClock.elapsedRealtime(),!uncertain&&(exactLive||exactPause)):MeetingElapsedDisplay.UNKNOWN;if(!elapsed.contentEquals(elapsedValue.getText()))elapsedValue.setText(elapsed);String elapsedDescription="Meeting elapsed (includes breaks): "+(MeetingElapsedDisplay.UNKNOWN.equals(elapsed)?"unavailable":elapsed);if(!elapsedDescription.contentEquals(elapsedValue.getContentDescription()==null?"":elapsedValue.getContentDescription()))elapsedValue.setContentDescription(elapsedDescription);String chips=!uncertain&&(exactLive||exactPause)?revidence:"";showEvidenceChips(chips);
                 boolean ready=good&&!operation.get()&&!CaptureService.busy&&!CaptureService.launchPending&&SystemClock.elapsedRealtime()-lastCommand>300;
                 controls(!rid.isEmpty(),CaptureService.running,rs,ready);
+                observeQuickNote(good);
                 refreshUploadConsent(savedOrigin,savedKey,checked,ready);
                 pollForSafety=changes==null||changes.retired()||!friendlyIdle||!ready||(!finishRequestId.isEmpty()&&!finishTerminal);
                 if(ready&&!CaptureService.running&&activeId.isEmpty())startHistoryRead();
@@ -827,7 +898,7 @@ public class MainActivity extends Activity {
             String origin=UploadJob.endpoint(endpoint.getText().toString());String candidate=token.getText().toString().trim();SharedPreferences config=getSharedPreferences("upload-config",0);
             if(candidate.isEmpty()&&origin.equals(config.getString("origin",""))&&!config.getString("key","").isEmpty()){toast("Private server already saved.");return;}
             if(candidate.isEmpty()){toast("A writer token is required when setting or changing the server.");return;}
-            new AlertDialog.Builder(this).setTitle("Save server for future meetings?").setMessage("Only meetings you independently select for automatic upload will be sent to "+origin+". Existing meeting destinations won't change.").setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,w)->perform(()->{String k=Secrets.put(this,candidate);if(!config.edit().putString("origin",origin).putString("key",k).commit())throw new IOException();LocalChanges.config();},()->{invalidateUploadConsent();endpoint.setText(origin);token.setText("");toast("Private server saved. Opt in again for each meeting.");},"Could not save server.")).show();
+            new AlertDialog.Builder(this).setTitle(R.string.upload_save_title).setMessage(getString(R.string.upload_save_message,uploadOriginLabel(origin))).setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,w)->perform(()->{String k=Secrets.put(this,candidate);if(!config.edit().putString("origin",origin).putString("key",k).commit())throw new IOException();LocalChanges.config();},()->{invalidateUploadConsent();endpoint.setText(origin);token.setText("");toast("Private server saved. Opt in again for each meeting.");},"Could not save server.")).show();
         }catch(Exception e){toast("Enter a valid HTTPS server and writer token.");}
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] grant){super.onRequestPermissionsResult(r,p,grant);if(grant.length>0&&grant[0]==PackageManager.PERMISSION_GRANTED)toast("Permission granted. Tap Agree & start meeting again when everyone agrees.");else toast("Microphone and visible recording notification required.");refresh();}
@@ -853,15 +924,45 @@ public class MainActivity extends Activity {
         String actualMic=CaptureService.microphoneMeeting;if(MeetingStore.validId(actualMic)){captureOrb.stop();command("pause",actualMic);return;}
         if(CaptureService.running&&!CaptureService.busy&&"paused".equals(activeState)&&activePhotoId.isEmpty()&&pendingPhoto==null)command("resume");
     }
-    private void add(String kind,String text){add(kind,text,null);}
-    private void add(String kind,String text,String submittedRaw){String id=activeId;perform(()->{JSONObject m=MeetingStore.load(this,id);if(!"recording".equals(m.optString("state")))throw new IOException();MeetingStore.addText(this,id,kind,text);},()->{if(kind.equals("note"))completeSavedNote(id,submittedRaw);},"Could not save note.");}
-    private boolean exactNoteRecording(String owner){return MeetingStore.validId(owner)&&owner.equals(activeId)&&CaptureService.running&&"recording".equals(activeState)&&owner.equals(CaptureService.notificationMeeting)&&owner.equals(CaptureService.microphoneMeeting)&&!CaptureService.inputUnconfirmed;}
-    private void completeSavedNote(String owner,String submittedRaw){
-        if(!NoteDraftPresentation.matches(owner,activeId,noteDraftMeeting,submittedRaw,note.getText().toString()))return;
-        // The journal append returned success and the identical submitted draft is still current.
-        note.setText("");if(!NoteDraftPresentation.mayCollapse(exactNoteRecording(owner),visible&&captureForeground&&!isDestroyed(),tab==0))return;
-        if(getCurrentFocus()==note&&note.getWindowToken()!=null){android.view.inputmethod.InputMethodManager ime=getSystemService(android.view.inputmethod.InputMethodManager.class);try{if(ime!=null)ime.hideSoftInputFromWindow(note.getWindowToken(),0);}catch(RuntimeException ignored){/* best-effort only */}note.clearFocus();}
-        noteEntry.setVisibility(View.GONE);scroll.post(()->{if(NoteDraftPresentation.mayCollapse(exactNoteRecording(owner),visible&&captureForeground&&!isDestroyed(),tab==0)&&owner.equals(noteDraftMeeting)&&note.length()==0&&noteEntry.getVisibility()==View.GONE)scroll.scrollTo(0,0);});
+    private void add(String kind,String text){String id=activeId;perform(()->{JSONObject m=MeetingStore.load(this,id);if(!"recording".equals(m.optString("state")))throw new IOException();MeetingStore.addText(this,id,kind,text);},()->{},"Could not save note.");}
+    private void submitQuickNote(){
+        QuickNoteDraft.Scope owner=freshNoteScope();String submitted=note.getText().toString();
+        if(!canOpenNote(owner)||!note.isShown()||!note.isEnabled()||!quickNote.canSubmit(owner,submitted)||!operation.compareAndSet(false,true))return;
+        final QuickNoteDraft.SaveTicket ticket=quickNote.beginSave(owner,submitted);
+        if(ticket==null){operation.set(false);return;}
+        final String value=submitted.trim();final Context app=getApplicationContext();
+        // The explicit save consumes its text before any background write. A
+        // rotation can retain a completion ticket, never the submitted text.
+        releaseNoteEditorFocus();hideNoteDraftView();LocalChanges.capture();controls(!activeId.isEmpty(),CaptureService.running,activeState,false);
+        try{IO.execute(()->{
+            boolean saved=false;
+            try{writeQuickNote(app,owner,value);saved=true;}
+            catch(Exception ignored){/* append acknowledgement unknown: never retry */}
+            finally{ticket.settle(saved);handler.post(()->completeQuickNoteSave(ticket));}
+        });}catch(RejectedExecutionException unavailable){ticket.settle(false);completeQuickNoteSave(ticket);}
+    }
+    /** Worker only: retain the existing MeetingStore monitor from the durable
+     * active/recording/open-segment check through the existing synchronized append.
+     * Finish/Pause journal transitions cannot interleave between check and append. */
+    private static void writeQuickNote(Context app,QuickNoteDraft.Scope owner,String value)throws Exception{
+        synchronized(MeetingStore.class){
+            if(owner==null||value==null||value.length()>QuickNoteDraft.MAX_TEXT||value.trim().isEmpty()
+                ||!owner.meeting.equals(MeetingStore.active(app)))throw new IOException("Quick note owner unavailable");
+            JSONObject m=MeetingStore.load(app,owner.meeting);JSONObject segment=m.optJSONObject("open_segment");
+            if(!"recording".equals(m.optString("state"))||segment==null||!owner.generation.equals(segment.optString("id"))
+                ||!owner.same(liveNoteScope())||CaptureService.busy||CaptureService.launchPending)throw new IOException("Quick note recorder changed");
+            MeetingStore.addText(app,owner.meeting,"note",value);
+        }
+    }
+    private void completeQuickNoteSave(QuickNoteDraft.SaveTicket ticket){
+        operation.set(false);LocalChanges.capture();
+        if(isDestroyed()||!visible)return;
+        QuickNoteDraft.Scope exact=exactNoteScope();
+        if(quickNote.completeSaved(exact,ticket)&&NoteDraftPresentation.mayCollapse(true,captureForeground,tab==0)){
+            releaseNoteEditorFocus();
+            scroll.post(()->{if(ticket.scope.same(exactNoteScope())&&visible&&captureForeground&&!isDestroyed()&&tab==0&&quickNote.scope()==null&&noteEntry.getVisibility()==View.GONE)scroll.scrollTo(0,0);});
+        }
+        refresh();
     }
     private void showFinishFeedback(String message){
         finishFeedback=message;if(finishFeedbackView==null)return;
@@ -870,6 +971,7 @@ public class MainActivity extends Activity {
     }
     private void finishMeeting(){
         if(activeId.isEmpty()||finishAwaiting)return;
+        discardQuickNote();
         if(!CaptureService.running){reviewMeeting(activeId,true);return;}
         if("interrupted".equals(activeState)){toast("Release the microphone before reviewing this interrupted meeting.");return;}
         captureOrb.stop();command("finish");

@@ -54,6 +54,7 @@
     <item name="settings_language_availability" type="id"/>
     <item name="capture_elapsed" type="id"/>
     <item name="capture_upload_options" type="id"/>
+    <item name="capture_upload_disclosure" type="id"/>
     <item name="capture_privacy_badge" type="id"/>
     <item name="capture_add_note" type="id"/>
     <item name="settings_agent_option" type="id"/>

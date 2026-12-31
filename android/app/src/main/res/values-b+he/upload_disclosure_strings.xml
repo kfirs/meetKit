@@ -1,0 +1,14 @@
+<resources>
+    <!-- Display only; preserve the URI and all original consent checks. -->
+    <string name="upload_meeting_switch">העלאת הפגישה הזו</string>
+    <string name="upload_meeting_accessibility">העלאה אוטומטית לאחר סיום הפגישה</string>
+    <string name="upload_off_unconfigured">העלאה כבויה · בחירת שרת בהגדרות</string>
+    <string name="upload_off_configured">העלאה כבויה · אין העלאה אוטומטית</string>
+    <string name="upload_selected">העלאה נבחרה</string>
+    <string name="upload_destination_unverified">אין יעד העלאה מאומת.</string>
+    <string name="upload_destination">יעד: %1$s</string>
+    <string name="upload_disclosure">כבוי כברירת מחדל. אם תפעילו, מזהה הפגישה, שם הפגישה, זמני התיעוד, אישור ההסכמה, פרטי הפריטים וההקלטה, התמונות, ההערות והרגעים המסומנים שאושרו יישלחו לאחר סיום הפגישה לשרת שהגדרתם בחיבור HTTPS. ההעלאה עשויה להתחדש ברקע.</string>
+    <string name="upload_settings_help">העלאה נפרדת משליחה לסוכן ונבחרת לכל פגישה. השרת שלכם עשוי לשמור את הפגישה; תנאי הפרטיות והמחיקה שלו חלים.</string>
+    <string name="upload_save_title">לשמור שרת לפגישות עתידיות?</string>
+    <string name="upload_save_message">רק פגישות שבחרתם בנפרד להעלות אוטומטית יישלחו אל %1$s. יעדי פגישות קיימות יישארו ללא שינוי.</string>
+</resources>
