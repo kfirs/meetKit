@@ -61,14 +61,26 @@ final class AndroidPinnedHebrewAsr {
         // Assets are read-only packaged lab assets, not user paths, network or
         // downloadable model catalog. Check each exact size/hash before JNI.
         verifyPinnedAssets(name->assets.open("models/"+name,AssetManager.ACCESS_STREAMING),stop);gate.check();check(stop);
+        return openFixed(assets,"models/encoder.int8.onnx","models/decoder.int8.onnx","models/joiner.int8.onnx","models/tokens.txt",stop,gate);
+    }
+    // Separate installed-product bridge; no package gate or caller changed.
+    // The trusted caller must retain its current verified setup/pack lease
+    // throughout JNI use and fail closed when it is lost.
+    static Engine openInstalled(LocalHebrewModelPack.Pack.VerifiedLease pack,SealedAacPcm.Cancellation stop,LocalTranscriptVersions.Gate gate)throws Exception{
+        require(pack!=null&&Looper.myLooper()!=Looper.getMainLooper(),"dedicated_worker_required");
+        gate.check();check(stop);
+        File encoder=pack.exactFile("encoder.int8.onnx"),decoder=pack.exactFile("decoder.int8.onnx"),joiner=pack.exactFile("joiner.int8.onnx"),tokens=pack.exactFile("tokens.txt");
+        gate.check();return openFixed(null,encoder.getPath(),decoder.getPath(),joiner.getPath(),tokens.getPath(),stop,gate);
+    }
+    private static Engine openFixed(AssetManager assets,String encoder,String decoder,String joiner,String tokens,SealedAacPcm.Cancellation stop,LocalTranscriptVersions.Gate gate)throws Exception{
         Class<?> transType=type("OnlineTransducerModelConfig"),modelType=type("OnlineModelConfig"),
                 featType=type("FeatureConfig"),configType=type("OnlineRecognizerConfig"),
                 recognizerType=type("OnlineRecognizer"),streamType=type("OnlineStream");
-        Object trans=construct(transType);set(trans,"setEncoder",String.class,"models/encoder.int8.onnx");
-        set(trans,"setDecoder",String.class,"models/decoder.int8.onnx");
-        set(trans,"setJoiner",String.class,"models/joiner.int8.onnx");
+        Object trans=construct(transType);set(trans,"setEncoder",String.class,encoder);
+        set(trans,"setDecoder",String.class,decoder);
+        set(trans,"setJoiner",String.class,joiner);
         Object model=construct(modelType);set(model,"setTransducer",transType,trans);
-        set(model,"setTokens",String.class,"models/tokens.txt");set(model,"setModelType",String.class,"zipformer2");
+        set(model,"setTokens",String.class,tokens);set(model,"setModelType",String.class,"zipformer2");
         set(model,"setProvider",String.class,"cpu");set(model,"setNumThreads",int.class,4);
         Object features=construct(featType);set(features,"setSampleRate",int.class,16000);set(features,"setFeatureDim",int.class,80);
         Object config=construct(configType);set(config,"setModelConfig",modelType,model);

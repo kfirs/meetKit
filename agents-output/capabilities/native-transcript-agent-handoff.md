@@ -49,3 +49,13 @@ The [durable host reference](../../docs/LOCAL_HEBREW_DURABLE_AUTHORITY_FIXTURE.m
 The [disabled Android SQLite product-local authority adapter](../../docs/LOCAL_HEBREW_ANDROID_SQLITE_AUTHORITY.md) adds actual dedicated private schema/transaction source (not registered). Shared SQL engine tested through real host SQLite with immutable action/meeting/epoch/revision events, expected-epoch floor, durable pending disconnect and atomic consumption+retirement, rollback/kill/cold checks; exact Android API35 compile only, no Android runtime. Trusted product owner/artifact/pack/epoch, original normal Begin/Finish writer proof and actual private Android transaction/lifecycle tests remain required. No app or agent capability activation.
 
 The separately reviewed [disabled original capture witness](../../docs/LOCAL_HEBREW_ORIGINAL_CAPTURE_WITNESS.md) is now included in this source consolidation. Its schema v2 supersedes the preceding historical v1 adapter snapshot (no migration or destructive recreation). Exact fresh normal local-only Begin admission is optional and bounded; only validated ordinary Finish can publish the immutable original witness. Provider remains null, no retrospective proof or inference caller is registered, trust provisioning and actual Android qualification are held. No change to external agent activation or consent.
+
+
+## One-time offline Hebrew setup (disabled source)
+
+[Explicit owner-only setup](../../docs/LOCAL_HEBREW_ONE_TIME_SETUP.md) adds a default-unavailable Settings panel, trusted injected installed-package/asset verification, exclusive private pack import and SQLite setup receipt. Cold exact receipt check is read-only; no runtime authority, recording, upload or agent activation follows from it.
+
+The [disabled product-local Hebrew execution adapter](../../docs/LOCAL_HEBREW_EXECUTION.md) composes exact original writer proof, current immutable setup receipt, existing capture exclusion/decoder/streaming native bridge, trusted local Transcribe/Reopen event and typed private result. Source-only abstract Android host, no production trust/commit authority or caller registered; no external agent. Strict initial 15-minute/128 MiB worker limit, actual ARM64 and long-meeting performance held.
+
+## Selected local Hebrew detail (source stage)
+The [local transcript presentation](../../docs/LOCAL_HEBREW_DETAIL_UI.md) adds compact selected-meeting controls behind a null normal-app binding. A qualified future host must grant fresh local owner action, original recorder witness, verified pack and exact current selection; no automatic inference, agent transfer or retrofit. The existing isolated journeytest path is unchanged.
