@@ -29,3 +29,7 @@ A separate unregistered pairing-status parser validates the exact already-approv
 # Verification
 
 Source-stage host checks and independent prior Android synthetic fixture evidence are distinct. The actual normal recorder, native deployment on Samsung, real recipient pairing and agent connection remain unqualified for this source. See [staged product integration](../../docs/LOCAL_FLOW_STAGED_INTEGRATION.md). Existing capture, history, local export and optional upload route remain separate from selected-transcript delivery.
+
+An additive unregistered [owner pairing client source-stage](../../docs/OWNER_PAIRING_CLIENT_STAGE.md) can exercise explicit owner/agent enrollment and revalidate exact server status per send/pull in local synthetic ASGI tests. It introduces no caller, live channel, credential persistence, or normal-package activation and does not widen selected scope.
+
+The additive unregistered [Settings pairing state/UX](../../docs/SETTINGS_PAIRING_UX.md) source adds exact private metadata journal contract, noncreating unknown proposal lookup and explicit disconnect tombstone, with local synthetic lost-response/cold reconciliation. No actual Settings UI, credential persistence, normal-package or provider activation.
