@@ -24,3 +24,7 @@ MainActivity uses the existing private recorder, explicit visible consent, Andro
 - `android/app/src/main/java/com/inpersonmeetkit/app/ProductPreferences.java`
 - `android/tests/LegacyRecorderSafetyTest.java`
 - `android/tests/test_legacy_capture_safety_source.py`
+
+# Camera safety source-stage follow-up
+
+See [camera storage safety follow-up](../../docs/CAMERA_STORAGE_SAFETY_FOLLOWUP.md) for bounded JPEG validation, private pre-publish temporary cleanup and explicit retained-source admission limits. Hardware, HDR and retained-source deletion remain separately qualified; no transfer eligibility change.
