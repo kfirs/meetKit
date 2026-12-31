@@ -1,6 +1,9 @@
 package com.inpersonmeetkit.app;
 
 import android.app.Activity;
+import android.annotation.SuppressLint;
+import android.text.BidiFormatter;
+import java.text.NumberFormat;
 import android.text.InputFilter;
 import android.view.View;
 import android.widget.*;
@@ -11,6 +14,9 @@ import java.util.function.BooleanSupplier;
 /** Standalone native selected-detail panel. Normal construction has no trusted binding;
  * Listen is deliberately disabled in all variants until a separate verified clip player exists.
  * Caller must detach on selection/visibility loss, pause and destruction. */
+// Programmatic only: a real Activity and optional verified Binding are required for
+// lifecycle fencing. XML/tool inflation with arbitrary Context must not create authority.
+@SuppressLint("ViewConstructor")
 final class SpeakerReviewPanel extends LinearLayout {
     private static final int MUTED=0xffd7cedf,INK=0xfff8f1ea;
     private static final Executor WORK=new ThreadPoolExecutor(0,1,20,TimeUnit.SECONDS,new SynchronousQueue<>(),
@@ -25,17 +31,17 @@ final class SpeakerReviewPanel extends LinearLayout {
     SpeakerReviewPanel(Activity a){this(a,null);}
     SpeakerReviewPanel(Activity a,SpeakerReviewSelection.Binding b){
         super(a);owner=a;binding=b;setOrientation(VERTICAL);setSaveEnabled(false);
-        label(this,"Review speakers");
-        label(this,"Estimated speakers are separate for each recording section. Names are optional and stay in this review.");
-        status=label(this,"Speaker review unavailable: no verified local speaker timeline.");
+        label(this,str(R.string.speaker_review_heading));
+        label(this,str(R.string.speaker_review_intro));
+        status=label(this,str(R.string.speaker_review_unavailable));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        open=button(this,"Review saved speakers",()->performOpen());
+        open=button(this,str(R.string.speaker_review_open),()->performOpen());
         rows=new LinearLayout(a);rows.setOrientation(VERTICAL);rows.setSaveEnabled(false);addView(rows,new LayoutParams(-1,-2));
-        previous=button(this,"Previous speakers",()->move(-SpeakerReviewPresenter.PAGE));
-        next=button(this,"Next speakers",()->move(SpeakerReviewPresenter.PAGE));
-        editorLabel=label(this,"");name=new EditText(a);name.setTextColor(INK);name.setHint("Optional speaker name");name.setContentDescription("Optional local speaker name");name.setMinHeight(dp(48));name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});name.setSingleLine(false);name.setSaveEnabled(false);name.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);name.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);addView(name,new LayoutParams(-1,-2));
-        save=button(this,"Save local name",()->assign(false));clear=button(this,"Remove local name",()->assign(true));
-        listen=button(this,"Listen to sample (unavailable)",()->{});listen.setEnabled(false);
+        previous=button(this,str(R.string.speaker_review_previous),()->move(-SpeakerReviewPresenter.PAGE));
+        next=button(this,str(R.string.speaker_review_next),()->move(SpeakerReviewPresenter.PAGE));
+        editorLabel=label(this,"");name=new EditText(a);name.setTextColor(INK);name.setHint(str(R.string.speaker_review_optional_name));name.setContentDescription(str(R.string.speaker_review_name_description));name.setMinHeight(dp(48));name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});name.setSingleLine(false);name.setSaveEnabled(false);name.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);name.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);addView(name,new LayoutParams(-1,-2));
+        save=button(this,str(R.string.speaker_review_save_name),()->assign(false));clear=button(this,str(R.string.speaker_review_remove_name),()->assign(true));
+        listen=button(this,str(R.string.speaker_review_listen_unavailable),()->{});listen.setEnabled(false);
         render();
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -45,19 +51,19 @@ final class SpeakerReviewPanel extends LinearLayout {
     void attach(SpeakerReviewSelection.Scope scope,BooleanSupplier exactVisible){
         detach();visible=Objects.requireNonNull(exactVisible);
         if(binding!=null&&scope!=null&&visible.getAsBoolean()&&!owner.isDestroyed()&&!owner.isFinishing()){
-            selection=new SpeakerReviewSelection(scope,binding);status.setText("Open the verified saved speaker review.");
+            selection=new SpeakerReviewSelection(scope,binding);status.setText(str(R.string.speaker_review_ready));
         }
         render();
     }
     void detach(){
         SpeakerReviewSelection old=selection;selection=null;visible=()->false;busy=false;opened=false;offset=0;page=Collections.emptyList();chosen=null;name.setText("");
         if(old!=null){old.retire();try{WORK.execute(old::close);}catch(RejectedExecutionException ignored){/* active worker retires in finally; no transport or durable state */}}
-        status.setText("Speaker review unavailable: no verified local speaker timeline.");render();
+        status.setText(str(R.string.speaker_review_unavailable));render();
     }
     private interface Work {SpeakerReviewSelection.Page run(SpeakerReviewSelection s)throws Exception;}
     private void submit(Work work,int proposedOffset){
         if(!current()||busy||!selection.available())return;
-        final SpeakerReviewSelection exact=selection;busy=true;render();status.setText("Checking saved speaker review…");
+        final SpeakerReviewSelection exact=selection;busy=true;render();status.setText(str(R.string.speaker_review_checking));
         try{
             WORK.execute(()->{
                 SpeakerReviewSelection.Page result=null;
@@ -68,7 +74,7 @@ final class SpeakerReviewPanel extends LinearLayout {
                     if(selection!=exact){exact.close();return;}
                     if(!current()||!exact.available()||out==null){detach();return;}
                     busy=false;opened=true;page=out.rows;offset=proposedOffset;chosen=null;name.setText("");
-                    status.setText((page.isEmpty()?"No more estimated speakers.":"Estimated speakers · local review only")+"\nUnknown word supports: "+out.unknownWords+" · overlap: "+out.overlapWords+". Unknowns are never assigned a name.");render();
+                    status.setText(owner.getString(R.string.speaker_review_status_summary,str(page.isEmpty()?R.string.speaker_review_no_more:R.string.speaker_review_estimated_local),out.unknownWords,out.overlapWords));render();
                 });
             });
         }catch(RejectedExecutionException unavailable){detach();}
@@ -82,20 +88,28 @@ final class SpeakerReviewPanel extends LinearLayout {
         if(!remove&&text.trim().isEmpty())return;
         final int existing=offset;submit(s->s.assign(k,text,true,existing),existing);
     }
-    private static String seconds(long frame){return String.format(Locale.ROOT,"%.1f s",frame/(double)SpeakerTimestampAdapter.RATE);}
+    private String str(int id){return owner.getString(id);}
+    private Locale locale(){return getResources().getConfiguration().getLocales().get(0);}
+    private String wrap(String value){return BidiFormatter.getInstance(locale()).unicodeWrap(value);}
+    private String anonymous(SpeakerReviewPresenter.Row r){return owner.getString(R.string.speaker_review_anonymous,r.sectionNumber,r.speakerNumber);}
+    private String display(SpeakerReviewPresenter.Row r){String a=anonymous(r);return r.localAlias==null?a:owner.getString(R.string.speaker_review_named,wrap(a),wrap(r.localAlias));}
+    private String seconds(long frame){
+        NumberFormat n=NumberFormat.getNumberInstance(locale());n.setGroupingUsed(false);n.setMinimumFractionDigits(1);n.setMaximumFractionDigits(1);
+        return owner.getString(R.string.speaker_review_seconds,n.format(frame/(double)SpeakerTimestampAdapter.RATE));
+    }
     private void render(){
         boolean live=current(),show=live&&chosen!=null;rows.removeAllViews();
         if(live)for(SpeakerReviewPresenter.Row r:page){
-            Button b=button(rows,r.displayLabel,()->choose(r));b.setEnabled(!busy);
-            if(r.canListen){label(rows,"Estimated sample · "+seconds(r.startFrame)+"–"+seconds(r.endFrame)+" in this section");
-                label(rows,r.sampleText.isEmpty()?"No matching timed words available.":r.sampleText);}
-            else label(rows,"No reliable exclusive sample available.");
+            Button b=button(rows,display(r),()->choose(r));b.setEnabled(!busy);
+            if(r.canListen){label(rows,owner.getString(R.string.speaker_review_sample,wrap(seconds(r.startFrame)),wrap(seconds(r.endFrame))));
+                label(rows,r.sampleText.isEmpty()?str(R.string.speaker_review_no_words):r.sampleText);}
+            else label(rows,str(R.string.speaker_review_no_sample));
         }
         open.setEnabled(live&&selection.available()&&!busy&&!opened);
         previous.setEnabled(live&&!busy&&offset>0);next.setEnabled(live&&!busy&&page.size()==SpeakerReviewPresenter.PAGE);
-        editorLabel.setText(show?"Optional name for "+chosen.anonymousLabel:"");
+        editorLabel.setText(show?owner.getString(R.string.speaker_review_name_for,wrap(anonymous(chosen))):"");
         editorLabel.setVisibility(show?VISIBLE:GONE);name.setVisibility(show?VISIBLE:GONE);name.setEnabled(show&&!busy);
         save.setVisibility(show?VISIBLE:GONE);save.setEnabled(show&&!busy);clear.setVisibility(show?VISIBLE:GONE);clear.setEnabled(show&&!busy);
-        listen.setVisibility(show?VISIBLE:GONE);listen.setEnabled(false);listen.setContentDescription("Listen unavailable: no verified clip player");
+        listen.setVisibility(show?VISIBLE:GONE);listen.setEnabled(false);listen.setContentDescription(str(R.string.speaker_review_listen_description));
     }
 }
