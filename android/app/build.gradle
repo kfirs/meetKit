@@ -1,7 +1,11 @@
 plugins { id 'com.android.application' }
 
-// Identical restricted metadata contract with build-debug.sh. Keep the
-// application namespace/ID and SDK identity unchanged.
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.provider.Property
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
+
+// Identical restricted metadata contract with build-debug.sh.
 def metadata = [:]
 rootProject.file('build-config.properties').readLines('UTF-8').each { line ->
     def pair = line.split('=', -1)
@@ -21,15 +25,255 @@ def appVersionCode = Integer.parseInt(metadata.versionCode)
 def appVersionName = metadata.versionName
 def sourceLevel = JavaVersion.toVersion(metadata.javaRelease)
 
+// Strict CLI-only opt-in via gradle.startParameter.projectProperties:
+// gradle.properties, ~/.gradle/gradle.properties, and ORG_GRADLE_PROJECT_*
+// environment variables can never implicitly enable release signing.
+def cliProjectProps = gradle.startParameter.projectProperties
+def explicitReleaseSign = cliProjectProps['meetkitReleaseSign'] == 'true'
+def uploadStorePath = null
+def uploadStorePassword = null
+def uploadKeyAlias = null
+def uploadKeyPassword = null
+if (explicitReleaseSign) {
+    def keystoreProps = new Properties()
+    def keystorePropsFile = rootProject.file('keystore.properties')
+    if (keystorePropsFile.isFile()) {
+        keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    }
+    def signingValue = { String propKey, String envKey ->
+        def fromProp = keystoreProps.getProperty(propKey)
+        if (fromProp != null && !fromProp.trim().isEmpty()) return fromProp.trim()
+        def fromEnv = System.getenv(envKey)
+        return (fromEnv != null && !fromEnv.trim().isEmpty()) ? fromEnv.trim() : null
+    }
+    uploadStorePath = signingValue('storeFile', 'MEETKIT_UPLOAD_KEYSTORE')
+    uploadStorePassword = signingValue('storePassword', 'MEETKIT_UPLOAD_KEYSTORE_PASSWORD')
+    uploadKeyAlias = signingValue('keyAlias', 'MEETKIT_UPLOAD_KEY_ALIAS')
+    uploadKeyPassword = signingValue('keyPassword', 'MEETKIT_UPLOAD_KEY_PASSWORD')
+    if (!uploadStorePath || !uploadStorePassword || !uploadKeyAlias || !uploadKeyPassword) {
+        throw new GradleException('CLI -PmeetkitReleaseSign=true requires storeFile, storePassword, keyAlias, and keyPassword')
+    }
+    if (!file(uploadStorePath).isFile()) {
+        throw new GradleException('Configured upload keystore file does not exist')
+    }
+}
+
+if (cliProjectProps.containsKey('meetkitPython')) {
+    throw new GradleException('Arbitrary interpreter override -PmeetkitPython is forbidden; stage verification runs in-JVM')
+}
+
+def explicitOfflineHebrewPack = cliProjectProps['meetkitOfflineHebrewPack'] == 'true'
+def offlineHebrewStageDir = cliProjectProps['meetkitOfflineHebrewStageDir']
+        ? file(cliProjectProps['meetkitOfflineHebrewStageDir'])
+        : rootProject.file('.offline-hebrew-stage')
+
+abstract class MeetkitSnapshotCleanupService implements BuildService<MeetkitSnapshotCleanupService.Params>, AutoCloseable {
+    interface Params extends BuildServiceParameters {
+        Property<String> getSnapshotPath()
+    }
+    @Override
+    void close() {
+        String pathStr = parameters.snapshotPath.getOrNull()
+        if (!pathStr) return
+        def root = java.nio.file.Paths.get(pathStr).toAbsolutePath().normalize()
+        if (!java.nio.file.Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                || java.nio.file.Files.isSymbolicLink(root)) return
+        boolean isPosix = java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains('posix')
+        try {
+            java.nio.file.Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                @Override
+                java.nio.file.FileVisitResult preVisitDirectory(java.nio.file.Path dir, java.nio.file.attribute.BasicFileAttributes attrs) {
+                    if (attrs.isSymbolicLink() || !dir.toAbsolutePath().normalize().startsWith(root)) {
+                        return java.nio.file.FileVisitResult.SKIP_SUBTREE
+                    }
+                    if (isPosix) {
+                        java.nio.file.Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString('rwx------'))
+                    } else {
+                        dir.toFile().setWritable(true, true)
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+                @Override
+                java.nio.file.FileVisitResult visitFile(java.nio.file.Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
+                    if (!file.toAbsolutePath().normalize().startsWith(root)) return java.nio.file.FileVisitResult.CONTINUE
+                    if (!attrs.isSymbolicLink() && !isPosix) file.toFile().setWritable(true, true)
+                    java.nio.file.Files.deleteIfExists(file)
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+                @Override
+                java.nio.file.FileVisitResult postVisitDirectory(java.nio.file.Path dir, IOException exc) {
+                    if (!java.nio.file.Files.isSymbolicLink(dir) && dir.toAbsolutePath().normalize().startsWith(root)) {
+                        java.nio.file.Files.deleteIfExists(dir)
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+            })
+        } catch (Exception ignored) {
+        }
+    }
+}
+
+def offlineHebrewSnapshot = null
+def offlineHebrewHelper = null
+def snapshotCleanupService = null
+if (explicitOfflineHebrewPack) {
+    apply from: rootProject.file('offline-hebrew-pack.gradle')
+    offlineHebrewHelper = project.ext.meetkitOfflineHebrew
+    def isPosixFs = java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains('posix')
+    def tempSnapshotDir = isPosixFs
+            ? java.nio.file.Files.createTempDirectory(
+                'meetkit-hebrew-snapshot-',
+                java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                    java.nio.file.attribute.PosixFilePermissions.fromString('rwx------')
+                )
+            ).toFile()
+            : java.nio.file.Files.createTempDirectory('meetkit-hebrew-snapshot-').toFile()
+    // BuildService closes automatically at end of EVERY Gradle build (even on long-lived daemons).
+    snapshotCleanupService = gradle.sharedServices.registerIfAbsent(
+        "meetkitOfflineHebrewCleanup-${UUID.randomUUID()}",
+        MeetkitSnapshotCleanupService
+    ) {
+        parameters.snapshotPath.set(tempSnapshotDir.absolutePath)
+    }
+    Runtime.getRuntime().addShutdownHook(new Thread({
+        offlineHebrewHelper.deleteTreeSafe(tempSnapshotDir)
+    }))
+    try {
+        offlineHebrewSnapshot = offlineHebrewHelper.verifyAndMaterializeSnapshot(offlineHebrewStageDir, tempSnapshotDir)
+    } catch (Exception e) {
+        offlineHebrewHelper.deleteTreeSafe(tempSnapshotDir)
+        throw e
+    }
+}
+
 android {
     namespace 'com.inpersonmeetkit.app'
-    compileSdk 35
+    compileSdk 36
     defaultConfig {
-        applicationId 'com.inpersonmeetkit.app'
+        applicationId 'com.meetmekit.app'
         minSdk 26
-        targetSdk 35
+        targetSdk 36
         versionCode appVersionCode
         versionName appVersionName
+        if (explicitOfflineHebrewPack) {
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+        }
     }
+    if (explicitOfflineHebrewPack) {
+        sourceSets {
+            main {
+                assets.srcDirs += [new File(offlineHebrewSnapshot.snapshotDir, 'assets')]
+                jniLibs.srcDirs += [new File(offlineHebrewSnapshot.snapshotDir, 'jniLibs')]
+            }
+        }
+    }
+    packaging {
+        jniLibs {
+            // Required for Android 15/16 16 KB page-size support: store native
+            // shared libraries uncompressed and page-aligned in AAB/APK outputs.
+            useLegacyPackaging = false
+            // Never strip pinned upstream ARM64 libraries if an NDK is present:
+            // stripping mutates ELF bytes and breaks exact SHA-256 verification.
+            keepDebugSymbols += ['**/libonnxruntime.so', '**/libsherpa-onnx-jni.so']
+        }
+    }
+    if (explicitReleaseSign) {
+        signingConfigs {
+            release {
+                storeFile file(uploadStorePath)
+                storePassword uploadStorePassword
+                keyAlias uploadKeyAlias
+                keyPassword uploadKeyPassword
+                enableV1Signing false
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+        buildTypes {
+            release {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+    // R8 shrinking/obfuscation is intentionally held until the integrated app
+    // passes release-mode reflection, pinned Sherpa JNI/native ABI, and 16 KB
+    // page-size qualification. Android Lint remains gating (abortOnError=true).
     compileOptions { sourceCompatibility sourceLevel; targetCompatibility sourceLevel }
+}
+
+if (explicitOfflineHebrewPack) {
+    def verifyOfflineHebrewSnapshot = tasks.register('verifyOfflineHebrewSnapshot') {
+        usesService(snapshotCleanupService)
+        outputs.upToDateWhen { false }
+        doLast {
+            offlineHebrewHelper.reverifySnapshot(
+                offlineHebrewSnapshot.snapshotDir,
+                offlineHebrewSnapshot.receiptSha256
+            )
+        }
+    }
+    tasks.matching {
+        it.name in [
+            'preBuild',
+            'compileDebugJavaWithJavac',
+            'compileReleaseJavaWithJavac',
+            'mergeReleaseAssets',
+            'mergeReleaseJniLibFolders',
+            'packageReleaseBundle',
+            'signReleaseBundle',
+        ]
+    }.configureEach {
+        usesService(snapshotCleanupService)
+        dependsOn(verifyOfflineHebrewSnapshot)
+    }
+    // Bind directly to AGP's actual FinalizeBundleTask.intermediaryBundleFile
+    // RegularFileProperty (never guess a path or glob) and disable up-to-date
+    // skipping so the pre-sign check cannot be bypassed via task cache.
+    tasks.matching { it.name == 'signReleaseBundle' }.configureEach { Task signTask ->
+        signTask.outputs.upToDateWhen { false }
+        signTask.doFirst {
+            offlineHebrewHelper.reverifySnapshot(
+                offlineHebrewSnapshot.snapshotDir,
+                offlineHebrewSnapshot.receiptSha256
+            )
+            if (!signTask.hasProperty('intermediaryBundleFile') || signTask.intermediaryBundleFile == null || !signTask.intermediaryBundleFile.isPresent()) {
+                throw new GradleException('OFFLINE_HEBREW_PACK_HELD: signReleaseBundle AGP intermediaryBundleFile provider unavailable')
+            }
+            def preSignAab = signTask.intermediaryBundleFile.get().asFile
+            offlineHebrewHelper.verifyBuiltAabBytes(preSignAab)
+        }
+    }
+    // Independent final artifact verification bound directly to AGP's official
+    // SingleArtifact.BUNDLE provider (always runs, never skipped by cache).
+    androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
+        def finalBundleProvider = variant.artifacts.get(SingleArtifact.BUNDLE.INSTANCE)
+        def verifyOfflineHebrewBundle = tasks.register('verifyOfflineHebrewBundle') {
+            usesService(snapshotCleanupService)
+            outputs.upToDateWhen { false }
+            inputs.file(finalBundleProvider)
+            doLast {
+                offlineHebrewHelper.reverifySnapshot(
+                    offlineHebrewSnapshot.snapshotDir,
+                    offlineHebrewSnapshot.receiptSha256
+                )
+                if (!finalBundleProvider.isPresent()) {
+                    throw new GradleException('OFFLINE_HEBREW_PACK_HELD: SingleArtifact.BUNDLE provider missing')
+                }
+                offlineHebrewHelper.verifyBuiltAabBytes(finalBundleProvider.get().asFile)
+            }
+        }
+        tasks.matching { it.name in ['bundleRelease', 'signReleaseBundle'] }.configureEach {
+            finalizedBy(verifyOfflineHebrewBundle)
+        }
+    }
+    dependencies {
+        implementation files(
+            new File(offlineHebrewSnapshot.snapshotDir, 'libs/sherpa-onnx-classes.jar'),
+            new File(offlineHebrewSnapshot.snapshotDir, 'libs/kotlin-stdlib-1.7.20.jar'),
+            new File(offlineHebrewSnapshot.snapshotDir, 'libs/kotlin-stdlib-jdk7-1.7.20.jar'),
+            new File(offlineHebrewSnapshot.snapshotDir, 'libs/kotlin-stdlib-jdk8-1.7.20.jar')
+        )
+    }
 }
