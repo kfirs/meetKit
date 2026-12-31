@@ -986,6 +986,7 @@ def bootstrap_toolchain(
 
     return {
         "mode": "fetch_enabled" if fetch else "no_network_offline",
+        **verification_status(True),
         "recovery_scope": lock["recovery_scope"],
         "lockfile_sha256": lock_sha256,
         "repo": repo_res,
@@ -996,6 +997,16 @@ def bootstrap_toolchain(
         "pack_cache_scope": "with_offline_hebrew_pack" if pack_res is not None else "capture_only_pack_not_checked",
         "pack_cache": {"files_verified": pack_res["files_verified"]} if pack_res else None,
         "cache_manifest_sha256": manifest_sha256,
+    }
+
+
+def verification_status(warm_checks: bool) -> dict:
+    """Scoped result only: never attest Gradle or a complete toolchain."""
+    return {
+        "full_toolchain_verified": False,
+        "warm_cache_checks_passed": warm_checks,
+        "gradle_distribution_verified": False,
+        "gradle_dependency_closure_verified": False,
     }
 
 
@@ -1068,7 +1079,7 @@ def main() -> int:
                         {
                             "state": "REPO_PINS_VERIFIED_ONLY",
                             "scope": "repo-only",
-                            "full_toolchain_verified": False,
+                            **verification_status(False),
                             "recovery_scope": lock["recovery_scope"],
                             "network": "NO_NETWORK",
                             "lockfile_sha256": lock_sha256,
@@ -1118,7 +1129,7 @@ def main() -> int:
                     {
                         "state": "WARM_CACHE_TOOLCHAIN_VERIFIED",
                         "scope": "full",
-                        "full_toolchain_verified": True,
+                        **verification_status(True),
                         "recovery_scope": lock["recovery_scope"],
                         "network": "NO_NETWORK",
                         "lockfile_sha256": lock_sha256,
@@ -1167,6 +1178,7 @@ def main() -> int:
                 json.dumps(
                     {
                         "state": "CACHE_MANIFEST_EMITTED",
+                        **verification_status(False),
                         "recovery_scope": lock["recovery_scope"],
                         "network": "NO_NETWORK",
                         "lockfile_sha256": lock_sha256,

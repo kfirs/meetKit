@@ -99,6 +99,9 @@ class ToolchainLockfileSourceTest(unittest.TestCase):
         self.assertEqual(out["state"], "REPO_PINS_VERIFIED_ONLY")
         self.assertEqual(out["scope"], "repo-only")
         self.assertIs(out["full_toolchain_verified"], False)
+        self.assertIs(out["warm_cache_checks_passed"], False)
+        self.assertIs(out["gradle_distribution_verified"], False)
+        self.assertIs(out["gradle_dependency_closure_verified"], False)
         self.assertIs(out["recovery_scope"]["fresh_cloud_recovery_complete"], False)
         self.assertIn("sdk_root", out["unverified_in_repo_only_scope"])
         self.assertIn("jdk", out["unverified_in_repo_only_scope"])
@@ -208,6 +211,54 @@ class ToolchainLockfileSourceTest(unittest.TestCase):
         self.assertIn("sdkmanager", doc_txt)
         self.assertIn("emit-cache-manifest", doc_txt)
         self.assertIn("--offline", doc_txt)
+
+    def test_success_status_preserves_partial_warm_scope(self):
+        import io
+        from contextlib import redirect_stdout
+        boot = _load_bootstrap()
+        lock, lock_sha = boot.load_and_validate_lockfile(LOCKFILE)
+        for scope, extra, expected in (
+            ("repo-only", [], False),
+            ("full", ["--sdk-root", "synthetic-sdk", "--tools-dir", "synthetic-tools"], True),
+        ):
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", [str(BOOTSTRAP_SCRIPT), "verify", "--scope", scope] + extra), \
+                mock.patch.object(boot, "load_and_validate_lockfile", return_value=(lock,lock_sha)), \
+                mock.patch.object(boot, "verify_repo_pins", return_value={}), \
+                mock.patch.object(boot, "detect_host_constraints", return_value={}), \
+                mock.patch.object(boot, "verify_sdk_root", return_value={}), \
+                mock.patch.object(boot, "verify_bundletool", return_value={}), redirect_stdout(out):
+                self.assertEqual(boot.main(), 0)
+            result=json.loads(out.getvalue())
+            self.assertIs(result["full_toolchain_verified"], False)
+            self.assertIs(result["warm_cache_checks_passed"], expected)
+            self.assertIs(result["gradle_distribution_verified"], False)
+            self.assertIs(result["gradle_dependency_closure_verified"], False)
+            self.assertIs(result["recovery_scope"]["fresh_cloud_recovery_complete"], False)
+        status=boot.verification_status(True)
+        self.assertIs(status["warm_cache_checks_passed"], True)
+        self.assertIs(status["full_toolchain_verified"], False)
+        self.assertIs(status["gradle_distribution_verified"], False)
+        self.assertIs(status["gradle_dependency_closure_verified"], False)
+        # Ordinary successful offline bootstrap on a synthetic existing tool.
+        # Mock exact byte verifiers here; this regression only tests status scope.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            tools=root/"tools"
+            tools.mkdir()
+            (tools/lock["immutable_artifacts"]["bundletool_jar"]["filename"]).write_bytes(b"synthetic")
+            with mock.patch.object(boot, "load_and_validate_lockfile", return_value=(lock,lock_sha)), \
+                mock.patch.object(boot, "verify_repo_pins", return_value={}), \
+                mock.patch.object(boot, "detect_host_constraints", return_value={}), \
+                mock.patch.object(boot, "verify_sdk_root", return_value={}), \
+                mock.patch.object(boot, "_verify_file_exact", return_value=(9,"synthetic")), \
+                mock.patch.object(boot, "_download_verified_tool", side_effect=AssertionError("no network")):
+                got=boot.bootstrap_toolchain(LOCKFILE,REPO_ROOT,root/"sdk",tools,None,None,None,None,False)
+            self.assertEqual(got["bundletool"]["status"], "reused_verified")
+            self.assertIs(got["full_toolchain_verified"], False)
+            self.assertIs(got["warm_cache_checks_passed"], True)
+            self.assertIs(got["gradle_distribution_verified"], False)
+            self.assertIs(got["gradle_dependency_closure_verified"], False)
 
     def test_strict_json_rejects_duplicate_keys_floats_and_non_finite_constants(self):
         boot = _load_bootstrap()
