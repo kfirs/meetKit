@@ -13,6 +13,9 @@ final class LegacyAacValidator {
     // Failure of optional identity/extra hash does not erase an otherwise valid
     // ordinary recording; a decoder/core duration failure still interrupts.
     static Validation observed(File file,File trustedProofTarget)throws Exception{
+        // API 28 introduced exact sample size. Older devices cannot prove this
+        // packet boundary; do not substitute a weaker read or seal receipt.
+        if(android.os.Build.VERSION.SDK_INT<28)throw new IOException("decoder_requires_api28");
 
         need(file.isFile()&&file.length()>16&&file.length()<=64L*1024*1024,"invalid_audio");
         long expectedBytes=file.length(),expectedModified=file.lastModified();

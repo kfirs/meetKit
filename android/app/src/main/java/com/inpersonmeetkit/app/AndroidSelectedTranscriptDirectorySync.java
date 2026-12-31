@@ -21,6 +21,7 @@ final class AndroidSelectedTranscriptDirectorySync {
     }
     private AndroidSelectedTranscriptDirectorySync() {}
     static void sync(Path path)throws Exception {
+        if(android.os.Build.VERSION.SDK_INT<27)throw new Held(Stage.DIRECTORY_OPEN);
         final Path directory=path.toAbsolutePath().normalize();
         final File file=directory.toFile();
         final StructStat before;

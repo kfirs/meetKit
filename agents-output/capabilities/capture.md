@@ -66,3 +66,7 @@ Confirmed ready idle can retire the 800 ms metadata refresh. Capture/finish unce
 ## Second-wave source candidate
 
 Compact explicitly consented Start, editable nonpersisted local title, default-off independent Upload switch and informational Meeting info disclosure are integrated with the event-driven idle refresh authority fence. A stale event generation immediately disables Start and title edits cannot re-enable it. Permissions require a new explicit tap. The local Playback/dark-window dialog theme and bounded date/locale display helpers are integrated separately; no complete Hebrew UI or physical accessibility claim. Prior D1 runtime proof for the exact #24 composite is not this changed second-wave source. See [second-wave integration](../../docs/SECOND_WAVE_SOURCE.md).
+
+## Min26/API36 compatibility follow-up (source-only)
+
+[API compatibility review](../../docs/API_COMPATIBILITY_FOLLOWUP.md) on #25 adds guarded SeekBar API29 sizing, fail-closed API28 packet-size and API27 descriptor identity/fsync prerequisites, versioned navigation-bar styling and scoped Back compatibility annotations. No old-platform receipt fallback, no capture/consent/permission weakening, no app ID or target migration. API26–28 local playback and API29+/36 capture/Back/edge-to-edge and exact integrated Gradle lint remain separate runtime/build gates.
