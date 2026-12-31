@@ -27,6 +27,8 @@ final class SelectedAgentDetailSession {
         boolean current(SelectedTranscriptProjection expected)throws Exception;
         boolean fast(SelectedTranscriptProjection expected);
         boolean withCurrent(SelectedTranscriptProjection expected,Runnable publication)throws Exception;
+        /** Product adapter binds the exact current verified local owner to the paired recipient owner. */
+        default boolean recipientCurrent(Connection recipient){return true;}
         void cancel();
         @Override void close()throws Exception;
     }
@@ -125,7 +127,7 @@ final class SelectedAgentDetailSession {
             Selection s=new Selection(p.meeting,p.seal,p.version,p.language,p.text);
             host=factory.open(new SelectionKey(p,ticket),ticket);need(host!=null&&ticket.current());
             Connection c=host.recipient();PairingSettingsController.PairingPermit permit=host.settingsPermit();
-            need(c!=null&&permit!=null&&permit.current()&&same(c,permit.slot().connection)&&ticket.current());
+            need(c!=null&&permit!=null&&permit.current()&&same(c,permit.slot().connection)&&source.recipientCurrent(c)&&ticket.current());
             session=new SelectedAgentDetailSession(ticket,source,p,s,host,c,permit);
             need(session.currentWorker());session.store.initialize();need(session.currentWorker());success=true;return session;
         }finally{
@@ -136,7 +138,7 @@ final class SelectedAgentDetailSession {
         }
     }
     private boolean currentFast(){
-        return !retired.get()&&ticket.current()&&ticket.matches(projection)&&source.fast(projection)&&host.recipient()==recipient&&host.fastCurrent(selected,recipient,permit);
+        return !retired.get()&&ticket.current()&&ticket.matches(projection)&&source.fast(projection)&&source.recipientCurrent(recipient)&&host.recipient()==recipient&&host.fastCurrent(selected,recipient,permit);
     }
     private boolean currentWorker()throws Exception{
         return currentFast()&&source.current(projection)&&permit.current()&&same(recipient,permit.slot().connection)&&host.workerCurrent(selected,recipient,permit)&&currentFast();

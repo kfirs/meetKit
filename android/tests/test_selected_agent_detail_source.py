@@ -18,7 +18,7 @@ class SelectedAgentDetailSource(unittest.TestCase):
         self.assertIn("permit.current()&&same(c,permit.slot().connection)",s)
         self.assertIn("factory.open(new SelectionKey(p,ticket),ticket)",s)
         self.assertIn("source.current(projection)&&permit.current()&&same(recipient,permit.slot().connection)&&host.workerCurrent",s)
-        self.assertIn("source.fast(projection)&&host.recipient()==recipient&&host.fastCurrent",s)
+        self.assertIn("source.fast(projection)&&source.recipientCurrent(recipient)&&host.recipient()==recipient&&host.fastCurrent",s)
         self.assertIn("source.withCurrent(projection",s)
         panel=(ROOT/"AgentInsightPanel.java").read_text()
         self.assertIn("publication.publish(selection,connection,publicationAuthority,gate",panel)

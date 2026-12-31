@@ -12,7 +12,7 @@ import static com.inpersonmeetkit.app.LocalHebrewPilotAuthorization.*;
  * exists. Failure cannot grant microphone authority or prevent ordinary Finish. */
 final class ProductLocalCaptureProof {
     static final long BEGIN_BUDGET_MS=150, NATIVE_RESERVE_MS=2500;
-    interface Provider { LocalHebrewPilotAuthorization authority(); ProductLocalAudioWitness.Store store(); }
+    interface Provider { LocalHebrewPilotAuthorization authority(); ProductLocalAudioWitness.Store store(); default boolean authorizeOriginalGesture(LegacyStartGesture exact)throws Exception{return false;} }
     interface Source { boolean current(ProductLocalAudioWitness packet,boolean hashBytes)throws Exception; }
     private static ExecutorService executor(String name){
         return new ThreadPoolExecutor(0,1,30,TimeUnit.SECONDS,new SynchronousQueue<>(),r->{Thread t=new Thread(r,name);t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
@@ -31,7 +31,7 @@ final class ProductLocalCaptureProof {
         try{
             work=BEGIN.submit(()->{
                 if(!fence.current()||!g.spareForOptionalProof(clock.getAsLong(),0,NATIVE_RESERVE_MS))return null;
-                LocalHebrewPilotAuthorization a=p.authority();ProductLocalAudioWitness.Store store=p.store();if(a==null||store==null)return null;
+                if(!p.authorizeOriginalGesture(g))return null;LocalHebrewPilotAuthorization a=p.authority();ProductLocalAudioWitness.Store store=p.store();if(a==null||store==null)return null;
                 CaptureAdmission original=a.admitOriginalCapture(g.meeting,new Gesture(LocalHebrewPilotAuthorization.Source.LOCAL_OWNER_UI,Action.NORMAL_CAPTURE_START,g.generation,g.meeting),fence);
                 if(!fence.current()||!g.spareForOptionalProof(clock.getAsLong(),0,NATIVE_RESERVE_MS)||!store.currentOriginal(original)||!fence.current())return null;
                 return new Session(original,store);

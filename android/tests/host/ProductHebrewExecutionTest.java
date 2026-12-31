@@ -84,7 +84,7 @@ public final class ProductHebrewExecutionTest {
             public boolean released(){return true;}
         };}
         public <T>T withCurrentCommit(State expected,ProductLocalAudioWitness original,ProductHebrewExecution.Request request,ProductHebrewExecution.CommitWork<T> work)throws Exception{
-            synchronized(MeetingStore.class){need(!denyCommit&&stillSelected(request)&&expected.same(a.snapshot()));commitActive=true;try{if(skipCommit)return null;T out=work.run();if(cancelAfterCommit)request.cancel();return out;}finally{commitActive=false;}}
+            synchronized(a){need(!denyCommit&&stillSelected(request)&&expected.same(a.snapshot()));commitActive=true;try{if(skipCommit)return null;return core.withCurrentReadFence(expected,original,()->{T out=work.run();if(cancelAfterCommit)request.cancel();return out;});}finally{commitActive=false;}}
         }
         public void syncResultDirectory(File p)throws Exception{need(p.isDirectory());if(commitActive&&failSync)throw new IOException("synthetic directory fsync failure");syncs++;}
         ProductHebrewExecution.Request req(Action action,ProductLocalAudioWitness w,String pack)throws Exception{
@@ -93,7 +93,7 @@ public final class ProductHebrewExecutionTest {
     }
     static ProductLocalAudioWitness record(FHost h)throws Exception{
         String mid=ProductLocalCaptureProofTest.meeting(h.c);LegacyStartGesture g=ProductLocalCaptureProofTest.start(mid);
-        ProductLocalCaptureProof.Provider provider=new ProductLocalCaptureProof.Provider(){
+        ProductLocalCaptureProof.Provider provider=new ProductLocalCaptureProof.Provider(){public boolean authorizeOriginalGesture(LegacyStartGesture exact){return exact!=null;}
             public LocalHebrewPilotAuthorization authority(){return h.a;}
             public ProductLocalAudioWitness.Store store(){return h.core;}
         };

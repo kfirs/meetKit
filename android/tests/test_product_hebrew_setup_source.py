@@ -7,9 +7,9 @@ def read(n):return (P/(n+".java")).read_text()
 class Scope(unittest.TestCase):
     def test_default_null_and_lifecycle(self):
         s=read("MainActivity")
-        self.assertIn("new ProductHebrewSetupPanel(this,null)",s)
+        self.assertIn("new ProductHebrewSetupPanel(this,ProductHebrewTrustRegistry.setup(this))",s)
         self.assertIn("hebrewSetupPanel.detach()",s)
-        self.assertIn("productLocalProofProvider(){return null;}",read("CaptureService"))
+        self.assertIn("productLocalProofProvider(){return ProductHebrewTrustRegistry.capture();}",read("CaptureService"))
         p=read("ProductHebrewSetupPanel")
         self.assertIn("factory==null",p);self.assertIn("new SynchronousQueue<>()",p)
         self.assertIn('setPositiveButton("Verify and save"',p)

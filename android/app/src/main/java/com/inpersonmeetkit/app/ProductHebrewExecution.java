@@ -104,12 +104,39 @@ final class ProductHebrewExecution {
         if(!f.exists()){if(!create)return null;need(f.mkdir());}
         need(f.isDirectory()&&!Files.isSymbolicLink(f.toPath()));return f;
     }
-    static Result run(Host h,Request r)throws Exception{
+    /** Fresh explicit local reopen only. Transfer existing read resources to
+     * the returned selected source; never open the recognizer or write new
+     * transcript bytes. The caller must close the selected source on worker. */
+    static ProductHebrewShareSource openSelectedRead(ProductHebrewDetailSession.HostLease owner,Request r,
+            ProductHebrewShareSource.Choice choice,ProductHebrewShareSource.Pin pin)throws Exception{
+        ProductHebrewShareSource source=null;boolean success=false;
+        try{
+            need(owner!=null&&choice!=null&&choice.bind(r)&&pin!=null);
+            Host h=owner.host();ReadHandoff handoff=new ReadHandoff(owner,choice,pin);
+            runInternal(h,r,handoff);source=handoff.source;
+            need(source!=null);success=true;return source;
+        }finally{
+            if(!success){if(r!=null)r.cancel();if(choice!=null)choice.retire();
+                if(source!=null)source.close();else if(owner!=null)owner.close();}
+        }
+    }
+    static SelectedAgentDetailSession openSelectedAgent(ProductHebrewDetailSession.HostLease owner,Request r,
+            ProductHebrewShareSource.Choice choice,ProductHebrewShareSource.Pin pin,SelectedAgentDetailSession.Factory recipient)throws Exception{
+        ProductHebrewShareSource source=openSelectedRead(owner,r,choice,pin);
+        return SelectedAgentDetailSession.open(choice.ticket,source,recipient);
+    }
+    private static final class ReadHandoff {
+        final ProductHebrewDetailSession.HostLease owner;final ProductHebrewShareSource.Choice choice;final ProductHebrewShareSource.Pin pin;
+        ProductHebrewShareSource source;
+        ReadHandoff(ProductHebrewDetailSession.HostLease owner,ProductHebrewShareSource.Choice choice,ProductHebrewShareSource.Pin pin){this.owner=owner;this.choice=choice;this.pin=pin;}
+    }
+    static Result run(Host h,Request r)throws Exception{return runInternal(h,r,null);}
+    private static Result runInternal(Host h,Request r,ReadHandoff handoff)throws Exception{
         need(h!=null&&r!=null&&h.worker()&&!r.canceled()&&h.stillSelected(r)&&r.started.compareAndSet(false,true));
         final Flight.Token flight=FLIGHT.enter();need(flight!=null);
         CaptureLease capture=null;VerifiedPack pack=null;LocalHebrewPilotAuthorization.Processing processing=null;
         LegacyTranscriptStoreAdapterSpike adapter=null;LegacyTranscriptAdmissionSpike admission=new LegacyTranscriptAdmissionSpike();
-        boolean healthy=true,staged=false;Exception cleanup=null;
+        boolean healthy=true,staged=false;
         try{
             capture=h.acquireCaptureExclusion();final CaptureLease c=capture;need(c!=null);r.capture=c;quick(h,r,c);
             LocalHebrewPilotAuthorization a=h.authority();need(a!=null);
@@ -137,8 +164,10 @@ final class ProductHebrewExecution {
             if(create){h.syncResultDirectory(install);h.syncResultDirectory(original);h.syncResultDirectory(build);h.syncResultDirectory(owner);h.syncResultDirectory(root);h.syncResultDirectory(h.privateResultRoot());}
             adapter=new LegacyTranscriptStoreAdapterSpike(h.sourceMonitor(),h.meetingRoot(),original,permit->{
                 quick(h,r,c);need(permit.installation.equals(packet.original.installation)&&permit.meeting.equals(packet.original.meeting));
-                ProductLocalAudioWitness live=h.witnessStore().readOriginal(r.meeting);
-                need(live!=null&&Arrays.equals(packet.bytes(),live.bytes())&&h.proofSource().current(live,false));return proof;
+                // Durable original and pack are rechecked outside the
+                // MeetingStore monitor (and under the commit fence). Only
+                // exact captured proof and current private descriptor here.
+                need(h.proofSource().current(packet,false));return proof;
             },permit->!r.canceled()&&c.fast()&&h.stillSelected(r));
             Permit permit=adapter.select(state.identity.installation,r.meeting,true,true,true);
             Selection exact=adapter.selection(permit);need(exact.verifiedClosedAudioSet&&!exact.cameraSourceRetained&&packet.manifestSha.equals(exact.sourceDigest)&&packet.audioSealSha.equals(exact.audioSeal));
@@ -166,24 +195,47 @@ final class ProductHebrewExecution {
             LegacyTranscriptSidecarSpike sidecar=adapter.sidecar(permit);
             if(r.reopen()){
                 Result result=LegacyTranscriptWorkerSpike.reopen(exact,permit,pinned,source,sidecar);
-                current(h,r,c,verified,state,a,p);return result;
+                current(h,r,c,verified,state,a,p);
+                if(handoff!=null){
+                    final LegacyTranscriptStoreAdapterSpike heldAdapter=adapter;
+                    AtomicBoolean readHealthy=new AtomicBoolean(true);
+                    ProductHebrewShareSource.Read read=()->{
+                        try{need(h.worker()&&handoff.choice.exact(r));
+                        current(h,r,c,verified,state,a,p);
+                        need(Arrays.equals(packet.bytes(),exactWitness(h,r,c).bytes()));
+                        Result fresh=LegacyTranscriptWorkerSpike.reopen(exact,permit,pinned,source,sidecar);
+                        current(h,r,c,verified,state,a,p);return fresh;}catch(UnknownRelease unknown){readHealthy.set(false);throw unknown;}
+                    };
+                    ProductHebrewShareSource.Close release=()->{
+                        try{releaseResources(h,r,heldAdapter,admission,readHealthy.get(),true,verified,p,c,flight);}
+                        finally{handoff.owner.close();}
+                    };
+                    handoff.source=new ProductHebrewShareSource(handoff.choice,state,packet,r,h,c,handoff.pin,result,read,release);
+                }
+                return result;
             }
+            need(handoff==null);
             Decoder decoder=h.decoder();LegacyTranscriptWorkerSpike.Runtime runtime=verified.runtime(r);need(decoder!=null&&runtime!=null);
             LegacyTranscriptAdmissionSpike.JobToken job=admission.begin(exact,permit,pinned,true);
             Result result=LegacyTranscriptWorkerSpike.run(job,permit,admission,pinned,source,decoder,runtime,sidecar,()->{
-                current(h,r,c,verified,state,a,p);need(Arrays.equals(packet.bytes(),exactWitness(h,r,c).bytes()));
-                need(r.claim()&&p.claim());c.claim();
+                quick(h,r,c); // full durable/source verification already under host fence, outside MeetingStore
+                need(r.claim()&&p.claimVerifiedFence());c.claim();
             });
             current(h,r,c,verified,state,a,p);return result;
         }catch(UnknownRelease failure){healthy=false;throw failure;}finally{
-            if(adapter!=null)adapter.invalidate();
-            healthy=healthy&&!admission.processing()&&!admission.restartRequired();
-            if(staged)try{h.clearPack();}catch(RuntimeException failure){healthy=false;cleanup=new IOException("pack_release_unknown",failure);}
-            if(pack!=null)try{pack.close();}catch(Exception|LinkageError failure){healthy=false;cleanup=new IOException("pack_release_unknown",failure);}
-            if(processing!=null)try{processing.release(healthy);}catch(Exception failure){healthy=false;cleanup=new IOException("processing_release_unknown",failure);}
-            if(capture!=null)try{capture.release(healthy);}catch(Exception failure){healthy=false;cleanup=new IOException("capture_release_unknown",failure);}
-            r.capture=null;r.processing=null;FLIGHT.release(flight,healthy);
-            if(cleanup!=null)throw cleanup;
+            if(handoff==null||handoff.source==null)releaseResources(h,r,adapter,admission,healthy,staged,pack,processing,capture,flight);
         }
+    }
+    private static void releaseResources(Host h,Request r,LegacyTranscriptStoreAdapterSpike adapter,LegacyTranscriptAdmissionSpike admission,
+            boolean healthy,boolean staged,VerifiedPack pack,LocalHebrewPilotAuthorization.Processing processing,CaptureLease capture,Flight.Token flight)throws Exception{
+        Exception cleanup=null;
+        if(adapter!=null)adapter.invalidate();
+        healthy=healthy&&!admission.processing()&&!admission.restartRequired();
+        if(staged)try{h.clearPack();}catch(RuntimeException failure){healthy=false;cleanup=new IOException("pack_release_unknown",failure);}
+        if(pack!=null)try{pack.close();}catch(Exception|LinkageError failure){healthy=false;cleanup=new IOException("pack_release_unknown",failure);}
+        if(processing!=null)try{processing.release(healthy);}catch(Exception failure){healthy=false;cleanup=new IOException("processing_release_unknown",failure);}
+        if(capture!=null)try{capture.release(healthy);}catch(Exception failure){healthy=false;cleanup=new IOException("capture_release_unknown",failure);}
+        r.capture=null;r.processing=null;FLIGHT.release(flight,healthy);
+        if(cleanup!=null)throw cleanup;
     }
 }

@@ -27,7 +27,7 @@ class ProductHebrewExecutionSource(unittest.TestCase):
         self.assertIn('capture.fast()',source)
         self.assertIn('Thread.currentThread()==caller&&open.get()&&entered.compareAndSet(false,true)',source)
         self.assertIn('outcome==issued.get()',source)
-        self.assertIn('need(r.claim()&&p.claim());c.claim()',source)
+        self.assertIn('need(r.claim()&&p.claimVerifiedFence());c.claim()',source)
         self.assertIn('h.syncResultDirectory(record)',source)
         self.assertIn('packet.witnessSha,create',source)
         self.assertIn('exact.verifiedClosedAudioSet&&!exact.cameraSourceRetained',source)

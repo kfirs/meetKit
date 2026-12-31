@@ -59,3 +59,17 @@ The [disabled product-local Hebrew execution adapter](../../docs/LOCAL_HEBREW_EX
 
 ## Selected local Hebrew detail (source stage)
 The [local transcript presentation](../../docs/LOCAL_HEBREW_DETAIL_UI.md) adds compact selected-meeting controls behind a null normal-app binding. A qualified future host must grant fresh local owner action, original recorder witness, verified pack and exact current selection; no automatic inference, agent transfer or retrofit. The existing isolated journeytest path is unchanged.
+
+
+## Disabled shared product-local Hebrew composition
+
+[Product bindings](../../docs/LOCAL_HEBREW_PRODUCT_BINDINGS.md) compose reviewed setup, original writer provenance, SQLite and selected execution/presentation behind one injected qualified trust. Durable publication lock order and no nested writes are tested locally; actual signer/owner/pack/gesture and device runtime remain held. Normal factory is null.
+
+
+## Product local owner and release trust (default disabled source)
+
+[Local-only trust issuance](../../docs/LOCAL_HEBREW_PRODUCT_TRUST.md) requires independently approved current signer/base APK pins, explicit private local-device owner setup and existing durable epoch/receipt. Registry pins are null; no activation, device or release.
+
+## Disabled product selected section bridge
+
+The [product local selected-agent bridge](../../docs/PRODUCT_HEBREW_SELECTED_AGENT_BRIDGE.md) composes the exact held verified product cold-read and existing selected recipient/consent/receipt panel. One explicit nonempty eligible section only, complete immutable result and exact owner/pack/witness bound, no full-text clipping or automatic dispatch. Normal launcher/trusted host remains null; actual Android and real pairing/inference/return qualification held.

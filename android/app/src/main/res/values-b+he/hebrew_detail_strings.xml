@@ -22,4 +22,8 @@
     <string name="he_detail_held">לא ניתן לאמת זמינות. יש לבדוק שוב במפורש לאחר סיום העיבוד המקומי.</string>
     <string name="he_detail_section">קטע שמע שמור %1$d מתוך %2$d</string>
     <string name="he_detail_no_words">לא זוהו מילים בקטע שמע זה.</string>
+    <string name="he_detail_share_section">בחירת הקטע הזה לבדיקה על ידי סוכן</string>
+    <string name="he_detail_share_held">התמלול המקומי מוכן · שיתוף הקטע אינו זמין</string>
+    <string name="he_detail_share_full_held">התמלול המלא חורג ממגבלת השיתוף ונשאר במכשיר. ניתן לבחור קטע מתאים אחד.</string>
+    <string name="he_detail_share_scope">ניתן לשתף רק את הקטע שנבחר במפורש. שאר הקטעים נשארים במכשיר.</string>
 </resources>

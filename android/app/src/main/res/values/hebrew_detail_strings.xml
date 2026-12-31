@@ -22,4 +22,8 @@
     <string name="he_detail_held">Availability could not be verified. Check again explicitly after local processing settles.</string>
     <string name="he_detail_section">Saved audio section %1$d of %2$d</string>
     <string name="he_detail_no_words">No words were recognized in this audio section.</string>
+    <string name="he_detail_share_section">Choose this section for agent review</string>
+    <string name="he_detail_share_held">Local transcript ready · selected sharing unavailable</string>
+    <string name="he_detail_share_full_held">Full transcript exceeds the sharing limit and stays local. You may choose one eligible section.</string>
+    <string name="he_detail_share_scope">Only this explicitly selected section may be shared. Other sections stay local.</string>
 </resources>

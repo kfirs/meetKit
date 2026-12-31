@@ -29,6 +29,7 @@ final class ProductHebrewDetailSession {
     }
     interface HostLease extends AutoCloseable {
         ProductHebrewExecution.Host host();
+        default void recordResult(ProductHebrewExecution.Request request,LegacyTranscriptWorkerSpike.Result result)throws Exception{}
         @Override void close()throws Exception;
     }
     interface Binding {
@@ -53,8 +54,10 @@ final class ProductHebrewDetailSession {
     }
     interface Listener {void changed(State state);}
     static final class Display {
-        final List<String> sections;
-        private Display(List<String> sections){this.sections=Collections.unmodifiableList(new ArrayList<>(sections));}
+        final List<String> sections;final boolean wholeShareHeld;
+        private Display(List<String> sections){this.sections=Collections.unmodifiableList(new ArrayList<>(sections));long bytes=0;
+            for(String row:sections)bytes+=row.getBytes(java.nio.charset.StandardCharsets.UTF_8).length+2L;
+            wholeShareHeld=Math.max(0,bytes-2)>SelectedTranscriptProjection.MAX_UTF8;}
         static Display verified(Offer o,LegacyTranscriptWorkerSpike.Result r)throws Exception {
             if(r==null||!o.scope.meeting.equals(r.meeting)||r.shareable||r.wholeMeetingComplete||
                r.ordered.isEmpty()||r.ordered.size()>LegacyTranscriptSelectionSpike.MAX_AUDIO||
@@ -82,10 +85,11 @@ final class ProductHebrewDetailSession {
     private State state=new State(Phase.UNAVAILABLE,null);
     private Offer offer;private boolean busy;private ProductHebrewExecution.Request request,displayRequest;
     private LegacyTranscriptWorkerSpike.Result displayResult;
+    private ProductHebrewShareSource.Choice shareChoice;
     ProductHebrewDetailSession(Binding binding,Executor worker,Executor ui,Listener listener){
         this.binding=binding;this.worker=Objects.requireNonNull(worker);this.ui=Objects.requireNonNull(ui);this.listener=Objects.requireNonNull(listener);
     }
-    private void show(Phase p,Display d){if(p!=Phase.SAVED){displayRequest=null;displayResult=null;}state=new State(p,d);listener.changed(state);}
+    private void show(Phase p,Display d){retireShare();if(p!=Phase.SAVED){displayRequest=null;displayResult=null;}state=new State(p,d);listener.changed(state);}
     private boolean live(Scope s){try{return binding!=null&&s!=null&&scope==s&&binding.current(s);}catch(RuntimeException denied){return false;}}
     void attach(Scope s){
         Objects.requireNonNull(s);if(scope==s)return;detach();scope=s;
@@ -139,7 +143,7 @@ final class ProductHebrewDetailSession {
                     if(lease==null||!live(s)||r.canceled())throw new IllegalStateException();
                     result=ProductHebrewExecution.run(lease.host(),r);
                     display=result==null?null:Display.verified(exact,result);
-                    if(!reopen&&result==null)throw new IllegalStateException();
+                    if(!reopen&&result==null)throw new IllegalStateException();lease.recordResult(r,result);
                 }
                 success=true;
             }catch(Exception|LinkageError held){}
@@ -163,6 +167,19 @@ final class ProductHebrewDetailSession {
         if(r.canceled()||!success){show(Phase.REOPEN_ONLY,null);return;}
         if(!publish(exact,r,result,()->{displayRequest=r;displayResult=result;show(display==null?Phase.EMPTY:Phase.SAVED,display);}))detach();
     }
+    /** One explicit visible section selection. A separate qualified launcher
+     * must obtain a fresh exact REOPEN action and held product read before
+     * constructing the existing agent preview. No consent or data sent here. */
+    ProductHebrewShareSource.Choice chooseShare(int section){
+        retireShare();
+        if(state.phase!=Phase.SAVED||offer==null||displayRequest==null||displayResult==null)return null;
+        final ProductHebrewShareSource.Choice[] selected={null};
+        if(!withCurrentDisplay(()->{
+            try{selected[0]=new ProductHebrewShareSource.Choice(offer,displayResult,section);}catch(Exception unavailable){}
+        }))return null;
+        shareChoice=selected[0];return shareChoice;
+    }
+    void retireShare(){ProductHebrewShareSource.Choice old=shareChoice;shareChoice=null;if(old!=null)old.retire();}
     /** Paging exposes another section; pin the same exact authority again. */
     boolean withCurrentDisplay(Runnable publication){
         Offer exact=offer;ProductHebrewExecution.Request r=displayRequest;LegacyTranscriptWorkerSpike.Result result=displayResult;

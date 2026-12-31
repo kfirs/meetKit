@@ -18,7 +18,8 @@ abstract class AndroidProductHebrewExecutionHost implements ProductHebrewExecuti
     AndroidProductHebrewExecutionHost(Context c){context=c.getApplicationContext();}
     abstract DistributionLease openApprovedDistribution(Identity expected)throws Exception;
     @Override public final boolean worker(){return Build.VERSION.SDK_INT>=29&&Looper.myLooper()!=Looper.getMainLooper();}
-    @Override public final ProductHebrewExecution.CaptureLease acquireCaptureExclusion()throws Exception{return new AndroidProductHebrewCaptureLease(context);}
+    void onCaptureExclusion(ProductHebrewExecution.CaptureLease lease)throws Exception{}
+    @Override public final ProductHebrewExecution.CaptureLease acquireCaptureExclusion()throws Exception{AndroidProductHebrewCaptureLease lease=new AndroidProductHebrewCaptureLease(context);try{onCaptureExclusion(lease);return lease;}catch(Exception|LinkageError failure){try{lease.release(true);}catch(Exception cleanup){cleanup.addSuppressed(failure);throw new ProductHebrewExecution.UnknownRelease(cleanup);}throw failure;}}
     @Override public final ProductLocalCaptureProof.Source proofSource(){return new AndroidProductLocalCaptureSource(context);}
     @Override public final File meetingRoot()throws Exception{return LegacyCameraAdmission.trustedMeetingRoot(context.getFilesDir());}
     @Override public final File privateResultRoot()throws Exception{

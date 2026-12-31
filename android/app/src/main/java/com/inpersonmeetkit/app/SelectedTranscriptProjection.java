@@ -48,6 +48,55 @@ final class SelectedTranscriptProjection {
         }
         return new SelectedTranscriptProjection(r,ids,combined.toString(),seal,hash(receipt.toByteArray()));
     }
+    /** Product-only domain. Caller must have independently verified the
+     * current durable original witness, installed pack, and cold result under
+     * the product read lease. The legacy result key alone is not that proof. */
+    static SelectedTranscriptProjection fromProductCurrent(Result r,LocalHebrewPilotAuthorization.State state,
+            ProductLocalAudioWitness witness,String expectedVersion,String segment)throws Exception{
+        need(state!=null&&state.phase==LocalHebrewPilotAuthorization.Phase.ACTIVE&&state.pack!=null&&witness!=null&&r!=null
+            &&state.identity.sameLocalOwner(witness.original)&&state.identity.artifactSha.equals(witness.original.artifactSha)
+            &&state.identity.installation.equals(r.installation)&&witness.original.meeting.equals(r.meeting)
+            &&witness.manifestSha.equals(r.sourceDigest)&&witness.audioSealSha.equals(r.audioSeal),"product_projection_stale");
+        need(r.ordered.size()==witness.ordered.size(),"product_projection_scope");
+        for(int n=0;n<r.ordered.size();n++){
+            Segment text=r.ordered.get(n);LegacyAudioCompletionWriter.Closed original=witness.ordered.get(n);
+            need(text.id.equals(original.id)&&text.sourceFrames==original.frames&&text.rate==original.rate&&text.channels==original.channels,"product_projection_scope");
+        }
+        SelectedTranscriptProjection base=fromCurrent(r,expectedVersion,Collections.singletonList(segment));
+        ByteArrayOutputStream binding=new ByteArrayOutputStream();
+        try(DataOutputStream out=new DataOutputStream(binding)){
+            field(out,"meetmekit.product.selected-transcript-source.v1");field(out,base.seal);
+            field(out,state.identity.owner);field(out,state.identity.installation);field(out,state.identity.packageName);
+            field(out,state.identity.artifactSha);field(out,state.identity.signerSha);out.writeLong(state.identity.authorityEpoch);
+            out.writeLong(state.revision);field(out,state.pack.packInstallId);field(out,state.pack.receiptSha);field(out,witness.witnessSha);
+        }
+        String seal=hash(binding.toByteArray());
+        ByteArrayOutputStream version=new ByteArrayOutputStream();
+        try(DataOutputStream out=new DataOutputStream(version)){
+            field(out,"meetmekit.product.explicit-transcript-projection.v1");field(out,seal);field(out,base.version);field(out,resultDigest(r));
+        }
+        return new SelectedTranscriptProjection(r,base.segmentIds,base.text,seal,hash(version.toByteArray()));
+    }
+    /** Complete immutable content/ordered segment digest, including rows not
+     * selected for sending. UTF-8 text validated first, no substring/truncation. */
+    static String resultDigest(Result r)throws Exception{
+        need(r!=null&&!r.shareable&&!r.wholeMeetingComplete&&r.ordered.size()>0&&r.ordered.size()<=MAX_AUDIO
+            &&r.frames>0&&r.frames<=MAX_FRAMES,"product_result_scope");
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try(DataOutputStream out=new DataOutputStream(bytes)){
+            field(out,"meetmekit.product.local-result-content.v1");field(out,r.key);field(out,r.installation);field(out,r.meeting);
+            field(out,r.sourceDigest);field(out,r.audioSeal);out.writeLong(r.frames);out.writeInt(r.ordered.size());
+            Set<String> ids=new HashSet<>();long frames=0;int chars=0;
+            for(Segment row:r.ordered){
+                need(id(row.id)&&ids.add(row.id)&&row.frames>0&&row.frames<=r.frames-frames&&row.sourceFrames>0,"product_result_scope");
+                String value=LegacyTranscriptWorkerSpike.text(row.text,MAX_SEGMENT_TEXT);
+                chars+=value.length();need(chars<=MAX_TEXT,"product_result_bound");frames+=row.frames;
+                field(out,row.id);out.writeLong(row.sourceFrames);out.writeInt(row.rate);out.writeInt(row.channels);out.writeLong(row.frames);field(out,value);
+            }
+            need(frames==r.frames,"product_result_scope");
+        }
+        return hash(bytes.toByteArray());
+    }
     boolean same(SelectedTranscriptProjection x){
         return x!=null&&installation.equals(x.installation)&&meeting.equals(x.meeting)&&seal.equals(x.seal)&&version.equals(x.version)&&language.equals(x.language)&&text.equals(x.text)&&segmentIds.equals(x.segmentIds)&&sourceKey.equals(x.sourceKey);
     }

@@ -5,7 +5,7 @@ def read(n):return (P/(n+".java")).read_text()
 class Scope(unittest.TestCase):
     def test_no_provider_or_external_route(self):
         c=read("CaptureService")
-        self.assertIn("productLocalProofProvider(){return null;}",c)
+        self.assertIn("productLocalProofProvider(){return ProductHebrewTrustRegistry.capture();}",c)
         self.assertIn("!LegacyAudioSealPlatform.qualified(this)",c)
         self.assertNotIn("ProductLocalCaptureProof",read("MainActivity"))
         self.assertIn('debuggable&&"com.inpersonmeetkit.app.journeytest".equals(packageName)',read("LocalFlowQualification"))

@@ -52,10 +52,13 @@ final class AndroidProductHebrewSetupHost implements ProductHebrewSetup.Host,Aut
         return !closed&&CaptureService.processingQuiescent()&&context.getPackageName().equals(expected.packageName)&&expected.same(binding.currentApprovedOwner());
     }
     @Override public LocalHebrewPilotAuthorization authority(){return controller;}
-    private final class Distribution implements ProductHebrewDistribution.Source,AutoCloseable {
+    interface CurrentOwner {boolean current()throws Exception;}
+    static final class Distribution implements AndroidProductHebrewExecutionHost.DistributionLease {
+        private final Context context;private final Binding binding;private final Identity expected;private final File privateRoot;private final CurrentOwner owner;
         private final File apk;private final String original,approved;
         private ZipFile zip;
-        Distribution()throws Exception{
+        Distribution(Context context,Binding binding,Identity expected,CurrentOwner owner)throws Exception{
+            this.context=context;this.binding=binding;this.expected=expected;this.owner=owner;privateRoot=context.getNoBackupFilesDir();
             ApplicationInfo app=context.getApplicationInfo();need(app.splitSourceDirs==null||app.splitSourceDirs.length==0);
             apk=new File(app.sourceDir);need(apk.isAbsolute()&&apk.getCanonicalFile().equals(apk));
             original=stamp();approved=sha(binding.approvedDistributionReceiptSha(expected));
@@ -66,7 +69,7 @@ final class AndroidProductHebrewSetupHost implements ProductHebrewSetup.Host,Aut
         }
         public Identity identity()throws Exception{return binding.currentApprovedOwner();}
         public String approvalReceiptSha()throws Exception{return sha(binding.approvedDistributionReceiptSha(expected));}
-        public boolean current()throws Exception{return currentOwner()&&original.equals(stamp())&&approved.equals(approvalReceiptSha())&&apk.getPath().equals(context.getApplicationInfo().sourceDir);}
+        public boolean current()throws Exception{return owner.current()&&original.equals(stamp())&&approved.equals(approvalReceiptSha())&&apk.getPath().equals(context.getApplicationInfo().sourceDir);}
         public String abi(){return Process.is64Bit()&&Build.SUPPORTED_ABIS.length>0?Build.SUPPORTED_ABIS[0]:"";}
         public long freeBytes(){return privateRoot.getUsableSpace();}
         public InputStream artifact()throws Exception{need(current());return new FileInputStream(apk);}
@@ -96,7 +99,7 @@ final class AndroidProductHebrewSetupHost implements ProductHebrewSetup.Host,Aut
     }
     @Override public ProductHebrewSetup.VerifiedInputs verifyAndInstall(State ticket,SealedAacPcm.Cancellation stop)throws Exception{
         need(ticket!=null&&ticket.phase==Phase.PREPARING&&expected.same(ticket.identity)&&currentOwner());
-        Distribution dist=new Distribution();LocalHebrewModelPack.Pack.VerifiedLease lease=null;
+        Distribution dist=new Distribution(context,binding,expected,this::currentOwner);LocalHebrewModelPack.Pack.VerifiedLease lease=null;
         try{
             String approved=ProductHebrewDistribution.verify(dist,expected,stop);
             LocalHebrewModelPack.Pack pack=LocalHebrewModelPack.Pack.pinned(privateRoot,expected.owner);
@@ -111,7 +114,7 @@ final class AndroidProductHebrewSetupHost implements ProductHebrewSetup.Host,Aut
     }
     @Override public ProductHebrewSetup.VerifiedInputs verifyInstalled(State existing,SealedAacPcm.Cancellation stop)throws Exception{
         need(existing!=null&&existing.phase==Phase.ACTIVE&&expected.same(existing.identity)&&currentOwner());
-        Distribution dist=new Distribution();LocalHebrewModelPack.Pack.VerifiedLease lease=null;
+        Distribution dist=new Distribution(context,binding,expected,this::currentOwner);LocalHebrewModelPack.Pack.VerifiedLease lease=null;
         try{
             String approved=ProductHebrewDistribution.verify(dist,expected,stop);
             LocalHebrewModelPack.Pack pack=LocalHebrewModelPack.Pack.pinned(privateRoot,expected.owner);

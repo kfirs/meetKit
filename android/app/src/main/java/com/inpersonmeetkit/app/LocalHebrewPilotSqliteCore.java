@@ -55,10 +55,32 @@ final class LocalHebrewPilotSqliteCore implements Authority,Journal,ProductLocal
     private void verifySchema()throws Exception{
         need(number("PRAGMA user_version")==LocalHebrewPilotSqliteSchema.VERSION&&number("PRAGMA application_id")==LocalHebrewPilotSqliteSchema.APPLICATION_ID&&schema().equals(new HashSet<>(Arrays.asList(LocalHebrewPilotSqliteSchema.DDL))));
     }
+    private Thread commitReader;
     private <T>T tx(boolean existing,Work<T> work)throws Exception{
+        need(commitReader==null); // no nested mutation/transaction while publication fence owns DB
         durability();db.begin();boolean success=false;
         try{durability();if(existing)verifySchema();T value=work.run();durability();success=true;return value;}
         finally{db.finish(success);}
+    }
+    private <T>T readTx(Work<T> work)throws Exception{
+        if(commitReader!=null){need(commitReader==Thread.currentThread());return work.run();}
+        return tx(true,work);
+    }
+    /** Existing SQLite IMMEDIATE/exclusive transaction fences other writers
+     * through a synchronous sidecar commit. Only explicit read APIs may
+     * re-enter on this exact thread; no mutation can nest in the fence. */
+    synchronized <T>T withCurrentReadFence(State expected,ProductLocalAudioWitness packet,Work<T> work)throws Exception{
+        need(expected!=null&&packet!=null&&work!=null&&expected.phase==Phase.ACTIVE);
+        return tx(true,()->{
+            checkCommit(expected,packet);commitReader=Thread.currentThread();
+            try{T result=work.run();checkCommit(expected,packet);return result;}
+            finally{commitReader=null;}
+        });
+    }
+    private void checkCommit(State expected,ProductLocalAudioWitness packet)throws Exception{
+        Header h=header();usable(h);Environment e=allowed(h);need(e.idle&&h.state!=null&&expected.same(h.state)&&expected.identity.same(e.identity)&&expected.pack.same(e.pack));
+        ProductLocalAudioWitness recorded=readPacket(h,packet.original.meeting);
+        need(recorded!=null&&Arrays.equals(recorded.bytes(),packet.bytes())&&expected.identity.sameLocalOwner(recorded.original));
     }
     private static String digest(byte[] b)throws Exception{
         StringBuilder s=new StringBuilder(64);for(byte x:MessageDigest.getInstance("SHA-256").digest(b))s.append(String.format(Locale.ROOT,"%02x",x&255));return s.toString();
@@ -164,8 +186,14 @@ final class LocalHebrewPilotSqliteCore implements Authority,Journal,ProductLocal
         Environment e=evidence.current();need(e!=null&&binding(bound,e.identity)&&e.identity.authorityEpoch>=Math.max(bound.authorityEpoch,h.observed)&&e.identity.authorityEpoch>h.retired);return e;
     }
     private static boolean sameEnv(Environment a,Environment b){return a.identity.same(b.identity)&&a.idle==b.idle&&(a.pack==null?b.pack==null:a.pack.same(b.pack));}
-    @Override public synchronized Environment current()throws Exception{return tx(true,()->{Header h=header();usable(h);Environment a=allowed(h),b=allowed(h);need(sameEnv(a,b));return b;});}
-    @Override public synchronized State read()throws Exception{return tx(true,()->{Header h=header();usable(h);return h.state;});}
+    /** Read-only durable bootstrap evidence; never grants owner or pack. */
+    static final class EpochStatus {
+        final Identity binding;final long observed,retired;final boolean held;final int pending;final State state;
+        private EpochStatus(Header h){binding=h.binding;observed=h.observed;retired=h.retired;held=h.held;pending=h.pending;state=h.state;}
+    }
+    synchronized EpochStatus epochStatus()throws Exception{return readTx(()->new EpochStatus(header()));}
+    @Override public synchronized Environment current()throws Exception{return readTx(()->{Header h=header();usable(h);Environment a=allowed(h),b=allowed(h);need(sameEnv(a,b));return b;});}
+    @Override public synchronized State read()throws Exception{return readTx(()->{Header h=header();usable(h);return h.state;});}
     private boolean authentic(Header h,Gesture g,Identity expected)throws Exception{
         usable(h);Environment e=allowed(h);need(expected.same(e.identity)&&meetingAction(g.action)==(g.meeting!=null));
         if(meetingAction(g.action)){
@@ -238,7 +266,7 @@ final class LocalHebrewPilotSqliteCore implements Authority,Journal,ProductLocal
         usable(h);checkOriginalEvent(h,a);Environment e=allowed(h);
         need(e.identity.sameLocalOwner(a)&&e.identity.authorityEpoch==a.authorityEpoch&&h.state!=null&&h.state.phase==Phase.ACTIVE&&h.state.identity.same(e.identity));
     }
-    @Override public synchronized boolean currentOriginal(CaptureAdmission a)throws Exception{return tx(true,()->{checkOriginalCurrent(header(),a);return true;});}
+    @Override public synchronized boolean currentOriginal(CaptureAdmission a)throws Exception{return readTx(()->{checkOriginalCurrent(header(),a);return true;});}
     private ProductLocalAudioWitness readPacket(Header h,String mid)throws Exception{
         List<Object[]> rows=db.query("SELECT begin_nonce,manifest_sha,audio_seal_sha,witness_sha,length(payload),payload FROM pilot_finish WHERE meeting=? AND length(payload)<=32768",2,id(mid));need(rows.size()<=1);
         if(rows.isEmpty()){need(number("SELECT count(*) FROM pilot_finish WHERE meeting=?",mid)==0);return null;}
@@ -252,13 +280,13 @@ final class LocalHebrewPilotSqliteCore implements Authority,Journal,ProductLocal
             ProductLocalAudioWitness persisted=readPacket(h,w.original.meeting);need(persisted!=null&&Arrays.equals(w.bytes(),persisted.bytes()));checkOriginalCurrent(h,w.original);return null;});
     }
     @Override public synchronized ProductLocalAudioWitness readOriginal(String mid)throws Exception{
-        return tx(true,()->{Header h=header();usable(h);Environment e=allowed(h);
+        return readTx(()->{Header h=header();usable(h);Environment e=allowed(h);
             need(e.idle&&h.state!=null&&h.state.phase==Phase.ACTIVE&&h.state.identity.same(e.identity)&&h.state.pack.same(e.pack));
             ProductLocalAudioWitness w=readPacket(h,mid);need(w==null||e.identity.sameLocalOwner(w.original));need(sameEnv(e,allowed(h)));return w;});
     }
     @Override public synchronized Witness originalWitness(String meeting)throws Exception{
         Environment before=current();Witness w=evidence.originalWitness(id(meeting));
-        return tx(true,()->{Header h=header();usable(h);Environment e=allowed(h);need(sameEnv(before,e)&&w!=null&&meeting.equals(w.original.meeting)&&e.identity.sameLocalOwner(w.original));
+        return readTx(()->{Header h=header();usable(h);Environment e=allowed(h);need(sameEnv(before,e)&&w!=null&&meeting.equals(w.original.meeting)&&e.identity.sameLocalOwner(w.original));
             Event begin=event(h,w.original.beginNonce);need(begin!=null&&begin.capture(w.original)&&bound.artifactSha.equals(w.original.artifactSha)&&bound.signerSha.equals(w.original.signerSha));return w;});
     }
 }

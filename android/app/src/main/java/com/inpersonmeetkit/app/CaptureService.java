@@ -62,7 +62,7 @@ public class CaptureService extends Service {
     private String meeting,segment,when;private volatile LegacyRecorder recorder;private File file;
     // Optional writer state is worker-confined, never reconstructed from disk.
     private ProductLocalCaptureProof.Session productAudioProof;
-    private ProductLocalCaptureProof.Provider productLocalProofProvider(){return null;}
+    private ProductLocalCaptureProof.Provider productLocalProofProvider(){return ProductHebrewTrustRegistry.capture();}
     private LegacyAudioCompletionWriter.Session audioCompletion;private String audioSealInode;
     @Override public void onCreate(){try{
         super.onCreate();synchronized(CONTROL_LOCK){

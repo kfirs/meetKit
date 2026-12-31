@@ -16,15 +16,17 @@ final class LocalChangeBus {
     interface Listener { void invalidated(int domains); }
     interface Failure { void retired(); }
     private final Dispatcher dispatcher;
-    private final AtomicLong epoch=new AtomicLong();
+    private final AtomicLong epoch=new AtomicLong();private final AtomicLong journalEpoch=new AtomicLong();
     private final AtomicInteger pending=new AtomicInteger();
     private final AtomicBoolean scheduled=new AtomicBoolean();
     private final CopyOnWriteArrayList<Subscription> subscriptions=new CopyOnWriteArrayList<>();
     LocalChangeBus(Dispatcher dispatcher){this.dispatcher=Objects.requireNonNull(dispatcher);}
     long epoch(){return epoch.get();}
+    long journalEpoch(){return journalEpoch.get();}
     private static void validate(int mask){if(mask==0||(mask&~ALL)!=0)throw new IllegalArgumentException("invalid_domains");}
     void signal(int mask){
         validate(mask);
+        if((mask&(JOURNAL|CONFIG))!=0)journalEpoch.incrementAndGet();
         epoch.incrementAndGet();
         pending.getAndUpdate(old->old|mask);
         schedule();

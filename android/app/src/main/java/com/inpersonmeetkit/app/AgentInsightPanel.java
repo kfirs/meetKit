@@ -40,6 +40,16 @@ final class AgentInsightPanel extends LinearLayout {
         insights=new TextView(activity);insights.setTextIsSelectable(true);addView(insights);
         send.setOnClickListener(v->confirm());check.setOnClickListener(v->publish(()->work(false,null)));
     }
+    /** Reusable view for the already worker-verified product/legacy selected
+     * session. Attaching performs only the existing local receipt read; send
+     * still requires a separate exact recipient+text confirmation. The caller
+     * owns lifecycle retirement and serialized closeWorker draining. */
+    static AgentInsightPanel forSelectedSession(Activity activity,SelectedAgentDetailSession scope,
+            Executor worker,BooleanSupplier current,Runnable retired){
+        java.util.Objects.requireNonNull(scope);
+        return new AgentInsightPanel(activity,scope.selected,scope.recipient,scope.workerAuthority,scope.transport,scope.store,
+            worker,current,scope.gate,scope.publicationAuthority,()->{try{scope.retire();}finally{retired.run();}});
+    }
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();if(!publication.valid())return;
         try{if(gate==null)throw new IllegalStateException();registration=gate.observeInvalidation(this::retire);if(registration==null)throw new IllegalStateException();if(!publication.valid()){registration.close();registration=null;return;}}
         catch(Exception unavailable){retire();return;}

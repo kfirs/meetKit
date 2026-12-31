@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     private PairingSettingsPanel connectionPanel; private ProductHebrewSetupPanel hebrewSetupPanel;
     private ProductHebrewDetailPanel productHebrewDetail;
     /** A qualified future host may supply a verified local owner/selection binding. */
-    ProductHebrewDetailSession.Binding trustedProductHebrewDetailBinding(){return null;}
+    ProductHebrewDetailSession.Binding trustedProductHebrewDetailBinding(){return ProductHebrewTrustRegistry.detail();}
     private SelectedAgentDetailSession.Factory agentDetailFactory;
     private Button selectedAgentSend,chooseReviewSegment;private LinearLayout agentDetailContainer;
     private LegacyTranscriptWorkerSpike.Result currentAgentSource;private SelectedAgentDetailSession.Ticket agentTicket;
@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         chooseReviewSegment=button("Choose saved transcript segment for agent review",this::chooseAgentSegment);chooseReviewSegment.setVisibility(View.GONE);chooseReviewSegment.setEnabled(false);
         agentDetailContainer=new LinearLayout(this);agentDetailContainer.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(agentDetailContainer,new LinearLayout.LayoutParams(-1,-2));
 
-        agentsPanel=panel();layout=agentsPanel;heading("Settings"); connectionPanel=new PairingSettingsPanel(this,null,RECONCILE);agentsPanel.addView(connectionPanel,new LinearLayout.LayoutParams(-1,-2));hebrewSetupPanel=new ProductHebrewSetupPanel(this,null);agentsPanel.addView(hebrewSetupPanel,new LinearLayout.LayoutParams(-1,-2));layout=section();TextView agentsTitle=heading("Agents");agentsTitle.setTextSize(18);agentsTitle.setPadding(0,dp(3),0,dp(3));
+        agentsPanel=panel();layout=agentsPanel;heading("Settings"); connectionPanel=new PairingSettingsPanel(this,null,RECONCILE);agentsPanel.addView(connectionPanel,new LinearLayout.LayoutParams(-1,-2));hebrewSetupPanel=new ProductHebrewSetupPanel(this,ProductHebrewTrustRegistry.setup(this));agentsPanel.addView(hebrewSetupPanel,new LinearLayout.LayoutParams(-1,-2));layout=section();TextView agentsTitle=heading("Agents");agentsTitle.setTextSize(18);agentsTitle.setPadding(0,dp(3),0,dp(3));
         agentName=field("Add agent display name",false);agentName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ProductPreferences.MAX_NAME)});
         addAgent=button("Add named agent",this::addAgentPreference);subtle(addAgent);
         compactLabel("Preferred agent");agentChoice=preferenceChoiceButton(()->openPreferenceChoice(true));
@@ -182,7 +182,7 @@ public class MainActivity extends Activity {
         controls(false,false,"",false);
     }
     @Override protected void onStart(){super.onStart();visible=true;setupStartEligible=false;start.setEnabled(false);idlePrivacyVerified=false;headerPrivacy.setText("Checking");verifiedOrigin="";verifiedKey="";invalidateUploadConsent();
-        Handler mainDispatcher=new Handler(Looper.getMainLooper());LocalChanges.install(mainDispatcher::post);refreshGate.start();pollForSafety=true;shownEpoch=-1;subscribeChanges();getSharedPreferences("upload-config",0).registerOnSharedPreferenceChangeListener(authPrefs);getSharedPreferences("secrets",0).registerOnSharedPreferenceChangeListener(authPrefs);historyRequest++;historyLoaded=-1;refresh();RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
+        Handler mainDispatcher=new Handler(Looper.getMainLooper());LocalChanges.install(mainDispatcher::post);ProductHebrewTrustRegistry.restoreExisting(this);refreshGate.start();pollForSafety=true;shownEpoch=-1;subscribeChanges();getSharedPreferences("upload-config",0).registerOnSharedPreferenceChangeListener(authPrefs);getSharedPreferences("secrets",0).registerOnSharedPreferenceChangeListener(authPrefs);historyRequest++;historyLoaded=-1;refresh();RECONCILE.execute(()->UploadJob.reconcile(getApplicationContext()));}
     @Override protected void onResume(){super.onResume();captureForeground=true;if(tab==2&&connectionPanel!=null)connectionPanel.attach();if(tab==2&&hebrewSetupPanel!=null)hebrewSetupPanel.attach();attachProductHebrewDetail();syncDetailBack();markRefreshUnknown();refresh();}
     @Override protected void onPause(){captureForeground=false;cameraForegroundEpoch++;captureOrb.stop();if(pendingStartTap!=null)pendingStartTap.revoke();if(hebrewSetupPanel!=null)hebrewSetupPanel.detach();retireProductHebrewDetail();if(startGesture!=null)startGesture.revoke();detailBack.clear();if(connectionPanel!=null)connectionPanel.detach();retireSelectedAgent();super.onPause();}
     @Override protected void onStop(){super.onStop();cancelTranscript();visible=false;dismissPreferenceChoice();captureOrb.stop();refreshGate.stop();if(changes!=null){changes.close();changes=null;}cancelHistoryRead();getSharedPreferences("upload-config",0).unregisterOnSharedPreferenceChangeListener(authPrefs);getSharedPreferences("secrets",0).unregisterOnSharedPreferenceChangeListener(authPrefs);historyFocus.advance();if(pendingStartTap!=null)pendingStartTap.revoke();if(startGesture!=null)startGesture.revoke();handler.removeCallbacks(tick);if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();}

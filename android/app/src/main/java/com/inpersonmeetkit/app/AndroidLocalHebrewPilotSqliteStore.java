@@ -127,6 +127,8 @@ final class AndroidLocalHebrewPilotSqliteStore implements Authority,Journal,Prod
         }
     }
     private LocalHebrewPilotSqliteCore currentCore()throws Exception{safeDirectory();need(core!=null&&db!=null&&db.isOpen());return core;}
+    synchronized <T>T withCurrentReadFence(State expected,ProductLocalAudioWitness packet,LocalHebrewPilotSqliteCore.Work<T> work)throws Exception{return currentCore().withCurrentReadFence(expected,packet,work);}
+    synchronized LocalHebrewPilotSqliteCore.EpochStatus epochStatus()throws Exception{return currentCore().epochStatus();}
     @Override public synchronized Environment current()throws Exception{return currentCore().current();}
     @Override public synchronized boolean consumeCapture(Gesture g,Identity e,CaptureFence f)throws Exception{return currentCore().consumeCapture(g,e,f);}
     @Override public synchronized boolean currentOriginal(CaptureAdmission a)throws Exception{return currentCore().currentOriginal(a);}

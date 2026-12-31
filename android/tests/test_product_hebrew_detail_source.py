@@ -9,7 +9,7 @@ def read(n):return (JAVA/(n+'.java')).read_text()
 class ProductHebrewDetailSource(unittest.TestCase):
     def test_default_keeps_legacy_gate_and_agent_disabled(self):
         a=read('MainActivity')
-        self.assertIn('trustedProductHebrewDetailBinding(){return null;}',a)
+        self.assertIn('trustedProductHebrewDetailBinding(){return ProductHebrewTrustRegistry.detail();}',a)
         self.assertIn('if(LegacyTranscriptProductCoordinator.available(this)){\n            transcriptStatus=',a)
         self.assertIn('new ProductHebrewDetailPanel(this,trustedProductHebrewDetailBinding())',a)
         self.assertIn('identify(send,"agent_unavailable");send.setEnabled(false)',a)

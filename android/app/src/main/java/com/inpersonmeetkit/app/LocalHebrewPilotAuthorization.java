@@ -257,6 +257,20 @@ final class LocalHebrewPilotAuthorization {
         if(previous!=null)retireExact(previous);
         revokeJournal(previous);
     }
+    /** Trusted external loss of this exact formerly bound owner epoch.
+     * Retire the old epoch even if a newer same-owner revision exists, but
+     * never rewrite or retire the newer identity. Unknown failure holds. */
+    synchronized void invalidateExact(Identity previous)throws Exception{
+        need(previous!=null);
+        if(state.identity!=null&&state.identity.same(previous)){if(active!=null)active.cancel();setupTicket=null;}
+        try{
+            authority.retire(previous);
+            Environment after=null;try{after=authority.current();}catch(Exception unavailable){}
+            need(after==null||!previous.same(after.identity));
+            refresh();
+            if(state.phase!=Phase.REVOKED&&(state.identity==null||previous.same(state.identity)))revokeJournal(previous);
+        }catch(Exception failure){holdJournal();throw failure;}
+    }
     synchronized void revoke(Gesture g)throws Exception{
         Environment e=current();
         need(g!=null&&g.source==Source.LOCAL_OWNER_UI&&g.action==Action.DISCONNECT_LOCAL&&g.meeting==null);
@@ -335,6 +349,12 @@ final class LocalHebrewPilotAuthorization {
         boolean claim(){synchronized(LocalHebrewPilotAuthorization.this){
             if(terminal.get()!=OPEN||!current())return false;return terminal.compareAndSet(OPEN,CLAIMED);
         }}
+        /** Product path only, called within the already verified durable
+         * commit fence, after worker current()/same-source verification.
+         * No authority or database I/O under the MeetingStore monitor. */
+        boolean claimVerifiedFence(){if(!Thread.holdsLock(LocalHebrewPilotAuthorization.this))return false;
+            return !closed&&!canceled()&&active==this&&state==accepted&&!releaseUnknown&&terminal.compareAndSet(OPEN,CLAIMED);
+        }
         boolean publicationClaimed(){return terminal.get()==CLAIMED;}
         void release(boolean nativeReleaseVerified)throws IOException{synchronized(LocalHebrewPilotAuthorization.this){
             need(!closed&&active==this);closed=true;cancel();

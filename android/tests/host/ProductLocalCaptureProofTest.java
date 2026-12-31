@@ -43,7 +43,7 @@ public final class ProductLocalCaptureProofTest {
                 public void publish(ProductLocalAudioWitness w)throws Exception{try{core.publish(w);}catch(Exception e){failed.set(e);throw e;}finally{done.countDown();}}
                 public ProductLocalAudioWitness readOriginal(String m)throws Exception{return core.readOriginal(m);}
             };
-            ProductLocalCaptureProof.Provider provider=new ProductLocalCaptureProof.Provider(){public LocalHebrewPilotAuthorization authority(){return a;}public ProductLocalAudioWitness.Store store(){return store;}};
+            ProductLocalCaptureProof.Provider provider=new ProductLocalCaptureProof.Provider(){public boolean authorizeOriginalGesture(LegacyStartGesture exact){return exact!=null;}public LocalHebrewPilotAuthorization authority(){return a;}public ProductLocalAudioWitness.Store store(){return store;}};
             mid=meeting(c);LegacyStartGesture g=start(mid);nonce=g.generation;
             ProductLocalCaptureProof.Session session=ProductLocalCaptureProof.beginIfAvailable(provider,g,()->20,true);
             yes(session!=null&&session.original.meeting.equals(mid)&&g.admit(30));
@@ -51,6 +51,32 @@ public final class ProductLocalCaptureProofTest {
             ProductLocalCaptureProof.Source source=(w,full)->{w.verifyManifest(LegacyAudioProvenance.rawForProduct(c,w.original.meeting));if(full){byte[] b=Files.readAllBytes(MeetingStore.asset(c,w.original.meeting,w.ordered.get(0).name).toPath());return LegacyAudioCompletionWriter.hex(java.security.MessageDigest.getInstance("SHA-256").digest(b)).equals(w.ordered.get(0).sha);}return true;};
             session.publishAfterFinish(source);yes(done.await(5,TimeUnit.SECONDS));yes(failed.get()==null);
             ProductLocalAudioWitness w=core.readOriginal(mid);yes(w!=null&&!w.writerProduced&&w.original.beginNonce.equals(nonce));
+            State expected=core.read();int dirty=db.dirtyCommits;
+            int committed=core.withCurrentReadFence(expected,w,()->{
+                yes(db.tx&&expected.same(core.read())&&core.current().identity.same(f.i));
+                yes(Arrays.equals(w.bytes(),core.readOriginal(mid).bytes()));
+                deny(()->core.holdUnknownPilot()); // no reentrant write or nested native transaction
+                deny(()->core.consume(gesture(Action.NORMAL_CAPTURE_START,mid),f.i));
+                return 17;
+            });
+            yes(committed==17&&!db.tx&&db.dirtyCommits==dirty&&expected.same(core.read()));
+            deny(()->core.withCurrentReadFence(expected,w,()->{throw new IOException("synthetic publication cancellation");}));
+            yes(!db.tx&&expected.same(core.read()));
+            Identity originalIdentity=f.i;
+            try{deny(()->core.withCurrentReadFence(expected,w,()->{f.i=identity(2);return 5;}));}
+            finally{f.i=originalIdentity;}
+            yes(!db.tx&&expected.same(core.read()));
+            Pack originalPack=f.p;
+            try{deny(()->core.withCurrentReadFence(expected,w,()->{f.p=null;return 5;}));}
+            finally{f.p=originalPack;}
+            yes(!db.tx&&expected.same(core.read()));
+            // Separate actual SQLite connection cannot acquire write
+            // transaction while this commit fence owns it.
+            try(Jdbc foreign=new Jdbc(database,true)){
+                try(java.sql.Statement timeout=foreign.c.createStatement()){timeout.execute("PRAGMA busy_timeout=50");}
+                core.withCurrentReadFence(expected,w,()->{deny(()->foreign.begin());yes(!foreign.tx);return null;});
+                foreign.begin();foreign.finish(false);yes(!foreign.tx);
+            }
             JSONObject recovery=MeetingStore.load(c,mid);recovery.put("recovery_required",true).put("delivery","local (recovery)");
             deny(()->LegacyAudioCompletionWriter.verifyProductFinished(recovery,INSTALL,mid,w.ordered));
             recovery.put("delivery","local");deny(()->LegacyAudioCompletionWriter.verifyProductFinished(recovery,INSTALL,mid,w.ordered));
@@ -84,7 +110,7 @@ public final class ProductLocalCaptureProofTest {
                 public Witness originalWitness(String m){return null;}
             };
             LocalHebrewPilotSqliteCore stalled=new LocalHebrewPilotSqliteCore(db,blocked,f.i);LocalHebrewPilotAuthorization control=ctrl(stalled);
-            ProductLocalCaptureProof.Provider stalledProvider=new ProductLocalCaptureProof.Provider(){public LocalHebrewPilotAuthorization authority(){return control;}public ProductLocalAudioWitness.Store store(){return stalled;}};
+            ProductLocalCaptureProof.Provider stalledProvider=new ProductLocalCaptureProof.Provider(){public boolean authorizeOriginalGesture(LegacyStartGesture exact){return exact!=null;}public LocalHebrewPilotAuthorization authority(){return control;}public ProductLocalAudioWitness.Store store(){return stalled;}};
             String timed=meeting(c);LegacyStartGesture t=start(timed);long before=System.nanoTime();
             try{
                 yes(ProductLocalCaptureProof.beginIfAvailable(stalledProvider,t,()->20,true)==null);
@@ -97,6 +123,17 @@ public final class ProductLocalCaptureProofTest {
             yes(ProductLocalCaptureProof.beginIfAvailable(stalledProvider,ng,()->4000,true)==null);
             yes(ProductLocalCaptureProof.beginIfAvailable(stalledProvider,ng,()->20,false)==null&&ng.admit(30));
             ordinary(c,newMid,ng.generation,null);yes(stalled.readOriginal(newMid)==null);
+            // Concurrent revocation is serialized after an already-entered
+            // current durable fence. Once retired, no later callback enters.
+            State beforeRevoke=core.read();CountDownLatch revokeStarted=new CountDownLatch(1),revoked=new CountDownLatch(1);AtomicReference<Throwable> revokeError=new AtomicReference<>();
+            Thread revoker=new Thread(()->{revokeStarted.countDown();try{ctrl(core).revoke(gesture(Action.DISCONNECT_LOCAL,null));}catch(Throwable failure){revokeError.set(failure);}finally{revoked.countDown();}});
+            core.withCurrentReadFence(beforeRevoke,cold,()->{
+                revoker.start();yes(revokeStarted.await(2,TimeUnit.SECONDS));yes(!revoked.await(100,TimeUnit.MILLISECONDS));return null;
+            });
+            yes(revoked.await(3,TimeUnit.SECONDS)&&revokeError.get()==null&&!db.tx);yes(db.query("SELECT nonce FROM pilot_event WHERE action='DISCONNECT_LOCAL'",3).size()==1);
+            java.util.concurrent.atomic.AtomicBoolean enteredAfterRevoke=new java.util.concurrent.atomic.AtomicBoolean();
+            deny(()->core.withCurrentReadFence(beforeRevoke,cold,()->{enteredAfterRevoke.set(true);return null;}));
+            yes(!enteredAfterRevoke.get()&&!db.tx);
         }
         System.out.println("ProductLocalCaptureProof: "+checks+" actual host SQLite + writer checks PASS; native proof synthetic only");
     }
