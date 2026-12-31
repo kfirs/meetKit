@@ -14,8 +14,19 @@ final class ParakeetMeetingWindows {
     static final int RATE=ParakeetOfflineWindow.SAMPLE_RATE;
     static final int WINDOW=ParakeetOfflineWindow.MAX_SAMPLES,OVERLAP=5*RATE,STRIDE=WINDOW-OVERLAP;
     static final int MAX_WINDOWS=36,MAX_TOKENS=147456,MAX_TEXT=2*1024*1024;
+    static final int MIN_ADVANCE=20*RATE,MIN_ADAPTIVE_OVERLAP=6400,MAX_ADAPTIVE_WINDOWS=45,MAX_ADAPTIVE_TOKENS=45*4096;
     static final double TIMESTAMP_TOLERANCE=.160001; // model frame granularity; not accuracy
-    static final String SCHEMA="parakeet-pcm-overlap-v1",DRAFT_SCHEMA="parakeet-pcm-overlap-unresolved-v2";
+    static final String SCHEMA="parakeet-pcm-overlap-v1",DRAFT_SCHEMA="parakeet-pcm-overlap-unresolved-v2",ADAPTIVE_SCHEMA="parakeet-pcm-adaptive-unresolved-v1";
+    /** Explicit compiled-in strategy, no model selector or authority. Worker
+     * validates all geometry and passes only a disposable copy of verified PCM. */
+    interface WindowStrategy {
+        String version();
+        Cut choose(float[] exactValidatedThirtySeconds,ParakeetOfflineWindow.Fence fence)throws Exception;
+    }
+    static final class Cut {
+        final int nextOffset,endOffset;final boolean preferred;
+        Cut(int n,int e,boolean p){nextOffset=n;endOffset=e;preferred=p;}
+    }
     static final class Token {
         final String value;final double originalStart;final int window,index;
         final int agreeingWindow,agreeingIndex;final double agreeingStart;
@@ -23,8 +34,8 @@ final class ParakeetMeetingWindows {
         Token agree(int w,int i,double s){return new Token(value,originalStart,window,index,w,i,s);}
     }
     static final class WindowReceipt {
-        final long start;final int samples;final String pcmSha256,rawSha256;final int tokens;
-        private WindowReceipt(long s,int n,String p,String r,int t){start=s;samples=n;pcmSha256=p;rawSha256=r;tokens=t;}
+        final long start,readThrough,nextStart;final int samples;final String pcmSha256,rawSha256,cutKind;final int tokens;
+        private WindowReceipt(long s,int n,String p,String r,int t,long read,long next,String kind){start=s;samples=n;pcmSha256=p;rawSha256=r;tokens=t;readThrough=read;nextStart=next;cutKind=kind;}
     }
     /** Unresolved token fragments are exact alternatives, NOT words/ends or
      * corrections. afterResolvedTokens is an insertion position in tokens.
@@ -47,10 +58,10 @@ final class ParakeetMeetingWindows {
         private DisplayPart(Unresolved u){kind=Kind.UNRESOLVED_OVERLAP;stableText=null;leftAlternative=tokenText(u.left);rightAlternative=tokenText(u.right);seam=u;}
     }
     static final class Result {
-        final long samples;final String pcmSha256,provenanceSha256,text,schema;final boolean wholeMeetingConsensus;
+        final long samples;final String pcmSha256,provenanceSha256,text,schema,strategyVersion;final boolean wholeMeetingConsensus,reviewOnly;
         final List<WindowReceipt> windows;final List<Token> tokens;final List<Unresolved> unresolved;final List<DisplayPart> displayParts;
-        private Result(long s,String p,String d,String t,String version,List<WindowReceipt>w,List<Token>x,List<Unresolved>u){
-            samples=s;pcmSha256=p;provenanceSha256=d;text=t;schema=version;wholeMeetingConsensus=u.isEmpty();unresolved=Collections.unmodifiableList(new ArrayList<>(u));
+        private Result(long s,String p,String d,String t,String version,String strategy,List<WindowReceipt>w,List<Token>x,List<Unresolved>u){
+            samples=s;pcmSha256=p;provenanceSha256=d;text=t;schema=version;strategyVersion=strategy;wholeMeetingConsensus=u.isEmpty();reviewOnly=!SCHEMA.equals(version);unresolved=Collections.unmodifiableList(new ArrayList<>(u));
             windows=Collections.unmodifiableList(new ArrayList<>(w));tokens=Collections.unmodifiableList(new ArrayList<>(x));displayParts=display(x,u);
         }
     }
@@ -121,36 +132,65 @@ final class ParakeetMeetingWindows {
      * The caller must still prove exact source/decoder/witness generation. */
     static Result run(long samples,String expectedPcmSha256,ParakeetOfflineWindow.Source source,
                       ParakeetOfflineWindow.Factory factory,ParakeetOfflineWindow.Fence fence)throws Exception{
-        return runPolicy(samples,expectedPcmSha256,source,factory,fence,false);
+        return runPolicy(samples,expectedPcmSha256,source,factory,fence,false,null);
     }
     /** Explicit draft path: preserve both exact raw alternatives for every
      * unresolved seam, not a best guess. Result.text is null on any such seam;
      * no caller may infer complete transcript or share unresolved contents. */
     static Result runDraft(long samples,String expectedPcmSha256,ParakeetOfflineWindow.Source source,
                            ParakeetOfflineWindow.Factory factory,ParakeetOfflineWindow.Fence fence)throws Exception{
-        return runPolicy(samples,expectedPcmSha256,source,factory,fence,true);
+        return runPolicy(samples,expectedPcmSha256,source,factory,fence,true,null);
+    }
+    /** Separately versioned adaptive review draft; no default/automatic use.
+     * A strategy can propose geometry only, never speech deletion or selection. */
+    static Result runAdaptiveDraft(long samples,String expectedPcmSha256,ParakeetOfflineWindow.Source source,
+                           ParakeetOfflineWindow.Factory factory,ParakeetOfflineWindow.Fence fence,WindowStrategy strategy)throws Exception{
+        need(strategy!=null,"meeting_strategy_missing");
+        return runPolicy(samples,expectedPcmSha256,source,factory,fence,true,strategy);
     }
     private static Result runPolicy(long samples,String expectedPcmSha256,ParakeetOfflineWindow.Source source,
-                      ParakeetOfflineWindow.Factory factory,ParakeetOfflineWindow.Fence fence,boolean draft)throws Exception{
+                      ParakeetOfflineWindow.Factory factory,ParakeetOfflineWindow.Fence fence,boolean draft,WindowStrategy strategy)throws Exception{
         need(source!=null&&factory!=null&&fence!=null,"meeting_dependencies");
-        final String schema=draft?DRAFT_SCHEMA:SCHEMA;
+        final boolean adaptive=strategy!=null;final String schema=adaptive?ADAPTIVE_SCHEMA:(draft?DRAFT_SCHEMA:SCHEMA);
         float[] buffer=null,chunk=null;byte[] tmp=null;Result result;
         try(ParakeetOfflineWindow.Source input=source){
             need(samples>0&&samples<=ParakeetOfflineWindow.MAX_ORIGINAL_SAMPLES,"meeting_pcm_bound");
             need(expectedPcmSha256!=null&&expectedPcmSha256.matches("[0-9a-f]{64}"),"meeting_pcm_pin");
-            fence.check();buffer=new float[WINDOW];chunk=new float[ParakeetOfflineWindow.READ_CHUNK];tmp=new byte[chunk.length*4];
+            fence.check();String strategyVersion=adaptive?strategy.version():"fixed-30s-overlap-5s-v1";fence.check();
+            need(strategyVersion!=null&&strategyVersion.matches("[a-z0-9][a-z0-9._-]{0,95}"),"meeting_strategy_version");
+            buffer=new float[WINDOW];chunk=new float[ParakeetOfflineWindow.READ_CHUNK];tmp=new byte[chunk.length*4];
             List<WindowReceipt> receipts=new ArrayList<>();List<Token> merged=new ArrayList<>();List<Unresolved> unresolved=new ArrayList<>();long rawCount=0,rawBytes=0;
             MessageDigest original=digest();long start=0,read=0;int retained=0;
             String[] prevTokens=null;double[] prevTimes=null;long prevStart=0;int prevCount=0;
             while(start<samples){
-                fence.check();int count=(int)Math.min(WINDOW,samples-start);
-                need(receipts.size()<MAX_WINDOWS&&retained<=count&&read==start+retained,"meeting_coverage");
-                for(int offset=retained;offset<count;){
-                    int limit=Math.min(chunk.length,count-offset);fence.check();int n=input.read(chunk,limit);fence.check();
+                fence.check();int available=(int)Math.min(WINDOW,samples-start);
+                need(receipts.size()<(adaptive?MAX_ADAPTIVE_WINDOWS:MAX_WINDOWS)&&retained<=available&&read==start+retained,"meeting_coverage");
+                for(int offset=retained;offset<available;){
+                    int limit=Math.min(chunk.length,available-offset);fence.check();int n=input.read(chunk,limit);fence.check();
                     need(n>0&&n<=limit,"meeting_pcm_short_or_invalid");
                     for(int i=0;i<n;i++){float v=chunk[i];need(Float.isFinite(v)&&v>=-1f&&v<=1f,"meeting_pcm_sample");buffer[offset+i]=v;}
                     pcm(original,chunk,n,tmp);read+=n;offset+=n;
                 }
+                // Read-ahead may extend beyond the selected decode endpoint.
+                // Retain *all* buffered source from nextOffset onward, not only
+                // the recognized overlap. Source/hash advance never rewinds.
+                int count=available,nextOffset=0;String cutKind="final";
+                boolean terminal=start+available==samples;
+                if(!terminal){
+                    need(available==WINDOW,"meeting_coverage");
+                    if(adaptive){
+                        Cut cut;float[] proposal=buffer.clone();
+                        try{fence.check();cut=strategy.choose(proposal,fence);fence.check();}
+                        finally{Arrays.fill(proposal,0f);}
+                        need(cut!=null&&cut.nextOffset>=MIN_ADVANCE&&cut.endOffset<=available
+                             &&cut.endOffset>cut.nextOffset
+                             &&cut.endOffset-cut.nextOffset>=MIN_ADAPTIVE_OVERLAP
+                             &&cut.endOffset-cut.nextOffset<=OVERLAP,"meeting_strategy_geometry");
+                        need(cut.preferred||(cut.nextOffset==STRIDE&&cut.endOffset==WINDOW),"meeting_strategy_fallback");
+                        count=cut.endOffset;nextOffset=cut.nextOffset;cutKind=cut.preferred?"preferred":"fixed";
+                    }else{nextOffset=STRIDE;cutKind="fixed";}
+                }
+                if(receipts.size()>0)need(start+count>prevStart+prevCount,"meeting_coverage");
                 MessageDigest wm=digest();pcm(wm,buffer,count,tmp);
                 String windowSha=hex(wm.digest());
                 final float[] exact=buffer;final int length=count;
@@ -161,10 +201,12 @@ final class ParakeetMeetingWindows {
                 };
                 ParakeetOfflineWindow.Result raw=ParakeetOfflineWindow.run(new ParakeetOfflineWindow.Window(RATE,1,start,count),view,factory,fence);
                 String[] t=raw.tokens();double[] ts=raw.tokenStartSecondsInWindow();
-                need(concatenate(t).trim().equals(raw.text.trim()),"meeting_token_render_mismatch");rawCount+=t.length;for(String token:t)rawBytes+=token.getBytes(StandardCharsets.UTF_8).length;need(rawCount<=MAX_TOKENS&&rawBytes<=MAX_TEXT,"meeting_raw_bound");
+                need(concatenate(t).trim().equals(raw.text.trim()),"meeting_token_render_mismatch");rawCount+=t.length;for(String token:t)rawBytes+=token.getBytes(StandardCharsets.UTF_8).length;need(rawCount<=(adaptive?MAX_ADAPTIVE_TOKENS:MAX_TOKENS)&&rawBytes<=MAX_TEXT,"meeting_raw_bound");
                 int wi=receipts.size(),prefix=0;
                 if(wi>0){
-                    need(start==prevStart+STRIDE&&retained==OVERLAP&&prevCount==WINDOW,"meeting_overlap_geometry");
+                    long overlap=prevStart+prevCount-start;
+                    if(adaptive)need(start-prevStart>=MIN_ADVANCE&&overlap>=MIN_ADAPTIVE_OVERLAP&&overlap<=OVERLAP&&overlap<=retained&&overlap<=count,"meeting_overlap_geometry");
+                    else need(start==prevStart+STRIDE&&retained==OVERLAP&&prevCount==WINDOW,"meeting_overlap_geometry");
                     double overlapStart=start/(double)RATE,overlapEnd=(prevStart+prevCount)/(double)RATE;
                     int suffix=prevTokens.length;
                     while(suffix>0&&prevStart/(double)RATE+prevTimes[suffix-1]>=overlapStart)suffix--;
@@ -178,7 +220,7 @@ final class ParakeetMeetingWindows {
                     }
                     String reason=null;
                     if(n!=prefix)reason="meeting_overlap_count";
-                    else if(n==0&&!zero(buffer,retained))reason="meeting_overlap_empty_signal";
+                    else if(n==0&&!zero(buffer,(int)overlap))reason="meeting_overlap_empty_signal";
                     else for(int i=0;i<n;i++){
                         Token old=merged.get(position+i);double right=start/(double)RATE+ts[i];
                         if(!old.value.equals(t[i])||Math.abs(old.originalStart-right)>TIMESTAMP_TOLERANCE){reason="meeting_overlap_disagreement";break;}
@@ -203,23 +245,24 @@ final class ParakeetMeetingWindows {
                         }
                     }
                 }
-                need(merged.size()+(long)t.length-prefix<=MAX_TOKENS,"meeting_token_bound");
+                need(merged.size()+(long)t.length-prefix<=(adaptive?MAX_ADAPTIVE_TOKENS:MAX_TOKENS),"meeting_token_bound");
                 for(int i=prefix;i<t.length;i++){
                     double s=start/(double)RATE+ts[i];
                     need(merged.isEmpty()||s>=merged.get(merged.size()-1).originalStart,"meeting_timestamp_order");
                     merged.add(new Token(t[i],s,wi,i,-1,-1,Double.NaN));
                 }
-                receipts.add(new WindowReceipt(start,count,windowSha,rawDigest(raw,t,ts),t.length));
+                receipts.add(new WindowReceipt(start,count,windowSha,rawDigest(raw,t,ts),t.length,read,terminal?samples:start+nextOffset,cutKind));
                 prevTokens=t;prevTimes=ts;prevStart=start;prevCount=count;
-                fence.check();if(start+count==samples)break;
-                System.arraycopy(buffer,STRIDE,buffer,0,OVERLAP);retained=OVERLAP;start+=STRIDE;
+                                fence.check();if(terminal)break;
+                retained=available-nextOffset;
+                System.arraycopy(buffer,nextOffset,buffer,0,retained);start+=nextOffset;
             }
             fence.check();need(read==samples&&input.read(chunk,1)==-1,"meeting_pcm_extra");fence.check();
             String pin=hex(original.digest());need(pin.equals(expectedPcmSha256),"meeting_pcm_digest");
             StringBuilder text=new StringBuilder();for(Token t:merged){need(text.length()+(long)t.value.length()<=MAX_TEXT,"meeting_text_bound");text.append(t.value);}
             String joined=text.toString().trim();need(joined.getBytes(StandardCharsets.UTF_8).length<=MAX_TEXT,"meeting_text_bound");
-            MessageDigest evidence=digest();field(evidence,schema);field(evidence,pin);number(evidence,samples);number(evidence,receipts.size());
-            for(WindowReceipt w:receipts){number(evidence,w.start);number(evidence,w.samples);field(evidence,w.pcmSha256);field(evidence,w.rawSha256);number(evidence,w.tokens);}
+            MessageDigest evidence=digest();field(evidence,schema);if(adaptive)field(evidence,strategyVersion);field(evidence,pin);number(evidence,samples);number(evidence,receipts.size());
+            for(WindowReceipt w:receipts){number(evidence,w.start);number(evidence,w.samples);field(evidence,w.pcmSha256);field(evidence,w.rawSha256);number(evidence,w.tokens);if(adaptive){number(evidence,w.readThrough);number(evidence,w.nextStart);field(evidence,w.cutKind);}}
             number(evidence,merged.size());for(Token t:merged)tokenDigest(evidence,t);
             number(evidence,unresolved.size());for(Unresolved u:unresolved){
                 number(evidence,u.afterResolvedTokens);number(evidence,u.overlapStartSample);number(evidence,u.overlapEndSample);field(evidence,u.reason);
@@ -227,7 +270,7 @@ final class ParakeetMeetingWindows {
                 number(evidence,u.right.size());for(Token t:u.right)tokenDigest(evidence,t);
             }
             field(evidence,unresolved.isEmpty()?joined:"");fence.check();
-            result=new Result(samples,pin,hex(evidence.digest()),unresolved.isEmpty()?joined:null,schema,receipts,merged,unresolved);
+            result=new Result(samples,pin,hex(evidence.digest()),unresolved.isEmpty()?joined:null,schema,strategyVersion,receipts,merged,unresolved);
         }finally{if(buffer!=null)Arrays.fill(buffer,0f);if(chunk!=null)Arrays.fill(chunk,0f);if(tmp!=null)Arrays.fill(tmp,(byte)0);}
         fence.check();return result;
     }
