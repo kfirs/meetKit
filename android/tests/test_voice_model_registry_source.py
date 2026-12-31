@@ -7,11 +7,20 @@ ROOT = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/java/com/inpe
 
 class VoiceModelRegistrySourceTest(unittest.TestCase):
     def test_no_registry_activation_or_new_authority(self):
-        allowed = {"VoiceModelRegistry.java", "VoiceModelCatalog.java", "VoiceModelReleaseApproval.java"}
+        allowed = {"VoiceModelRegistry.java", "VoiceModelCatalog.java", "VoiceModelReleaseApproval.java", "ParakeetModelCandidate.java"}
         for source in ROOT.glob("*.java"):
             if source.name not in allowed:
                 text = source.read_text()
                 self.assertNotRegex(text, r"\bVoiceModel(?:Registry|Catalog|ReleaseApproval)\b", source.name)
+        # Separate inert descriptor, never a compiled registration or release grant.
+        candidate=(ROOT/"ParakeetModelCandidate.java").read_text()
+        self.assertIn("Qualification.CANDIDATE",candidate)
+        self.assertNotIn("Qualification.QUALIFIED",candidate)
+        self.assertNotRegex(candidate,r"\bnew\s+VoiceModelRegistry\s*\(")
+        self.assertNotRegex(candidate,r"\b(?:install|activate|selection|withSelected|verifyRelease|openEngine)\s*\(")
+        for forbidden in ("Class.forName", "DexClassLoader", "System.load", "HttpURLConnection", "java.net.", "ProcessBuilder", "EngineAdapter"):
+            self.assertNotIn(forbidden,candidate)
+        self.assertNotIn("ParakeetModelCandidate",(ROOT/"VoiceModelCatalog.java").read_text())
         registry=(ROOT/"VoiceModelRegistry.java").read_text()
         for forbidden in ("Class.forName", "DexClassLoader", "System.load", "HttpURLConnection", "java.net.", "ProcessBuilder"):
             self.assertNotIn(forbidden, registry)
@@ -33,3 +42,4 @@ class VoiceModelRegistrySourceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
