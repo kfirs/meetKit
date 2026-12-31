@@ -23,7 +23,7 @@ final class LocalAudioProcessingGate {
     private static volatile Lease active;
     private static volatile boolean unknownRelease;
     static boolean cancelBeforeCapture(){
-        Lease current=active;if(current!=null){current.cancel();return false;}
+        Lease current=active;if(current!=null){current.cancel();LocalChanges.processing();return false;}
         return !unknownRelease;
     }
     static void requireCaptureAdmission()throws IOException{
@@ -33,32 +33,32 @@ final class LocalAudioProcessingGate {
         if(!Thread.holdsLock(MeetingStore.class)||!MeetingStore.legacyPreference(c).isEmpty()||!CaptureService.processingQuiescent())return false;
         return !CaptureOwnership.provisionedOrRequired(c)||CaptureOwnership.current(c).mode==CaptureOwnership.Mode.NONE;
     }
-    static Lease begin(Context c,boolean explicitOwnerRequest)throws Exception{
+    static Lease begin(Context c,boolean explicitOwnerRequest)throws Exception{try{
         synchronized(MeetingStore.class){
             if(!explicitOwnerRequest||active!=null||unknownRelease||!idle(c))throw new IOException("local_processing_unavailable");
             return active=new Lease();
         }
-    }
+    }finally{LocalChanges.processing();}}
     static boolean currentFast(Lease lease){return lease!=null&&lease==active&&!lease.canceled()&&!unknownRelease;}
     static boolean current(Context c,Lease lease)throws Exception{
         // All actual store mutation is excluded by this same monitor. A pending
         // capture may cancel a lease and cannot allocate a new owner concurrently.
         synchronized(MeetingStore.class){return lease!=null&&lease==active&&!lease.canceled()&&!unknownRelease&&idle(c);}
     }
-    static void cancel(Lease lease){if(lease!=null&&lease==active)lease.cancel();}
+    static void cancel(Lease lease){try{if(lease!=null&&lease==active)lease.cancel();}finally{LocalChanges.processing();}}
     // Called under raw-store CAS immediately before the immutable atomic move.
     // Cancellation before claim wins; after claim an outcome may be durable
     // and must be re-opened explicitly if the caller is no longer current.
-    static void claimPublication(Context c,Lease lease)throws Exception{
+    static void claimPublication(Context c,Lease lease)throws Exception{try{
         synchronized(MeetingStore.class){
             if(lease==null||lease!=active||unknownRelease||!idle(c)||!lease.claimPublication())throw new IOException("publication_canceled_before_claim");
         }
-    }
-    static void release(Lease lease,boolean nativeReleaseVerified)throws IOException{
+    }finally{LocalChanges.processing();}}
+    static void release(Lease lease,boolean nativeReleaseVerified)throws IOException{try{
         synchronized(MeetingStore.class){
             if(lease==null||lease!=active)throw new IOException("local_processing_stale");
             if(!nativeReleaseVerified){lease.cancel();unknownRelease=true;throw new IOException("local_processing_restart_required");}
             active=null;
         }
-    }
+    }finally{LocalChanges.processing();}}
 }

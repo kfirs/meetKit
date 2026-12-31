@@ -62,7 +62,7 @@ public class CaptureService extends Service {
     private String meeting,segment,when;private volatile LegacyRecorder recorder;private File file;
     // Optional writer state is worker-confined, never reconstructed from disk.
     private LegacyAudioCompletionWriter.Session audioCompletion;private String audioSealInode;
-    @Override public void onCreate(){
+    @Override public void onCreate(){try{
         super.onCreate();synchronized(CONTROL_LOCK){
             instance=this;running=true;busy=true;
             LegacyRecorder retained=PROCESS.current();
@@ -76,7 +76,7 @@ public class CaptureService extends Service {
         // Reconciliation is release-only: even if the old instance released while
         // adoption was occurring, this instance must retire its recovered handle.
         if(recoveryOnly){LegacyRecorder retained=recorder;retained.requestStop();safety.post(()->stopPhysical(retained));worker.post(()->interrupt(retained.meeting));}
-    }
+    }finally{LocalChanges.capture();}}
     private Notification notification(String status){
         Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         PendingIntent p=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -107,10 +107,10 @@ public class CaptureService extends Service {
         try{getSystemService(NotificationManager.class).notify(50,notification(status));}
         catch(RuntimeException unavailable){LegacyRecorder current=recorder;if(current!=null&&current.meeting.equals(microphoneMeeting))current.visibilityLost();}
     });}
-    private void recordFailure(Code reason){synchronized(CONTROL_LOCK){if(instance==this)failureReason=diagnostic.record(reason);}}
-    private void resetDiagnostic(){synchronized(CONTROL_LOCK){if(instance==this){diagnostic.reset();failureReason=Code.NONE;}}}
-    static void preDispatchFailure(Code reason){synchronized(CONTROL_LOCK){if(!running&&PROCESS.current()==null)failureReason=reason;}}
-    private void setFailure(String value){synchronized(CONTROL_LOCK){if(instance==this)failure=value;}}
+    private void recordFailure(Code reason){try{synchronized(CONTROL_LOCK){if(instance==this)failureReason=diagnostic.record(reason);}}finally{LocalChanges.capture();}}
+    private void resetDiagnostic(){try{synchronized(CONTROL_LOCK){if(instance==this){diagnostic.reset();failureReason=Code.NONE;}}}finally{LocalChanges.capture();}}
+    static void preDispatchFailure(Code reason){try{synchronized(CONTROL_LOCK){if(!running&&PROCESS.current()==null)failureReason=reason;}}finally{LocalChanges.capture();}}
+    private void setFailure(String value){try{synchronized(CONTROL_LOCK){if(instance==this)failure=value;}}finally{LocalChanges.capture();}}
     private void retireService(){synchronized(CONTROL_LOCK){if(instance!=this)return;shuttingDown=true;}
         main.post(()->{if(instance==this){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}});
     }
@@ -118,7 +118,7 @@ public class CaptureService extends Service {
     private boolean notificationPosted(){try{for(android.service.notification.StatusBarNotification n:getSystemService(NotificationManager.class).getActiveNotifications())if(n.getId()==50)return true;}catch(RuntimeException unavailable){}return false;}
     private boolean visiblePermit(){return !shuttingDown&&notificationsVisible()&&notificationPosted();}
     private boolean requestedGenerationMatchesOwner(String id,String generation){return MeetingStore.validId(generation)&&generation.equals(commandGeneration)&&notificationMeeting.equals(id);}
-    @Override public int onStartCommand(Intent intent,int flags,int startId){
+    @Override public int onStartCommand(Intent intent,int flags,int startId){try{
         if(intent==null){if(recoveryOnly)worker.post(()->interrupt(meeting));else if(!pendingDifferentGesture(null,null,null)&&!startDispatchInFlight&&recorder==null&&notificationMeeting.isEmpty())stopSelf(startId);return START_NOT_STICKY;}
         final String action=intent.getAction(),id=intent.getStringExtra("meeting"),requestedGeneration=intent.getStringExtra("generation");
         final boolean control="pause".equals(action)||"finish".equals(action);
@@ -166,8 +166,8 @@ public class CaptureService extends Service {
         if(("pause".equals(action)||"finish".equals(action))&&current!=null&&current.meeting.equals(id)&&current.generation.equals(requestedGeneration)){current.requestStop();safety.post(()->stopPhysical(current));}
         LegacyStartGesture dispatch=gesture;worker.post(()->handle(action,id,requestedGeneration,dispatch));
         return START_NOT_STICKY; // OS must never silently resume a killed capture.
-    }
-    private void handle(String action,String id,String requestedGeneration,LegacyStartGesture gesture){
+    }finally{LocalChanges.capture();}}
+    private void handle(String action,String id,String requestedGeneration,LegacyStartGesture gesture){try{
         String failedId=meeting;Code stage=Code.OWNER_OR_JOURNAL_UNAVAILABLE;
         PowerManager.WakeLock verificationWake=null;
         try{
@@ -240,7 +240,7 @@ public class CaptureService extends Service {
             synchronized(CONTROL_LOCK){if(instance==this)busy=false;
                 if("start".equals(action)||"resume".equals(action))startDispatchInFlight=false;}
         }
-    }
+    }finally{LocalChanges.capture();}}
     private PowerManager.WakeLock acquireVerificationWake(){
         PowerManager.WakeLock lock=null;
         try{lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MeetMeKit:seal");lock.setReferenceCounted(false);lock.acquire(330000L);return lock;}
@@ -253,7 +253,7 @@ public class CaptureService extends Service {
         MeetingStore.state(this,id,"pausing");end("Paused — microphone stopped; saving segment");
         MeetingStore.addText(this,id,"break","Pause");MeetingStore.state(this,id,"paused");notice("Paused — microphone stopped");
     }
-    private void begin(LegacyStartGesture gesture)throws Exception{
+    private void begin(LegacyStartGesture gesture)throws Exception{try{
         // The foreground notification must actually be posted before opening mic.
         long until=SystemClock.elapsedRealtime()+1500;
         while(!shuttingDown&&notificationsVisible()&&!notificationPosted()&&SystemClock.elapsedRealtime()<until)Thread.sleep(50);
@@ -270,7 +270,7 @@ public class CaptureService extends Service {
         LegacyRecorder current=new LegacyRecorder(this,meeting,segment,g->{
             synchronized(CONTROL_LOCK){if(instance!=this||!PROCESS.ownedBy(g,this)||recorder!=g||!commandGeneration.equals(g.generation))return;recordFailure(g.failureCode());inputUnconfirmed=true;g.requestStop();failure=interruptionMessage(g.failureCode());}
             safety.post(()->{if(recorder==g)stopPhysical(g);});
-            worker.postAtFrontOfQueue(()->{if(recorder==g)interrupt(g.meeting);});
+            worker.postAtFrontOfQueue(()->{if(recorder==g)interrupt(g.meeting);});LocalChanges.capture();
         });
         synchronized(CONTROL_LOCK){if(instance!=this)throw new Hold(Code.SERVICE_STOPPED);if(!PROCESS.claim(current,this))throw new Hold(Code.RELEASE_UNCONFIRMED);recorder=current;notificationMeeting=meeting;commandGeneration=segment;microphoneMeeting=meeting;inputUnconfirmed=true;}notice("Confirming microphone input…");main.removeCallbacks(watch);main.post(watch);
         current.start(file,()->{
@@ -280,8 +280,8 @@ public class CaptureService extends Service {
         });
         synchronized(current){if(shuttingDown||current.released())throw new Hold(shuttingDown?Code.SERVICE_STOPPED:current.failureCode()==Code.NONE?Code.START_CANCELED:current.failureCode());synchronized(CONTROL_LOCK){if(instance!=this||!PROCESS.ownedBy(current,this)||recorder!=current||!commandGeneration.equals(current.generation)||!current.inputConfirmed())throw new Hold(current.failureCode()==Code.NONE?Code.START_CANCELED:current.failureCode());inputUnconfirmed=false;}}
         notice("Recording meeting");
-    }
-    private void stopPhysical(LegacyRecorder current){
+    }finally{LocalChanges.capture();}}
+    private void stopPhysical(LegacyRecorder current){try{
         boolean released;
         synchronized(current){current.stopPhysical();released=current.released();
             synchronized(CONTROL_LOCK){
@@ -291,7 +291,7 @@ public class CaptureService extends Service {
             }
         }
         notice(released?"Microphone stopped; saving meeting":"Microphone release unconfirmed — pause now");
-    }
+    }finally{LocalChanges.capture();}}
     private void end(String stoppedNotice)throws Exception{
         LegacyRecorder current=recorder;if(current==null)return;
         stopPhysical(current);
@@ -323,7 +323,7 @@ public class CaptureService extends Service {
         if(code==Code.OWN_INPUT_SILENCED||code==Code.OWN_INPUT_ABSENT)return "Microphone input interrupted. Capture stopped or stopping; review retained audio. No automatic upload.";
         return "Capture interrupted. Review the retained local files; no automatic upload.";
     }
-    private void interrupt(String id){
+    private void interrupt(String id){try{
         audioCompletion=null;audioSealInode=null;setFailure(interruptionMessage(diagnostic.first()));
         boolean released=false;try{released=release();}catch(RuntimeException ignored){}if(!released)recordFailure(Code.RELEASE_UNCONFIRMED);try{if(MeetingStore.validId(id))MeetingStore.interrupt(this,id);}catch(Exception ignored){recordFailure(Code.OWNER_OR_JOURNAL_UNAVAILABLE);}recordFailure(Code.UNKNOWN);
         synchronized(CONTROL_LOCK){if(instance!=this)return;launchPending=false;busy=false;
@@ -331,8 +331,8 @@ public class CaptureService extends Service {
             else inputUnconfirmed=true;
         }
         if(released)retireService();else notice("Microphone release unconfirmed — pause now");
-    }
-    @Override public void onDestroy(){
+    }finally{LocalChanges.capture();}}
+    @Override public void onDestroy(){try{
         shuttingDown=true;main.removeCallbacks(watch);
         LegacyRecorder current=recorder;
         if(current!=null){PROCESS.poison(current,this);recordFailure(Code.SERVICE_STOPPED);}if(current!=null&&safety!=null){current.requestStop();safety.post(()->stopPhysical(current));}
@@ -345,10 +345,10 @@ public class CaptureService extends Service {
                     else{running=false;inputUnconfirmed=false;microphoneMeeting="";notificationMeeting="";commandGeneration="";}
                     busy=false;launchPending=false;instance=null;
                 }}
-                workerThread.quitSafely();if(safetyThread!=null)safetyThread.quitSafely();
+                LocalChanges.capture();workerThread.quitSafely();if(safetyThread!=null)safetyThread.quitSafely();
             }
         });
         super.onDestroy();
-    }
+    }finally{LocalChanges.capture();}}
     @Override public IBinder onBind(Intent i){return null;}
 }

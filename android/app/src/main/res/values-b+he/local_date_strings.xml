@@ -1,0 +1,5 @@
+<resources>
+    <string name="local_time_unverified">השעה לא אומתה</string>
+    <string name="local_date_started">התחלה: %1$s</string>
+    <string name="local_evidence_date">%1$s · %2$s</string>
+</resources>

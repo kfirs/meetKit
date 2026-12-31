@@ -42,8 +42,10 @@ final class CaptureOwnership {
     private static void write(Context c,Owner owner)throws Exception{
         JSONObject o=new JSONObject().put("schema_version",1).put("mode",owner.mode.name()).put("meeting",owner.meeting).put("abandoned",new JSONArray(owner.abandoned));
         byte[] bytes=NativeTimeline.canonical(o).getBytes(StandardCharsets.UTF_8);require(bytes.length<=MAX,"owner_record_too_large");
-        AtomicFile f=new AtomicFile(file(c));FileOutputStream stream=f.startWrite();try{stream.write(bytes);f.finishWrite(stream);}catch(Exception e){f.failWrite(stream);throw e;}
-        require(Arrays.equals(bytes,read(c)),"owner_readback_mismatch");
+        try{
+            AtomicFile f=new AtomicFile(file(c));FileOutputStream stream=f.startWrite();try{stream.write(bytes);f.finishWrite(stream);}catch(Exception e){f.failWrite(stream);throw e;}
+            require(Arrays.equals(bytes,read(c)),"owner_readback_mismatch");
+        }finally{LocalChanges.capture();}
     }
     static void provision(Context c,boolean approved)throws Exception{
         synchronized(MeetingStore.class){
