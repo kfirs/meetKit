@@ -73,3 +73,7 @@ The [local transcript presentation](../../docs/LOCAL_HEBREW_DETAIL_UI.md) adds c
 ## Disabled product selected section bridge
 
 The [product local selected-agent bridge](../../docs/PRODUCT_HEBREW_SELECTED_AGENT_BRIDGE.md) composes the exact held verified product cold-read and existing selected recipient/consent/receipt panel. One explicit nonempty eligible section only, complete immutable result and exact owner/pack/witness bound, no full-text clipping or automatic dispatch. Normal launcher/trusted host remains null; actual Android and real pairing/inference/return qualification held.
+
+## Offline English model candidate (not qualified or enabled)
+
+The [English candidate decision](../../docs/OFFLINE_ENGLISH_MODEL_CANDIDATE.md) adds a separately pinned Zipformer2 2.0.4-compatible model descriptor and bounded exact-file integrity probe, plus metadata-only manual preference description. English/mixed processing remains unavailable; existing Hebrew model/authority/runtime and normal Start/Finish proof unchanged. Actual isolated six-passage host synthetic benchmark favors the larger 72.65MB model over 20M; neither passes accuracy. Android, ARM64, held-out natural-language quality, separate durable setup/receipt/writer/worker binding and real agent integration all remain held. No download/installation occurs from app source.
