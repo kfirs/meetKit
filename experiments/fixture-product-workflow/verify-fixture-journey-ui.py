@@ -37,14 +37,14 @@ def distance(a,b):
   row=nxt
  return row[-1]
 def nodes(root,desc):
- found=[n.get('text','') for n in root.iter('node') if n.get('package')==PKG and n.get('content-desc')==desc];need(len(found)==1);return found[0]
-def verify(root,phase,verified_journal,manual_response=None):
+ found=[n.get('text','') for n in root.iter('node') if n.get('package')==PKG and n.get('content-desc')==desc and n.get('visible-to-user')!='false'];need(len(found)==1);return found[0]
+def verify(root,phase,verified_journal,manual_response=None,result_root=None):
  status=nodes(root,'Synthetic journey status');text=nodes(root,'Actual synthetic model transcript');phase_headers={'ready':'SYNTHETIC_TRANSCRIPT_READY','reopen':'SYNTHETIC_TRANSCRIPT_REOPENED','scripted-receipt':'SCRIPTED_FIXTURE_REQUEST_ACCEPTED — no AI','manual-receipt':'MANUAL_SYNTHETIC_REQUEST_STAGED — no external delivery','stored':'FIXTURE_RESULT_STORED_VERIFIED','cold':'FIXTURE_RESULT_COLD_READ_VERIFIED'};need(status==phase_headers[phase]);
  marker='ACTUAL MODEL TEXT · synthetic only · review required\n';need(text.startswith(marker));tail='\nSynthetic source frames: '+str(FRAMES)+'\nSynthetic fixture provenance: ';part,sep,rest=text[len(marker):].rpartition(tail);need(bool(sep) and 0<len(part)<=4096 and bool(normalize(part)))
  m=re.fullmatch(r'([0-9a-f]{64})\nSynthetic selection seal: ([0-9a-f]{64})\nSynthetic version: ([0-9a-f]{64})',rest);need(m is not None and m.groups()==expected(part,verified_journal))
  ref=normalize(REF);recognized=normalize(part);metrics=dict(phase=phase,frames=FRAMES,journal_meeting_id=verified_journal['meeting_id'],journal_manifest_sha256=verified_journal['manifest_sha256'],synthetic_version=m[3],transcript_sha256=sha(part),reference_words=len(ref.split()),word_edits=distance(ref.split(),recognized.split()),critical_matches=sum((' '+normalize(t)+' ') in (' '+recognized+' ') for t in CRITICAL),critical_terms=len(CRITICAL))
  if phase in ('stored','cold'):
-  insights=nodes(root,'Synthetic returned result')
+  insights=nodes(root if result_root is None else result_root,'Synthetic returned result')
   scripted="SCRIPTED FIXTURE — NOT AN AI SUMMARY\nSCRIPTED FIXTURE ONLY. Selected transcript passed through the local test transport. This is not an AI summary.\n\nobservation: Fixture result: review the actual recognized transcript separately."
   if insights==scripted:
    metrics['result_kind']='scripted'
