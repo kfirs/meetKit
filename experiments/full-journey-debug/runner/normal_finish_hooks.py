@@ -22,6 +22,22 @@ def no_grpc(runner=subprocess.run):
     need(result.returncode == 0 and result.stderr == b"", "GRPC_QUERY_FAILED")
     need(result.stdout == b"", "GRPC_UNEXPECTED")
 
+def no_adb_mapping(mode,runner=subprocess.run):
+    """Exact pinned Linux adb successful list query.
+    adb_query_command prints an LF even for an empty reply. Do not strip
+    whitespace or permit any additional byte or stderr.
+    """
+    need(mode in ("forward","reverse"),"ADB_MAPPING_MODE")
+    prefix="ADB_"+mode.upper()+"_"
+    try:
+        result=runner(["adb","-s","emulator-5554",mode,"--list"],stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE,timeout=5,check=False)
+    except (OSError,subprocess.SubprocessError):
+        raise Hold(prefix+"QUERY_FAILED") from None
+    need(result.returncode==0 and result.stderr==b"","%sQUERY_FAILED"%prefix)
+    need(type(result.stdout) is bytes and result.stdout in (b"",b"\n"),prefix+"MAPPING_PRESENT")
+    return True
+
 class Hooks:
     def __init__(self, *, host_boundary, assert_offline, assert_op, assert_prestart, notice, adb, sh, ui, stage):
         self.host_boundary=host_boundary; self.assert_offline=assert_offline
@@ -32,7 +48,7 @@ class Hooks:
         need(self.host_boundary() is True,"HOST_BOUNDARY");no_grpc()
         self.assert_offline()
         for mode in ("forward","reverse"):
-            need(self.adb(mode,"--list",timeout=5)==b"","ADB_MAPPING")
+            no_adb_mapping(mode)
         return True
     def terminal(self):
         self.boundary()
