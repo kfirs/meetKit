@@ -39,7 +39,8 @@ This document describes the repo-controlled Android API 36 toolchain lockfile (`
 Keep all caches outside the git working tree. Cache directory scans are strictly bounded (`MAX_SCAN_DEPTH=4`, `MAX_SCAN_ENTRIES=256`) and each verified file is hashed **once per invocation** (no duplicate full-model hash passes):
 
 - `ANDROID_HOME` (e.g., `/opt/android-sdk` or `~/Android/Sdk`): owner-installed official Android SDK (`platforms;android-36`, `build-tools;35.0.0`, `platform-tools`).
-- `GRADLE_USER_HOME` (or read-only shared `GRADLE_RO_DEP_CACHE`): local warmed Gradle `8.13` + AGP `8.12.3` dependency cache so repeated builds run with `./gradlew --no-daemon --offline ...`.
+- `GRADLE_USER_HOME`: a writable consumer home, outside the repository. It contains the independently seeded, verified Gradle 8.13 Wrapper distribution under `wrapper/dists` as well as local writable caches. Do not copy an arbitrary complete home containing init scripts, credentials, or signing material.
+- `GRADLE_RO_DEP_CACHE`: optional separate read-only, prewarmed **dependency** cache with the compatible `modules-2` layout (see [Gradle dependency caching](https://docs.gradle.org/current/userguide/dependency_caching.html)). It does not supply the Wrapper distribution or replace the fresh writable consumer home. Seed that distribution separately from the SHA-256-verified archive/pinned setup; [Gradle directory layout](https://docs.gradle.org/current/userguide/directory_layout.html) describes the distinction. This verifier does not authenticate the extracted distribution or build dependency closure.
 - Disposable tools directory (e.g., `/tmp/meetkit-tools`): holds `bundletool-all-1.18.3.jar`.
 - Disposable offline pack cache (e.g., `/tmp/meetkit-offline-cache`): holds verified upstream Sherpa/Kotlin/Hebrew model inputs for `stage_offline_hebrew_pack.py`.
 
@@ -53,7 +54,9 @@ Verifies repository lockfile schema and cross-file pin parity only (never claims
 python3 android/tools/bootstrap_android_toolchain.py verify --scope repo-only
 ```
 
-### B. Full warm-cache verification (`WARM_CACHE_TOOLCHAIN_VERIFIED`, zero network)
+### B. Scoped warm-cache checks (`WARM_CACHE_TOOLCHAIN_VERIFIED`, zero network)
+All successful scopes report `full_toolchain_verified: false`, `gradle_distribution_verified: false`, and `gradle_dependency_closure_verified: false`. Only a successful full warm-cache check or bootstrap sets `warm_cache_checks_passed: true`; repo-only and manifest emission do not. This means the subset of local checks passed, not that Gradle can build offline.
+
 Fails closed if JDK (`java`/`javac`), Android SDK (`--sdk-root` or `ANDROID_HOME`), or `bundletool` (`--tools-dir`) is missing, unparseable, or altered. Add `--pack-cache-dir` to also verify the opt-in offline Hebrew pack cache in a single hash pass:
 ```bash
 python3 android/tools/bootstrap_android_toolchain.py verify --scope full \
@@ -95,6 +98,7 @@ sdkmanager "cmdline-tools;19.0" "platform-tools" "platforms;android-36" "build-t
 ```
 
 ### E. Offline Gradle verification builds
+Only after a separately prepared, authorized persistent seed exists. Recovery evidence is a future independent clean-consumer test: exact frozen source, fresh writable `GRADLE_USER_HOME` initialized with separately verified Wrapper distribution, compatible read-only dependency seed, exact SDK/JDK inputs, and external egress denied. Run the normal unsigned build and lint checks; record exact dependency/artifact receipts, wall time and whether any unseeded input was required. `--offline` alone does not seed the Wrapper. A passing warm checker or deterministic manifest is not proof of recovery or measured rebuild speedup. No such clean-consumer run is claimed here.
 ```bash
 cd android
 ./gradlew --no-daemon --offline :app:assembleDebug :app:bundleRelease :app:lintDebug :app:lintVitalRelease
