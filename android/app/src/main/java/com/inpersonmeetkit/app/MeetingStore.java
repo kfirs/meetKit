@@ -26,9 +26,10 @@ final class MeetingStore {
         File d=dir(c,j.getString("meeting_id"));if(!d.exists()&&!d.mkdirs())throw new IOException("Cannot create meeting");
         AtomicFile af=new AtomicFile(new File(d,"meeting.json"));FileOutputStream o=af.startWrite();
         byte[] bytes=j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);try{o.write(bytes);af.finishWrite(o);}catch(Exception e){af.failWrite(o);throw e;}
-        if(CaptureOwnership.provisionedOrRequired(c)&&!Arrays.equals(bytes,af.readFully()))throw new IOException("Meeting write not confirmed");
+        if((j.has(LegacyAudioCompletionWriter.FIELD)||CaptureOwnership.provisionedOrRequired(c))&&!Arrays.equals(bytes,af.readFully()))throw new IOException("Meeting write not confirmed");
     }
     static synchronized JSONObject create(Context c,String title,String endpoint,String key,boolean upload)throws Exception{
+        LocalAudioProcessingGate.requireCaptureAdmission();
         if(!active(c).isEmpty())throw new IOException("An active meeting already exists");
         JSONObject j=new JSONObject().put("meeting_id",id()).put("title",title).put("started_at",now()).put("consent",true)
           .put("items",new JSONArray()).put("state","starting").put("automatic_upload",upload).put("endpoint",endpoint).put("token_key",key);
@@ -127,6 +128,8 @@ final class MeetingStore {
             if(!CanonicalPhotoStaging.safe(temp)||!CanonicalPhotoStaging.safe(target)||target.exists()||!temp.createNewFile())throw new IOException("Camera snapshot not new");
         }
         // No global store lock during large reads, hashing or bitmap decode.
+        boolean moved=false;
+        try{
         CanonicalPhotoStaging.copyExact(source,temp);
         validator.validate(temp);
         JSONObject item=media(photo,"photo",temp,now()).put("filename",target.getName());
@@ -135,7 +138,13 @@ final class MeetingStore {
             if(!meeting.equals(active(c))||"finished".equals(j.optString("state"))||target.exists())throw new IOException("Camera result stale");
             // Both names are app-private; neither was ever granted to an external camera.
             java.nio.file.Files.move(temp.toPath(),target.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            moved=true;
             appendUnique(j,item);j.remove("open_photo");save(c,j);
+        }
+        }finally{
+            // Only the never-exposed private temporary inode, before publish.
+            // Camera source and moved canonical evidence are retained.
+            if(!moved&&CanonicalPhotoStaging.safe(temp)&&temp.isFile())java.nio.file.Files.deleteIfExists(temp.toPath());
         }
     }
     static synchronized void cancelPhoto(Context c,String meeting,String photo,int request)throws Exception{
@@ -198,16 +207,23 @@ final class MeetingStore {
     /** Never infer a raw/uncommitted segment is uploadable, even when its bytes look playable. */
     static synchronized void interrupt(Context c,String id)throws Exception{
         JSONObject j=load(c,id);if("finished".equals(j.optString("state")))return;
-        j.put("state","interrupted").put("automatic_upload",false).put("delivery","local (interrupted)");save(c,j);
+        j.remove(LegacyAudioCompletionWriter.FIELD);j.put("state","interrupted").put("automatic_upload",false).put("delivery","local (interrupted)");save(c,j);
     }
     static synchronized JSONObject finishInterrupted(Context c,String id)throws Exception{
         interrupt(c,id);JSONObject j=load(c,id);if(!"interrupted".equals(j.optString("state")))throw new IOException("Not interrupted");
         j.put("ended_at",now()).put("state","finished").put("delivery","local (interrupted)").put("recovery_required",true);save(c,j);
         clearFinishedActive(c,id);return j;
     }
-    static synchronized JSONObject finish(Context c,String id)throws Exception{
+    static synchronized JSONObject finish(Context c,String id)throws Exception{return finish(c,id,null,null);}
+    static synchronized JSONObject finish(Context c,String id,LegacyAudioCompletionWriter.Prepared audioSeal,LegacyAudioCompletionWriter.FinishGuard guard)throws Exception{
         JSONObject j=load(c,id);if(!"finishing".equals(j.optString("state"))||j.has("open_segment")||j.has("open_photo")||"interrupted".equals(j.optString("state")))throw new IOException("Unreviewed partial recording");
+        // Atomic normal Finish is the only receipt writer. Unavailable or
+        // mismatched proof retains the normal local record without a seal.
+        JSONObject completion=null;
+        if(audioSeal!=null)try{completion=audioSeal.receiptIfCurrent(j,active(c),guard);}catch(Exception unavailable){/* optional proof only */}
+        j.remove(LegacyAudioCompletionWriter.FIELD);if(completion!=null)j.put(LegacyAudioCompletionWriter.FIELD,completion);
         j.put("ended_at",now()).put("state","finished").put("delivery",j.getBoolean("automatic_upload")?"pending":j.optBoolean("recovery_required")?"local (recovery)":"local");save(c,j);
+        if(completion!=null)try{LegacyAudioProvenance.publishFromNormalFinish(c,j,completion);}catch(Exception unavailable){/* Normal recording retained; missing private witness holds processing. */}
         clearFinishedActive(c,id);return j;
     }
     static synchronized void delivery(Context c,String id,String status)throws Exception{JSONObject j=load(c,id);j.put("delivery",status);save(c,j);}

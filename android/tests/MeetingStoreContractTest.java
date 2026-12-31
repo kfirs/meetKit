@@ -69,6 +69,9 @@ public final class MeetingStoreContractTest {
             try(RandomAccessFile lateWriter=new RandomAccessFile(source,"rw")){
                 fails(()->MeetingStore.closePhoto(c,photoMeeting,MeetingStore.id(),request,f->{}),"unrelated camera callback rejected");
                 fails(()->MeetingStore.closePhoto(c,photoMeeting,photo,request+1,f->{}),"wrong request rejected");
+                File failedTemp=new File(source.getParentFile(),photo+".snapshot.tmp");
+                fails(()->MeetingStore.closePhoto(c,photoMeeting,photo,request,f->{throw new IOException("synthetic validation failure");}),"validation failure");
+                check(!failedTemp.exists()&&source.exists()&&MeetingStore.photoOpen(c,photoMeeting,photo),"only private failed snapshot removed");
                 MeetingStore.closePhoto(c,photoMeeting,photo,request,f->check(Arrays.equals(Files.readAllBytes(f.toPath()),new byte[]{10,11,12}),"synthetic validator sees private snapshot"));
                 lateWriter.seek(0);lateWriter.write(99);lateWriter.getFD().sync();
                 check(source.exists()&&Arrays.equals(Files.readAllBytes(source.toPath()),new byte[]{99,11,12}),"late write retained");
@@ -104,7 +107,7 @@ public final class MeetingStoreContractTest {
             fails(()->MeetingStore.cancelPhoto(c,canceled,nextPhoto,canceledRequest),"stale prior request cannot cancel new camera");
             MeetingStore.state(c,canceled,"paused");
             fails(()->MeetingStore.closePhoto(c,canceled,nextPhoto,nextRequest,f->MeetingStore.resolvePhotoAfterPause(c,canceled,nextPhoto)),"recovery during private validation fences exact stale result");
-            check(!MeetingStore.asset(c,canceled,nextPhoto+".jpg").exists(),"stale snapshot never installed");
+            check(!MeetingStore.asset(c,canceled,nextPhoto+".jpg").exists()&&!new File(c.getFilesDir(),"meetings/"+canceled+"/"+nextPhoto+".snapshot.tmp").exists(),"stale snapshot never installed or leaked");
             check(MeetingStore.beginFinishing(c,canceled),"recovery clears journal");MeetingStore.finish(c,canceled);
             String retry=MeetingStore.create(c,"Clean retry","","",true).getString("meeting_id");MeetingStore.state(c,retry,"recording");check(MeetingStore.beginFinishing(c,retry),"clean meeting reserve");MeetingStore.finish(c,retry);
             MeetingStore.delivery(c,retry,"blocked (HTTP 403)");check(MeetingStore.retryBlocked(c,retry),"explicit retry atomically resets blocked");
