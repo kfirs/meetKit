@@ -73,3 +73,7 @@ The [local transcript presentation](../../docs/LOCAL_HEBREW_DETAIL_UI.md) adds c
 ## Disabled product selected section bridge
 
 The [product local selected-agent bridge](../../docs/PRODUCT_HEBREW_SELECTED_AGENT_BRIDGE.md) composes the exact held verified product cold-read and existing selected recipient/consent/receipt panel. One explicit nonempty eligible section only, complete immutable result and exact owner/pack/witness bound, no full-text clipping or automatic dispatch. Normal launcher/trusted host remains null; actual Android and real pairing/inference/return qualification held.
+
+## Optional speaker timeline policy (unregistered source)
+
+The [local speaker timeline contract](../../docs/LOCAL_SPEAKER_TIMELINE_SOURCE.md) adds lossless typed start-only transcript support, conservative unknown/overlap-aware anonymous labels scoped to one original audio segment, bounded canonical versioned model-provenance payload and local-only manual alias/sample presentation model. Synthetic pure Java host checks only; no native model, speaker inference, actual media clip, persisted participant names, registration, device or external sharing. Existing plain transcript and cap remain unchanged.
