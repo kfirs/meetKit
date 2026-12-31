@@ -73,3 +73,17 @@ The [local transcript presentation](../../docs/LOCAL_HEBREW_DETAIL_UI.md) adds c
 ## Disabled product selected section bridge
 
 The [product local selected-agent bridge](../../docs/PRODUCT_HEBREW_SELECTED_AGENT_BRIDGE.md) composes the exact held verified product cold-read and existing selected recipient/consent/receipt panel. One explicit nonempty eligible section only, complete immutable result and exact owner/pack/witness bound, no full-text clipping or automatic dispatch. Normal launcher/trusted host remains null; actual Android and real pairing/inference/return qualification held.
+
+## Offline English model candidate (not qualified or enabled)
+
+The [English candidate decision](../../docs/OFFLINE_ENGLISH_MODEL_CANDIDATE.md) adds a separately pinned Zipformer2 2.0.4-compatible model descriptor and bounded exact-file integrity probe, plus metadata-only manual preference description. English/mixed processing remains unavailable; existing Hebrew model/authority/runtime and normal Start/Finish proof unchanged. Actual isolated six-passage host synthetic benchmark favors the larger 72.65MB model over 20M; neither passes accuracy. Android, ARM64, held-out natural-language quality, separate durable setup/receipt/writer/worker binding and real agent integration all remain held. No download/installation occurs from app source.
+
+## Parakeet English offline candidate: bounded windows (inert)
+
+The [Parakeet offline window contract](../../docs/PARAKEET_OFFLINE_WINDOW.md) uses the candidate registry descriptor API for an alternative English model, separate offline NeMo TDT architecture and 30-second single-window PCM/raw-token-start contract. Actual host short-clip benchmark significantly improves strict held-out English word/critical results versus the previous Zipformer2 candidate, but remaining misses, long-meeting segmentation/overlap, ARM64 native runtime/working memory/thermal, exact original source and durable owner/pack/result qualification are held. No catalog registration, automatic model change, production authority, speaker claims or sharing. Existing Hebrew and English Zipformer2 source unchanged.
+
+The [inert long-PCM reconciliation candidate](../../docs/PARAKEET_MEETING_WINDOWS.md) adds exact bounded 30-second/5-second-overlap PCM coverage and source/token provenance, strict disagreement hold or explicit typed review-only unresolved alternatives with conservative unique center anchors. Actual synthetic Windows native-output replay preserved all raw token observations; strict 0/4 full timelines qualified, drafts retained explicit unresolved seams. No normal caller, word accuracy/completeness, original recorder proof, durable result, model activation or agent sharing. Adaptive pause-aware, ARM64/native and human review qualification remain held.
+
+## Optional speaker timeline policy (unregistered source)
+
+The [local speaker timeline contract](../../docs/LOCAL_SPEAKER_TIMELINE_SOURCE.md) adds lossless typed start-only transcript support, conservative unknown/overlap-aware anonymous labels scoped to one original audio segment, bounded canonical versioned model-provenance payload and local-only manual alias/sample presentation model. Synthetic pure Java host checks only; no native model, speaker inference, actual media clip, persisted participant names, registration, device or external sharing. Existing plain transcript and cap remain unchanged.
