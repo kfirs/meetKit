@@ -475,7 +475,7 @@ public class MainActivity extends Activity {
                     if(!outcome.isEmpty()){
                         // Timeout/unavailable is a presentation result, NOT a terminal receipt.
                         // Keep the exact request ticket and keep polling for late durable completion.
-                        finishAwaiting=false;
+                        if(!FinishUiOutcome.SAVING.equals(outcome))finishAwaiting=false;
                         finishTerminal=FinishUiOutcome.terminal(rf,CaptureService.running,CaptureService.busy,CaptureService.launchPending,MeetingStore.validId(CaptureService.microphoneMeeting));
                         showFinishFeedback(outcome);
                     }
@@ -574,10 +574,10 @@ public class MainActivity extends Activity {
             if(startGesture==null){CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_GESTURE_UNAVAILABLE);CaptureService.launchPending=false;toast("Recording request expired or release unavailable. Review local state before retrying.");refresh();return;}
             i.putExtra("generation",startGesture.generation);
         }
-        try{if(action.equals("start")){startForegroundService(i);finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}else startService(i);
+        try{startService(i);if(action.equals("start")){finishFeedbackHiddenForStart=true;showFinishFeedback(finishFeedback);}
             if("finish".equals(action)){finishRequestId=id;finishRequestAt=SystemClock.elapsedRealtime();finishAwaiting=true;finishTerminal=false;finishFeedbackHiddenForStart=false;showFinishFeedback("Finish requested. Saving may take a moment. Check microphone status.");}
         }
-        catch(Exception e){if(startGesture!=null)startGesture.revoke();if("start".equals(action)||"resume".equals(action))CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_START_REJECTED);CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
+        catch(Exception e){if(startGesture!=null)CaptureService.discardGesture(startGesture);if("start".equals(action)||"resume".equals(action))CaptureService.preDispatchFailure(CaptureDiagnostic.Code.FOREGROUND_START_REJECTED);CaptureService.launchPending=false;toast("Capture command failed; retained local files.");if(!CaptureService.running)IO.execute(()->{try{MeetingStore.interrupt(this,id);}catch(Exception ignored){}});}
         refresh();
     }
     private void toggle(){
