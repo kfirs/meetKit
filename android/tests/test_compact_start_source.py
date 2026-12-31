@@ -36,7 +36,7 @@ class CompactStart(unittest.TestCase):
         invalid=S.split('private void invalidateUploadConsent()',1)[1].split('private void refreshUploadConsent(',1)[0]
         self.assertIn('uploadVerified=false;share.setChecked(false);consentedOrigin="";consentedKey="";share.setEnabled(false)',invalid)
         summary=S.split('private void showUploadChoice()',1)[1].split('private void invalidateUploadConsent()',1)[0]
-        self.assertIn('Optional destination: "+verifiedOrigin',summary)
+        self.assertIn('getString(R.string.upload_destination,uploadOriginLabel(verifiedOrigin))',summary)
         for forbidden in ('verifiedKey','consentedKey','token.getText','endpoint.getText','Secrets.get'):
             self.assertNotIn(forbidden,summary)
         self.assertIn('LivingProductState.uploadMatches(origin,key,config.getString("origin",""),config.getString("key",""),endpoint.getText().toString(),!token.getText().toString().isEmpty())',S)
@@ -54,7 +54,7 @@ class CompactStart(unittest.TestCase):
         self.assertNotIn('getIntent()',B);self.assertNotIn('agent',H.lower().split('final class',1)[1])
     def test_upload_explicit_and_collapsible_info_is_display_only(self):
         self.assertIn('share=new Switch(this)',B);self.assertIn('share.setSaveEnabled(false);share.setChecked(false);share.setEnabled(false)',B)
-        self.assertIn('Optional destination: "+verifiedOrigin',S)
+        self.assertIn('getString(R.string.upload_destination,uploadOriginLabel(verifiedOrigin))',S)
         self.assertIn('checked&&uploadVerified?verifiedOrigin:""',B);self.assertIn('checked&&uploadVerified?verifiedKey:""',B)
         self.assertIn('if(auto&&(!uploadVerified||!approvedOrigin.equals(verifiedOrigin)||!approvedKey.equals(verifiedKey)))',START)
         self.assertIn('LivingProductState.uploadMatches(approvedOrigin,approvedKey,origin,key,enteredOrigin,tokenEntered)',START)

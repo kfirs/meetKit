@@ -67,6 +67,14 @@ Confirmed ready idle can retire the 800 ms metadata refresh. Capture/finish unce
 
 Compact explicitly consented Start, editable nonpersisted local title, default-off independent Upload switch and informational Meeting info disclosure are integrated with the event-driven idle refresh authority fence. A stale event generation immediately disables Start and title edits cannot re-enable it. Permissions require a new explicit tap. The local Playback/dark-window dialog theme and bounded date/locale display helpers are integrated separately; no complete Hebrew UI or physical accessibility claim. Prior D1 runtime proof for the exact #24 composite is not this changed second-wave source. See [second-wave integration](../../docs/SECOND_WAVE_SOURCE.md).
 
+## Per-meeting upload disclosure (source candidate)
+
+Immediately above the existing default-off native Upload switch and before the consented Start, an always-visible English/Hebrew disclosure describes the meeting ID, title, timestamps, consent record, item details and eligible audio/photos/notes/marked moments sent to the user's configured HTTPS server after Finish, possible background retry and the exact verified destination (bidi formatting for display only). Unknown destination is explicit; switch status remains below. Settings explains server retention and separate agent delivery. This changes no target, token, stored consent, upload eligibility or network behavior. A verified public privacy URL and exact release/device accessibility and runtime qualification remain release gates.
+
+- `android/app/src/main/res/values/upload_disclosure_strings.xml`
+- `android/app/src/main/res/values-b+he/upload_disclosure_strings.xml`
+- `android/tests/test_upload_disclosure_source.py`
+
 ## Min26/API36 compatibility follow-up (source-only)
 
 [API compatibility review](../../docs/API_COMPATIBILITY_FOLLOWUP.md) on #25 adds guarded SeekBar API29 sizing, fail-closed API28 packet-size and API27 descriptor identity/fsync prerequisites, versioned navigation-bar styling and scoped Back compatibility annotations. No old-platform receipt fallback, no capture/consent/permission weakening, no app ID or target migration. API26–28 local playback and API29+/36 capture/Back/edge-to-edge and exact integrated Gradle lint remain separate runtime/build gates.
@@ -90,3 +98,9 @@ Packaging targets Android 16 (`compileSdk`/`targetSdk 36`, AGP `8.12.3`) with ch
 - `android/tests/test_build_hygiene_source.py`
 - `android/tests/test_google_play_readiness_source.py`
 - `android/tests/test_offline_hebrew_pack_source.py`
+
+## Quick Note configuration recreation (source-stage fix)
+
+An explicitly opened, unsaved Quick Note can survive only a same-process Android configuration recreation. Its at-most-4,000-character text is held in a one-shot nonconfiguration object tied to the exact active meeting UUID and recorder segment generation. A new Activity displays it only after a fresh accepted local journal read proves the same recording/open segment and current confirmed microphone/notification owner; no automatic save or keyboard focus. Background/stale views hide and clear the field, and a different or ended recorder/meeting, Finish or explicit Discard retires the draft. The editor remains excluded from saved view state/autofill; no draft bytes, token or recovery record is written to Bundle, prefs, database or files. Process death still loses an unsaved draft.
+
+Explicit Save consumes the current text into one worker write; the retained state contains only a text-free completion ticket for an admitted save. The existing MeetingStore monitor encloses exact current active meeting/recording/open segment checks and append, so a Finish/Pause journal transition cannot interleave. Known success closes the same draft; an unconfirmed commit never restores submitted text or retries. A fresh same-recording view can warn that a note may already be saved, and only an explicit acknowledgement opens a blank new note. A late completion cannot clear a different draft or grant recording/share authority. Existing normal capture, mark, photo, transcript, upload, and agent trust paths remain unchanged. See [Quick Note rotation contract](../../docs/QUICK_NOTE_ROTATION.md). Source and synthetic lifecycle tests only; actual Android recreation, IME/view geometry and interrupted save qualification remain held.
