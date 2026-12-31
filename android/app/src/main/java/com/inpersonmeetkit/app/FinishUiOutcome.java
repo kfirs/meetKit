@@ -4,6 +4,7 @@ import java.time.format.*;
 import java.util.Locale;
 /** Presentation only: exact requested meeting state is read off the UI thread; no capture authority. */
 final class FinishUiOutcome {
+    static final String SAVING="Saving and verifying audio…";
     static String localWhen(String instant,ZoneId zone,Locale locale){
         try{return DateTimeFormatter.ofPattern("MMM d, uuuu, h:mm a",locale).format(Instant.parse(instant).atZone(zone));}
         catch(RuntimeException invalid){return "Time not verified";}
@@ -22,6 +23,7 @@ final class FinishUiOutcome {
     }
     static String evaluate(String state,boolean running,boolean busy,boolean launching,boolean microphoneObserved,long elapsed){
         if(running||busy||launching||microphoneObserved){
+            if(busy&&!launching&&!microphoneObserved&&("finishing".equals(state)||"pausing".equals(state)))return SAVING;
             if(!busy&&!launching&&elapsed>=3000&&("recording".equals(state)||"paused".equals(state)||"interrupted".equals(state)))
                 return "Finish not confirmed. Check microphone status; use Pause if active, then review the meeting.";
             return "";

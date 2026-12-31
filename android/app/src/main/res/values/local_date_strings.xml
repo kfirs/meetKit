@@ -1,0 +1,6 @@
+<resources>
+    <!-- Display only: no localized storage or protocol state. -->
+    <string name="local_time_unverified">Time not verified</string>
+    <string name="local_date_started">Started: %1$s</string>
+    <string name="local_evidence_date">%1$s · %2$s</string>
+</resources>

@@ -1,0 +1,29 @@
+<resources>
+    <string name="he_detail_intro">עברית · הקלטות מקור שמורות ומאומתות עד 15 דקות שמע. אין כאן תמלול להקלטות ישנות, ארוכות או הדורשות שחזור. דבר לא נשלח.</string>
+    <string name="he_detail_unavailable">תמלול במכשיר אינו זמין בגרסה זו. ההקלטה נשארת זמינה.</string>
+    <string name="he_detail_start">תמלול במכשיר זה</string>
+    <string name="he_detail_reopen">פתיחת תמלול שמור</string>
+    <string name="he_detail_cancel">ביטול תמלול</string>
+    <string name="he_detail_check">בדיקת זמינות</string>
+    <string name="he_detail_prev">קטע התמלול הקודם</string>
+    <string name="he_detail_next">קטע התמלול הבא</string>
+    <string name="he_detail_checking">בודק את ההקלטה השמורה…</string>
+    <string name="he_detail_setup">יש לאמת תחילה בהגדרות את ההכנה לתמלול עברית ללא אינטרנט.</string>
+    <string name="he_detail_recovery">הקלטה זו דורשת שחזור. השמע המקורי נשאר זמין, אך לא ניתן לתמלל אותו.</string>
+    <string name="he_detail_long">ההקלטה חורגת ממגבלת 15 דקות השמע השמור. השמע המקורי נשאר זמין.</string>
+    <string name="he_detail_no_audio">אין בהקלטה שמע שמור מאומת הזמין לתמלול.</string>
+    <string name="he_detail_ready">מוכן לפעולה מקומית מפורשת. ייתכן שהתמלול לא יהיה מדויק.</string>
+    <string name="he_detail_processing">מעבד שמע שמור במכשיר זה…</string>
+    <string name="he_detail_reopening">בודק את התמלול השמור…</string>
+    <string name="he_detail_stopping">עוצר ומשחרר את העיבוד המקומי…</string>
+    <string name="he_detail_uncertain">העיבוד נעצר או שלא ניתן לאמת את תוצאתו. יש לפתוח במפורש כדי לבדוק; לא מתבצע ניסיון חוזר אוטומטי.</string>
+    <string name="he_detail_empty">לא נמצא תמלול שמור מאומת. ניתן לתמלל את ההקלטה באופן מפורש.</string>
+    <string name="he_detail_saved">תמלול שמור מאומת · מקומי בלבד. כולל שמע שמור, לא בהכרח את כל הפגישה. כדאי לבדוק אם יש שגיאות בתמלול.</string>
+    <string name="he_detail_held">לא ניתן לאמת זמינות. יש לבדוק שוב במפורש לאחר סיום העיבוד המקומי.</string>
+    <string name="he_detail_section">קטע שמע שמור %1$d מתוך %2$d</string>
+    <string name="he_detail_no_words">לא זוהו מילים בקטע שמע זה.</string>
+    <string name="he_detail_share_section">בחירת הקטע הזה לבדיקה על ידי סוכן</string>
+    <string name="he_detail_share_held">התמלול המקומי מוכן · שיתוף הקטע אינו זמין</string>
+    <string name="he_detail_share_full_held">התמלול המלא חורג ממגבלת השיתוף ונשאר במכשיר. ניתן לבחור קטע מתאים אחד.</string>
+    <string name="he_detail_share_scope">ניתן לשתף רק את הקטע שנבחר במפורש. שאר הקטעים נשארים במכשיר.</string>
+</resources>

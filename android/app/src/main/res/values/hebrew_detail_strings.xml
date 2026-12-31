@@ -1,0 +1,29 @@
+<resources>
+    <string name="he_detail_intro">Hebrew · verified original saved recordings up to 15 minutes of audio. Older, longer or recovery recordings cannot be transcribed here. Nothing is sent.</string>
+    <string name="he_detail_unavailable">On-device transcription is unavailable in this build. Your recording stays available.</string>
+    <string name="he_detail_start">Transcribe on this device</string>
+    <string name="he_detail_reopen">Reopen saved transcript</string>
+    <string name="he_detail_cancel">Cancel transcription</string>
+    <string name="he_detail_check">Check availability</string>
+    <string name="he_detail_prev">Previous transcript section</string>
+    <string name="he_detail_next">Next transcript section</string>
+    <string name="he_detail_checking">Checking this saved recording…</string>
+    <string name="he_detail_setup">Verify offline Hebrew setup in Settings first.</string>
+    <string name="he_detail_recovery">This recording needs recovery. Original audio stays available; transcription is not available for it.</string>
+    <string name="he_detail_long">This recording exceeds the 15-minute saved-audio limit. Original audio stays available.</string>
+    <string name="he_detail_no_audio">No verified saved audio is available for transcription in this recording.</string>
+    <string name="he_detail_ready">Ready for an explicit local action. Transcription may be inaccurate.</string>
+    <string name="he_detail_processing">Processing saved audio on this device…</string>
+    <string name="he_detail_reopening">Checking the saved transcript…</string>
+    <string name="he_detail_stopping">Stopping and releasing local processing…</string>
+    <string name="he_detail_uncertain">Processing stopped or its outcome could not be verified. Reopen explicitly to check; nothing is retried automatically.</string>
+    <string name="he_detail_empty">No verified saved transcript was found. You can explicitly transcribe this recording.</string>
+    <string name="he_detail_saved">Verified saved transcript · local only. Covers saved audio, not necessarily the whole meeting. Check for transcription errors.</string>
+    <string name="he_detail_held">Availability could not be verified. Check again explicitly after local processing settles.</string>
+    <string name="he_detail_section">Saved audio section %1$d of %2$d</string>
+    <string name="he_detail_no_words">No words were recognized in this audio section.</string>
+    <string name="he_detail_share_section">Choose this section for agent review</string>
+    <string name="he_detail_share_held">Local transcript ready · selected sharing unavailable</string>
+    <string name="he_detail_share_full_held">Full transcript exceeds the sharing limit and stays local. You may choose one eligible section.</string>
+    <string name="he_detail_share_scope">Only this explicitly selected section may be shared. Other sections stay local.</string>
+</resources>

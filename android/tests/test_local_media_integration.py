@@ -31,7 +31,7 @@ class MediaIntegration(unittest.TestCase):
         self.assertIn('if(player!=null)player.release();player=null;playbackActive.set(false);',MAIN)
         self.assertIn('Playback release unconfirmed. Restart the app before recording.',MAIN)
         self.assertIn('if(playbackActive.get())',MAIN)
-        self.assertIn('onDestroy(){dismissPreferenceChoice();stopSelectedMedia();super.onDestroy();}',MAIN)
+        self.assertIn('onDestroy(){detailBack.clear();dismissPreferenceChoice();stopSelectedMedia();retireProductHebrewDetail();if(hebrewSetupPanel!=null)hebrewSetupPanel.detach();if(connectionPanel!=null)connectionPanel.detach();retireSelectedAgent();super.onDestroy();}',MAIN)
         self.assertIn('if(!selectedMeeting.isEmpty())closeSelectedMeeting();else stopSelectedMedia();',MAIN)
 
 if __name__=='__main__':unittest.main()
