@@ -5,14 +5,17 @@ description: "Explicit capture consent, local microphone lifecycle, retained evi
 ---
 # Overview
 
-MainActivity uses the existing private recorder, explicit visible consent, Android foreground microphone service, durable selected meeting journal, pause/break/resume and finish/recovery. Local history/playback, settings and export are distinct from transfer. Android app tree `30a7cbc0893c9cffe9510fbf75c7c20de1f70651` matches exact v3 source. A historical synthetic emulator capture run passed the lifecycle and animation checks; physical hardware and other outstanding gates remain unqualified.
+MainActivity uses the existing private recorder, explicit visible consent, Android foreground microphone service, durable selected meeting journal, pause/break/resume and finish/recovery. Local history/playback, settings and export are distinct from transfer. Historical delivered V3 app tree `30a7cbc0893c9cffe9510fbf75c7c20de1f70651` matches exact v3 source; the lifecycle hardening source change below is not qualified by that earlier receipt. A historical synthetic emulator capture run passed the lifecycle and animation checks; physical hardware and other outstanding gates remain unqualified.
 
 # Invariants
 
 - Never automatically start or resume capture from a remote action or process restart. Stop/release capture before sealing. No invented microphone state, transcript or agent review.
 - Keep unverified tail and uncertain mutable camera sources private; do not represent them as stable completed media. The existing explicit local-only recovery/export uses selected records.
-- Agent preferences are names/languages only, not verified authorization. Send to agent is disabled; no active models or backend route. Existing private HTTPS upload client needs owner-configured origin/credential and separate opt-in; no default or live qualification.
+- Agent preferences are names/languages only, not verified authorization. Send to agent is disabled in the normal package; no active models or backend route there. Existing private HTTPS upload client needs owner-configured origin/credential and separate opt-in; no default or live qualification.
+- Private upload candidate guards job admission at 90, checks sealed size/hash and each chunk before transfer, and never creates a missing Keystore alias on a read. Server enforcement, queue draining and device validation remain open; see [upload reliability](../../docs/UPLOAD_RELIABILITY.md).
 - This baseline does not mount server routes, enable provider access, trigger hosted jobs or deliver a release APK. See [validation](../../docs/VALIDATION.md) for the exact prior emulator receipt/limitations.
+
+- Source hardening: initial visible owner Start uses ordinary service dispatch, then accepted gesture and explicit microphone FGS type promotion before native admission. Rejected/expired/recovery/duplicate starts must not open the mic. Pause/Finish verification may hold a best-effort partial CPU wake lock for at most 330 seconds after physical release; no weakening of full AAC validation, immutable seal, notification-loss or input-interruption handling. Progress stays nonterminal. See [native reliability follow-up](../../docs/NATIVE_CAPTURE_RELIABILITY.md) for measured gates still outstanding.
 
 # Open these files
 - `android/app/src/main/java/com/inpersonmeetkit/app/MainActivity.java`
@@ -24,3 +27,46 @@ MainActivity uses the existing private recorder, explicit visible consent, Andro
 - `android/app/src/main/java/com/inpersonmeetkit/app/ProductPreferences.java`
 - `android/tests/LegacyRecorderSafetyTest.java`
 - `android/tests/test_legacy_capture_safety_source.py`
+
+Source-stage optional normal-Finish proof and local transcript integration are not enabled in this normal package. Existing local capture/export behavior remains the qualified V3 baseline; see [local transcript and selected-agent handoff source](native-transcript-agent-handoff.md) for separate qualification gates.
+
+- `android/app/src/main/AndroidManifest.xml`
+- `android/app/src/main/java/com/inpersonmeetkit/app/LegacyAacValidator.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/LegacyInputSignals.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/FinishUiOutcome.java`
+- `android/tests/test_capture_lifecycle_hardening_source.py`
+
+- `android/app/src/main/java/com/inpersonmeetkit/app/UploadIntegrity.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/Secrets.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/ServerOrigin.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/CanonicalPhotoStaging.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/AndroidCanonicalCompanion.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/CaptureOwnership.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/LocalMediaViewer.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/BoundedPhotoJpeg.java`
+- `android/app/src/main/java/com/inpersonmeetkit/app/DetailBackRegistration.java`
+- `android/tests/UploadIntegrityTest.java`
+
+# Camera safety source-stage follow-up
+
+See [camera storage safety follow-up](../../docs/CAMERA_STORAGE_SAFETY_FOLLOWUP.md) for bounded JPEG validation, private pre-publish temporary cleanup and explicit retained-source admission limits. Hardware, HDR and retained-source deletion remain separately qualified; no transfer eligibility change.
+
+
+## Android platform/privacy candidate (Issue #15)
+
+The proposed detail-only Android 13+ Back callback dynamically registers while the selected meeting detail is resumed and visible, and retires on close, selection changes or lifecycle exit. Home navigation retains system Back and Android 8–12 retain the existing legacy override. The manifest excludes app data from both legacy backup and Android 12+ cloud/device transfer using explicit domain rules; the existing allowBackup=false remains. Text editors request no personalized keyboard learning; sensitive credential fields also exclude autofill, and all remain non-saved. These are source/host-qualified only, not actual Samsung D2D, keyboard compliance or predictive-gesture runtime claims. See [platform privacy qualification](../../docs/PLATFORM_PRIVACY_PATCH.md).
+
+The combined source candidate and all fourteen review dispositions are tracked in [Issue #15 staged integration](../../docs/ISSUE15_STAGED_INTEGRATION.md). This is not the previously tested V3 app tree or a new runtime receipt.
+
+## Event-driven read refresh (source candidate)
+
+Confirmed ready idle can retire the 800 ms metadata refresh. Capture/finish uncertainty, lifecycle and permission transitions retain authoritative reads; the recorder safety watchdog is unchanged. Local journal and ownership writes invalidate UI by process-local epoch without delivering private payload; read-only history uses a bounded worker independent of mutation I/O. No Android device or journey performance claim.
+
+
+## Second-wave source candidate
+
+Compact explicitly consented Start, editable nonpersisted local title, default-off independent Upload switch and informational Meeting info disclosure are integrated with the event-driven idle refresh authority fence. A stale event generation immediately disables Start and title edits cannot re-enable it. Permissions require a new explicit tap. The local Playback/dark-window dialog theme and bounded date/locale display helpers are integrated separately; no complete Hebrew UI or physical accessibility claim. Prior D1 runtime proof for the exact #24 composite is not this changed second-wave source. See [second-wave integration](../../docs/SECOND_WAVE_SOURCE.md).
+
+## Min26/API36 compatibility follow-up (source-only)
+
+[API compatibility review](../../docs/API_COMPATIBILITY_FOLLOWUP.md) on #25 adds guarded SeekBar API29 sizing, fail-closed API28 packet-size and API27 descriptor identity/fsync prerequisites, versioned navigation-bar styling and scoped Back compatibility annotations. No old-platform receipt fallback, no capture/consent/permission weakening, no app ID or target migration. API26–28 local playback and API29+/36 capture/Back/edge-to-edge and exact integrated Gradle lint remain separate runtime/build gates.

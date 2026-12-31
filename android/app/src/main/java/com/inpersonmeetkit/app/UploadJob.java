@@ -33,10 +33,13 @@ public class UploadJob extends JobService {
         try{
             SharedPreferences prefs=c.getSharedPreferences("upload-jobs",0);
             int jobId=prefs.getInt("id:"+id,-1);
+            JobScheduler s=c.getSystemService(JobScheduler.class);
+            JobInfo existing=jobId==-1?null:s.getPendingJob(jobId);
+            if(existing!=null&&!id.equals(existing.getExtras().getString("meeting")))return false;
+            // A quota hold must not replace a durable generation or change the meeting state.
+            if(existing==null&&!UploadIntegrity.maySchedule(false,s.getAllPendingJobs().size()))return false;
             if(jobId==-1){jobId=FoundationPolicy.nextJobId(prefs.getInt("next",JOB_START),LEGACY_JOB);
                 if(!prefs.edit().putInt("id:"+id,jobId).putInt("next",jobId+1).commit())return false;}
-            JobScheduler s=c.getSystemService(JobScheduler.class);JobInfo existing=s.getPendingJob(jobId);
-            if(existing!=null&&!id.equals(existing.getExtras().getString("meeting")))return false;
             String expected=prefs.getString("attempt:"+id,null);
             if(existing!=null&&!replace&&Objects.equals(expected,existing.getExtras().getString("attempt"))&&MeetingStore.validId(expected))return true;
             String attempt=MeetingStore.id();int assigned=jobId;boolean[] scheduled={false};
@@ -88,7 +91,7 @@ public class UploadJob extends JobService {
             String remote="uploading";
             if(!MeetingStore.manifestAccepted(this,id)){
                 byte[] body=MeetingStore.manifest(m).toString().getBytes(StandardCharsets.UTF_8);
-                JSONObject created=request(run,base+"/v1/meetings","POST",token,"application/json",body,null);
+                JSONObject created=request(run,base+"/v1/meetings","POST",token,"application/json",body,null,null);
                 remote=remoteState(created,id);
                 if(!"uploading".equals(remote)&&!FoundationPolicy.acceptedServerState(remote))throw new LocalBlocked("invalid manifest receipt");
                 run.commit(()->MeetingStore.markManifestAccepted(this,id));
@@ -97,12 +100,16 @@ public class UploadJob extends JobService {
                 Set<String> acknowledged=MeetingStore.acknowledgedItems(this,id);
                 JSONArray items=m.getJSONArray("items");
                 for(int i=0;i<items.length();i++){run.check();JSONObject item=items.getJSONObject(i);if(item.has("filename")&&!acknowledged.contains(item.getString("id"))){
-                    File f=MeetingStore.asset(this,id,item.getString("filename"));if(!f.isFile()||f.length()!=item.getLong("size_bytes"))throw new LocalBlocked("missing/changed file");
-                    JSONObject put=request(run,base+"/v1/meetings/"+id+"/items/"+item.getString("id"),"PUT",token,item.getString("mime"),null,f);
-                    if(!put.optBoolean("stored"))throw new IOException("No item receipt");
-                    run.commit(()->MeetingStore.markItemAccepted(this,id,item.getString("id")));
+                    String itemId=item.getString("id");
+                    File f=MeetingStore.asset(this,id,item.getString("filename"));
+                    try(UploadIntegrity.Verified media=UploadIntegrity.open(f,item.getLong("size_bytes"),item.getString("sha256"),run::check)){
+                        String key=UploadIntegrity.itemKey(id,itemId);
+                        JSONObject put=request(run,base+"/v1/meetings/"+id+"/items/"+itemId,"PUT",token,item.getString("mime"),null,media,key);
+                        if(!put.optBoolean("stored"))throw new IOException("No item receipt");
+                        run.commit(()->MeetingStore.markItemAccepted(this,id,itemId));
+                    }catch(UploadIntegrity.Mismatch e){throw new LocalBlocked("missing/changed file");}
                 }}
-                JSONObject completed=request(run,base+"/v1/meetings/"+id+"/complete","POST",token,"application/json",new byte[0],null);remote=remoteState(completed,id);
+                JSONObject completed=request(run,base+"/v1/meetings/"+id+"/complete","POST",token,"application/json",new byte[0],null,null);remote=remoteState(completed,id);
             }
             if(!FoundationPolicy.acceptedServerState(remote))throw new IOException("Unexpected server acceptance state");
             final String receipt=remote;run.commit(()->MeetingStore.delivery(this,id,"uploaded (server accepted: "+receipt+")"));return false;
@@ -114,13 +121,14 @@ public class UploadJob extends JobService {
     private static String remoteState(JSONObject response,String id)throws Exception{if(!id.equals(response.getString("meeting_id")))throw new IOException("Meeting receipt mismatch");return response.getString("state");}
     private static final class LocalBlocked extends IOException{private static final long serialVersionUID=1L;LocalBlocked(String s){super(s);}}
     private static final class Rejected extends IOException{private static final long serialVersionUID=1L;final int status;Rejected(int s){super("Request rejected");status=s;}}
-    private JSONObject request(Run run,String url,String method,String token,String content,byte[] data,File f)throws Exception{
+    private JSONObject request(Run run,String url,String method,String token,String content,byte[] data,UploadIntegrity.Verified media,String itemKey)throws Exception{
         run.check();HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();run.connection=c;
         try{
             run.check();c.setInstanceFollowRedirects(false);c.setRequestMethod(method);c.setConnectTimeout(20000);c.setReadTimeout(30000);c.setDoOutput(true);c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Content-Type",content);
-            c.setFixedLengthStreamingMode(f!=null?f.length():data.length);
-            try(OutputStream out=c.getOutputStream()){if(f!=null)try(InputStream in=new FileInputStream(f)){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){run.check();out.write(b,0,n);}}else out.write(data);}
-            int status=c.getResponseCode();if(status<200||status>=300){if((status>=400&&status<500&&status!=408&&status!=429)||(status>=300&&status<400))throw new Rejected(status);throw new IOException("Upload failed");}
+            if(media!=null){c.setRequestProperty("X-Content-SHA256",media.sha);c.setRequestProperty("Idempotency-Key",itemKey);}
+            c.setFixedLengthStreamingMode(media!=null?media.bytes:data.length);
+            try(OutputStream out=c.getOutputStream()){if(media!=null)media.copy(out,run::check);else{run.check();out.write(data);}}
+            int status=c.getResponseCode();if(status<200||status>=300){InputStream error=c.getErrorStream();if(error!=null)try{error.close();}catch(IOException ignored){}if((status>=400&&status<500&&status!=408&&status!=429)||(status>=300&&status<400))throw new Rejected(status);throw new IOException("Upload failed");}
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){run.check();if(bytes.size()+n>65536)throw new IOException("Oversized receipt");bytes.write(b,0,n);}}
             return new JSONObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
         }finally{run.connection=null;c.disconnect();}

@@ -41,6 +41,9 @@ public final class LivingMeetingDemoActivity extends Activity {
     @Override public Object onRetainNonConfigurationInstance(){return new Retained(state,reduceMotion);}
     @Override protected void onResume(){super.onResume();resumed=true;configureWave();handler.post(tick);}
     @Override protected void onPause(){resumed=false;handler.removeCallbacks(tick);state.stopPreview();configureWave();super.onPause();}
+    // Non-exported synthetic demo explicitly opts out in its manifest; this is
+    // its intentional legacy navigation, not the normal product Back route.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed(){switch(state.screen()){
         case HOME:finish();break;case AGENTS:go(Screen.SETTINGS);break;case ACTION:go(Screen.REPLAY);break;default:go(Screen.HOME);
     }}
@@ -207,7 +210,7 @@ public final class LivingMeetingDemoActivity extends Activity {
             if(item.quote!=null){TextView quote=text("“"+item.quote+"”",21,LILAC,false);quote.setTypeface(Typeface.create("serif",Typeface.NORMAL));quote.setPadding(dp(11),dp(8),dp(11),dp(8));quote.setBackground(shape(0xff302237,0xff251d2f,BORDER,12));add(card,quote,10);}else paragraph(card,item.timing==Timing.BREAK?"During sample break. No linked audio.":"No verified linked audio or transcript. Timing is illustrative.");
             Clip clip=state.selectedClip();if(clip!=null){
                 paragraph(card,"Illustrative clip "+format(clip.start)+"–"+format(clip.end)+" · silent preview");
-                seek=new SeekBar(this);seek.setMax((int)(clip.end-clip.start));seek.setMinHeight(dp(48));seek.setProgressTintList(ColorStateList.valueOf(AMBER));seek.setThumbTintList(ColorStateList.valueOf(AMBER));seek.setContentDescription("Silent sample clip seek position");add(card,seek,3);
+                seek=new SeekBar(this);seek.setMax((int)(clip.end-clip.start));seek.setMinimumHeight(dp(48));if(Build.VERSION.SDK_INT>=29)seek.setMinHeight(dp(48));seek.setProgressTintList(ColorStateList.valueOf(AMBER));seek.setThumbTintList(ColorStateList.valueOf(AMBER));seek.setContentDescription("Silent sample clip seek position");add(card,seek,3);
                 previewClock=text("",14,MUTED,true);add(card,previewClock,8);
                 seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int progress,boolean fromUser){if(fromUser){state.seek(clip.start+progress,now());updateClock();}}});
                 previewButton=button("▶ Preview","preview",true,true,()->{state.togglePreview(now());updateClock();});

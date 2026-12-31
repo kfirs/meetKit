@@ -1,0 +1,21 @@
+<resources>
+    <string name="playback_saved_audio">הקלטת שמע שמורה במכשיר</string>
+    <string name="playback_partial_audio">הקלטת שמע חלקית שלא אומתה. ייתכן שחלק מהשמע חסר או אינו זמין.</string>
+    <string name="playback_position_label">מיקום בהקלטה</string>
+    <string name="playback_play_label">נגן</string>
+    <string name="playback_pause_label">השהה</string>
+    <string name="playback_stop_label">עצור</string>
+    <string name="playback_failed">לא ניתן לנגן את הקלטת השמע שבמכשיר. הקובץ המקורי נשמר.</string>
+    <string name="playback_preparing">מכין את השמע…</string>
+    <string name="playback_playing">מתנגן</string>
+    <string name="playback_ready_paused">מוכן לניגון או מושהה</string>
+    <string name="playback_unknown">לא ידוע</string>
+    <string name="playback_time_label">מיקום %1$s · משך %2$s</string>
+    <string name="playback_seek_spoken">מיקום %1$s. משך %2$s.</string>
+    <string name="playback_seek_unavailable">שינוי המיקום אינו זמין. מיקום %1$s. משך %2$s.</string>
+    <string name="playback_seek_legacy">%1$s. %2$s</string>
+    <string name="playback_duration_join">%1$s, %2$s</string>
+    <plurals name="playback_hours"><item quantity="one">שעה אחת</item><item quantity="two">שעתיים</item><item quantity="other">%d שעות</item></plurals>
+    <plurals name="playback_minutes"><item quantity="one">דקה אחת</item><item quantity="two">שתי דקות</item><item quantity="other">%d דקות</item></plurals>
+    <plurals name="playback_seconds"><item quantity="one">שנייה אחת</item><item quantity="two">שתי שניות</item><item quantity="other">%d שניות</item></plurals>
+</resources>

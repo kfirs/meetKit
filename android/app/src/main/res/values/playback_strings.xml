@@ -1,0 +1,22 @@
+<resources>
+    <!-- Initial playback extraction; other screens remain English pending staged localization. -->
+    <string name="playback_saved_audio">Saved local audio</string>
+    <string name="playback_partial_audio">Unverified partial audio. Some audio may be missing or unavailable.</string>
+    <string name="playback_position_label">Playback position</string>
+    <string name="playback_play_label">Play</string>
+    <string name="playback_pause_label">Pause</string>
+    <string name="playback_stop_label">Stop</string>
+    <string name="playback_failed">Unable to play this local audio. Original file retained.</string>
+    <string name="playback_preparing">Preparing audio…</string>
+    <string name="playback_playing">Playing</string>
+    <string name="playback_ready_paused">Ready or paused</string>
+    <string name="playback_unknown">Unknown</string>
+    <string name="playback_time_label">Position %1$s · Duration %2$s</string>
+    <string name="playback_seek_spoken">Position %1$s. Duration %2$s.</string>
+    <string name="playback_seek_unavailable">Seeking unavailable. Position %1$s. Duration %2$s.</string>
+    <string name="playback_seek_legacy">%1$s. %2$s</string>
+    <string name="playback_duration_join">%1$s, %2$s</string>
+    <plurals name="playback_hours"><item quantity="one">%d hour</item><item quantity="other">%d hours</item></plurals>
+    <plurals name="playback_minutes"><item quantity="one">%d minute</item><item quantity="other">%d minutes</item></plurals>
+    <plurals name="playback_seconds"><item quantity="one">%d second</item><item quantity="other">%d seconds</item></plurals>
+</resources>

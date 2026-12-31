@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.os.*;
 import org.json.*;
 import java.io.File;
@@ -19,6 +20,7 @@ public class CaptureService extends Service {
     static volatile String commandGeneration="", notificationMeeting="";
     private static final Object CONTROL_LOCK=new Object();
     private static final LegacyProcessFence<LegacyRecorder> PROCESS=new LegacyProcessFence<>();
+    static boolean processingQuiescent(){synchronized(CONTROL_LOCK){return !running&&!busy&&!launchPending&&!inputUnconfirmed&&microphoneMeeting.isEmpty()&&notificationMeeting.isEmpty()&&PROCESS.current()==null&&!PROCESS.poisoned()&&stagedGesture==null;}}
     private static LegacyStartGesture stagedGesture;
     private static volatile CaptureService instance;
     private boolean recoveryOnly;
@@ -29,11 +31,26 @@ public class CaptureService extends Service {
     }}
     private static LegacyStartGesture takeGesture(String meeting,String action,String generation){synchronized(CONTROL_LOCK){
         LegacyStartGesture g=stagedGesture;
-        if(g==null||!g.dispatch(meeting,action,generation,SystemClock.elapsedRealtime()))return null;
+        if(g==null||!g.matches(meeting,action,generation))return null;
+        if(!g.dispatch(meeting,action,generation,SystemClock.elapsedRealtime())){g.revoke();stagedGesture=null;return null;}
         stagedGesture=null;return g;
     }}
+    // Called on the main dispatch lane. An unrelated stale command must not
+    // consume or retire a still-pending exact visible gesture.
+    private static boolean pendingDifferentGesture(String meeting,String action,String generation){synchronized(CONTROL_LOCK){
+        LegacyStartGesture g=stagedGesture;
+        if(g==null)return false;
+        if(!g.pending(SystemClock.elapsedRealtime())){g.revoke();stagedGesture=null;return false;}
+        return !g.matches(meeting,action,generation);
+    }}
+    static void discardGesture(LegacyStartGesture g){synchronized(CONTROL_LOCK){
+        if(g!=null){g.revoke();if(stagedGesture==g)stagedGesture=null;}
+    }}
+    private static void discardMatchingGesture(String meeting,String action,String generation){synchronized(CONTROL_LOCK){
+        if(stagedGesture!=null&&stagedGesture.matches(meeting,action,generation))discardGesture(stagedGesture);
+    }}
     private HandlerThread workerThread,safetyThread;private Handler worker,safety;
-    private volatile boolean shuttingDown;
+    private volatile boolean shuttingDown, startDispatchInFlight;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable watch=new Runnable(){public void run(){
         if(instance!=CaptureService.this||shuttingDown)return;
@@ -43,7 +60,9 @@ public class CaptureService extends Service {
         if(current==recorder&&current.meeting.equals(microphoneMeeting))main.postDelayed(this,500);
     }};
     private String meeting,segment,when;private volatile LegacyRecorder recorder;private File file;
-    @Override public void onCreate(){
+    // Optional writer state is worker-confined, never reconstructed from disk.
+    private LegacyAudioCompletionWriter.Session audioCompletion;private String audioSealInode;
+    @Override public void onCreate(){try{
         super.onCreate();synchronized(CONTROL_LOCK){
             instance=this;running=true;busy=true;
             LegacyRecorder retained=PROCESS.current();
@@ -57,7 +76,7 @@ public class CaptureService extends Service {
         // Reconciliation is release-only: even if the old instance released while
         // adoption was occurring, this instance must retire its recovered handle.
         if(recoveryOnly){LegacyRecorder retained=recorder;retained.requestStop();safety.post(()->stopPhysical(retained));worker.post(()->interrupt(retained.meeting));}
-    }
+    }finally{LocalChanges.capture();}}
     private Notification notification(String status){
         Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         PendingIntent p=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -88,20 +107,22 @@ public class CaptureService extends Service {
         try{getSystemService(NotificationManager.class).notify(50,notification(status));}
         catch(RuntimeException unavailable){LegacyRecorder current=recorder;if(current!=null&&current.meeting.equals(microphoneMeeting))current.visibilityLost();}
     });}
-    private void recordFailure(Code reason){synchronized(CONTROL_LOCK){if(instance==this)failureReason=diagnostic.record(reason);}}
-    private void resetDiagnostic(){synchronized(CONTROL_LOCK){if(instance==this){diagnostic.reset();failureReason=Code.NONE;}}}
-    static void preDispatchFailure(Code reason){synchronized(CONTROL_LOCK){if(!running&&PROCESS.current()==null)failureReason=reason;}}
-    private void setFailure(String value){synchronized(CONTROL_LOCK){if(instance==this)failure=value;}}
+    private void recordFailure(Code reason){try{synchronized(CONTROL_LOCK){if(instance==this)failureReason=diagnostic.record(reason);}}finally{LocalChanges.capture();}}
+    private void resetDiagnostic(){try{synchronized(CONTROL_LOCK){if(instance==this){diagnostic.reset();failureReason=Code.NONE;}}}finally{LocalChanges.capture();}}
+    static void preDispatchFailure(Code reason){try{synchronized(CONTROL_LOCK){if(!running&&PROCESS.current()==null)failureReason=reason;}}finally{LocalChanges.capture();}}
+    private void setFailure(String value){try{synchronized(CONTROL_LOCK){if(instance==this)failure=value;}}finally{LocalChanges.capture();}}
     private void retireService(){synchronized(CONTROL_LOCK){if(instance!=this)return;shuttingDown=true;}
         main.post(()->{if(instance==this){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}});
     }
     private boolean notificationsVisible(){try{NotificationManager nm=getSystemService(NotificationManager.class);NotificationChannel c=nm.getNotificationChannel("record");return checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED&&nm.areNotificationsEnabled()&&c!=null&&c.getImportance()!=NotificationManager.IMPORTANCE_NONE;}catch(RuntimeException unavailable){return false;}}
     private boolean notificationPosted(){try{for(android.service.notification.StatusBarNotification n:getSystemService(NotificationManager.class).getActiveNotifications())if(n.getId()==50)return true;}catch(RuntimeException unavailable){}return false;}
     private boolean visiblePermit(){return !shuttingDown&&notificationsVisible()&&notificationPosted();}
-    @Override public int onStartCommand(Intent intent,int flags,int startId){
-        if(intent==null){if(recoveryOnly)worker.post(()->interrupt(meeting));else stopSelf();return START_NOT_STICKY;}
+    private boolean requestedGenerationMatchesOwner(String id,String generation){return MeetingStore.validId(generation)&&generation.equals(commandGeneration)&&notificationMeeting.equals(id);}
+    @Override public int onStartCommand(Intent intent,int flags,int startId){try{
+        if(intent==null){if(recoveryOnly)worker.post(()->interrupt(meeting));else if(!pendingDifferentGesture(null,null,null)&&!startDispatchInFlight&&recorder==null&&notificationMeeting.isEmpty())stopSelf(startId);return START_NOT_STICKY;}
         final String action=intent.getAction(),id=intent.getStringExtra("meeting"),requestedGeneration=intent.getStringExtra("generation");
         final boolean control="pause".equals(action)||"finish".equals(action);
+        final boolean startCommand="start".equals(action)||"resume".equals(action);
         if(recoveryOnly){
             // Recreated service may only retire the exact retained handle, never start or seal.
             LegacyRecorder retained=recorder;
@@ -111,30 +132,44 @@ public class CaptureService extends Service {
             return START_NOT_STICKY;
         }
         LegacyStartGesture gesture=null;
-        if(control&&(!MeetingStore.validId(requestedGeneration)||!requestedGeneration.equals(commandGeneration)||!notificationMeeting.equals(id))){if(recorder==null&&notificationMeeting.isEmpty()){shuttingDown=true;stopSelf();}return START_NOT_STICKY;}
-        if("start".equals(action)||"resume".equals(action)){
+        // Do not suppress an exact active Pause/Finish. Only unrelated commands
+        // that would otherwise reject/retire a cold service are ignored here.
+        if((startCommand||!control||!requestedGenerationMatchesOwner(id,requestedGeneration))&&pendingDifferentGesture(id,action,requestedGeneration))return START_NOT_STICKY;
+        if(!control&&!startCommand){if(!startDispatchInFlight&&recorder==null&&notificationMeeting.isEmpty())stopSelf(startId);return START_NOT_STICKY;}
+        if(control&&(!MeetingStore.validId(requestedGeneration)||!requestedGeneration.equals(commandGeneration)||!notificationMeeting.equals(id))){if(!startDispatchInFlight&&recorder==null&&notificationMeeting.isEmpty()){shuttingDown=true;stopSelf(startId);}return START_NOT_STICKY;}
+        if(startCommand){
+            // Ignore duplicates/stale commands without retiring a valid in-flight start.
+            if(shuttingDown||startDispatchInFlight||(busy&&!notificationMeeting.isEmpty())||("start".equals(action)&&!notificationMeeting.isEmpty())){discardMatchingGesture(id,action,requestedGeneration);return START_NOT_STICKY;}
             gesture=takeGesture(id,action,requestedGeneration);
             if(gesture==null||PROCESS.poisoned()){
                 if(recorder==null&&PROCESS.current()==null)resetDiagnostic();recordFailure(PROCESS.poisoned()?Code.RELEASE_UNCONFIRMED:Code.FOREGROUND_GESTURE_UNAVAILABLE);
                 failure="Foreground recording gesture unavailable; microphone did not start.";launchPending=false;busy=false;
-                if("start".equals(action)&&recorder==null&&PROCESS.current()==null){shuttingDown=true;stopSelf(startId);}
+                if(recorder==null&&PROCESS.current()==null&&notificationMeeting.isEmpty()){shuttingDown=true;stopSelf(startId);}
                 else notice(recorder!=null?(inputUnconfirmed?"Microphone status unconfirmed — pause now":"Recording meeting"):"Paused — microphone stopped");return START_NOT_STICKY;
             }
             resetDiagnostic();
-            try{startForeground(50,notification("Preparing microphone…"));if(!notificationsVisible())throw new Hold(Code.MIC_OR_NOTIFICATION_PERMISSION_UNAVAILABLE);}
+            try{
+                if(Build.VERSION.SDK_INT<29||!notificationsVisible())throw new Hold(Code.MIC_OR_NOTIFICATION_PERMISSION_UNAVAILABLE);
+                // Ordinary service start comes only from a visible owner action;
+                // promote ACCEPTED gestures, never rejected ones. OS admission may still fail.
+                startForeground(50,notification("Preparing microphone…"),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                if(!notificationsVisible())throw new Hold(Code.MIC_OR_NOTIFICATION_PERMISSION_UNAVAILABLE);
+            }
             catch(Exception e){recordFailure(classify(e,Code.FOREGROUND_START_REJECTED));failure="Microphone start unavailable; recording did not start.";launchPending=false;busy=false;
-                if("start".equals(action)&&recorder==null&&PROCESS.current()==null){meeting=id;shuttingDown=true;stopSelf(startId);}
+                if(recorder==null&&PROCESS.current()==null&&notificationMeeting.isEmpty()){meeting=id;shuttingDown=true;stopSelf(startId);}
                 else notice("Paused — microphone stopped");return START_NOT_STICKY;}
         }
+        if(startCommand)startDispatchInFlight=true;
         busy=true;launchPending=false;
         // Physical stop is independent of the worker and every store lock.
         LegacyRecorder current=recorder;
         if(("pause".equals(action)||"finish".equals(action))&&current!=null&&current.meeting.equals(id)&&current.generation.equals(requestedGeneration)){current.requestStop();safety.post(()->stopPhysical(current));}
         LegacyStartGesture dispatch=gesture;worker.post(()->handle(action,id,requestedGeneration,dispatch));
         return START_NOT_STICKY; // OS must never silently resume a killed capture.
-    }
-    private void handle(String action,String id,String requestedGeneration,LegacyStartGesture gesture){
+    }finally{LocalChanges.capture();}}
+    private void handle(String action,String id,String requestedGeneration,LegacyStartGesture gesture){try{
         String failedId=meeting;Code stage=Code.OWNER_OR_JOURNAL_UNAVAILABLE;
+        PowerManager.WakeLock verificationWake=null;
         try{
             if(("pause".equals(action)||"finish".equals(action))&&(!commandGeneration.equals(requestedGeneration)||!notificationMeeting.equals(id)))return;
             // Fallback/receipt: if the safety lane has not yet run, stop the exact
@@ -152,6 +187,9 @@ public class CaptureService extends Service {
             JSONObject m=MeetingStore.load(this,id);if(instance!=this||shuttingDown)return;String state=m.optString("state");setFailure("");
             if(stopping&&!"recording".equals(state)&&!"paused".equals(state)){recordFailure(Code.OWNER_OR_JOURNAL_UNAVAILABLE);interrupt(id);return;}
             if(!"start".equals(action)&&!"resume".equals(action)&&meeting==null){interrupt(id);return;}
+            // Never delay the independent physical stop. CPU protection is only
+            // best effort during bounded verification/commit, not a capture permit.
+            if(("pause".equals(action)||"finish".equals(action))&&id.equals(meeting)&&microphoneMeeting.isEmpty()&&(current==null||current.released()))verificationWake=acquireVerificationWake();
             if("start".equals(action)||"resume".equals(action)){
                 boolean resuming="resume".equals(action);
                 if(gesture==null||!gesture.fresh(SystemClock.elapsedRealtime())||PROCESS.poisoned()){
@@ -162,7 +200,9 @@ public class CaptureService extends Service {
                     if(recorder!=null)notice(inputUnconfirmed?"Microphone status unconfirmed — pause now":"Recording meeting");else if(meeting==null){recordFailure(Code.OWNER_OR_JOURNAL_UNAVAILABLE);interrupt(id);}return;
                 }
                 if(resuming&&m.has("open_photo")){setFailure("Resolve the pending photo before resuming.");notice("Paused — microphone stopped");return;}
-                meeting=id;failedId=id;setFailure("");begin(gesture);
+                meeting=id;failedId=id;setFailure("");
+                if(!resuming)audioCompletion=LegacyAudioSealPlatform.begin(this,id);
+                begin(gesture);
                 if(shuttingDown)throw new Hold(Code.SERVICE_STOPPED);
                 if(resuming)MeetingStore.addText(this,id,"break","Resume");
                 MeetingStore.state(this,id,"recording");notice("Recording meeting");
@@ -178,15 +218,33 @@ public class CaptureService extends Service {
                 }
                 end("Microphone stopped; saving meeting");
                 if(shuttingDown)throw new Hold(Code.SERVICE_STOPPED);
+                // Optional proof preparation: physical microphone release has
+                // already happened. Extra bounded file reads never run on UI.
+                LegacyAudioCompletionWriter.Prepared audioSeal=null;
+                LegacyAudioCompletionWriter.FinishGuard sealGuard=null;
+                if(audioCompletion!=null&&audioCompletion.available()){
+                    sealGuard=LegacyAudioSealPlatform.finishGuard(this,id,()->audioSealStopped(id));
+                    try{audioSeal=audioCompletion.prepare(MeetingStore.load(this,id),MeetingStore.active(this),sealGuard.installation(),sealGuard.released(),sealGuard::current);}catch(Exception unavailable){audioCompletion.invalidate();}
+                }
+                if(shuttingDown)throw new Hold(Code.SERVICE_STOPPED);
                 // Arm a persistent job before publishing the pending sealed manifest.
                 // A job that starts early must wait while this service is finishing.
                 boolean auto=MeetingStore.load(this,id).optBoolean("automatic_upload");boolean armed=!auto||UploadJob.scheduleMeeting(this,id);
-                MeetingStore.finish(this,id);meeting=null;synchronized(CONTROL_LOCK){if(instance==this&&notificationMeeting.equals(id)){notificationMeeting="";commandGeneration="";}}
+                MeetingStore.finish(this,id,audioSeal,sealGuard);audioCompletion=null;meeting=null;synchronized(CONTROL_LOCK){if(instance==this&&notificationMeeting.equals(id)){notificationMeeting="";commandGeneration="";}}
                 if(!armed)setFailure("Meeting saved. Upload scheduling failed; use Retry approved deliveries.");
                 retireService();
             }
         }catch(Exception e){recordFailure(classify(e,stage));interrupt(failedId!=null?failedId:id);}
-        finally{synchronized(CONTROL_LOCK){if(instance==this)busy=false;}}
+        finally{
+            if(verificationWake!=null)try{if(verificationWake.isHeld())verificationWake.release();}catch(RuntimeException ignored){/* timed lease will expire */}
+            synchronized(CONTROL_LOCK){if(instance==this)busy=false;
+                if("start".equals(action)||"resume".equals(action))startDispatchInFlight=false;}
+        }
+    }finally{LocalChanges.capture();}}
+    private PowerManager.WakeLock acquireVerificationWake(){
+        PowerManager.WakeLock lock=null;
+        try{lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MeetMeKit:seal");lock.setReferenceCounted(false);lock.acquire(330000L);return lock;}
+        catch(RuntimeException unavailable){if(lock!=null)try{if(lock.isHeld())lock.release();}catch(RuntimeException ignored){}return null;}
     }
     private void pauseCapture(String id)throws Exception{
         LegacyRecorder current=recorder;if(current==null)throw new Hold(Code.STOP_OR_INPUT_DRAIN_FAILED);
@@ -195,7 +253,7 @@ public class CaptureService extends Service {
         MeetingStore.state(this,id,"pausing");end("Paused — microphone stopped; saving segment");
         MeetingStore.addText(this,id,"break","Pause");MeetingStore.state(this,id,"paused");notice("Paused — microphone stopped");
     }
-    private void begin(LegacyStartGesture gesture)throws Exception{
+    private void begin(LegacyStartGesture gesture)throws Exception{try{
         // The foreground notification must actually be posted before opening mic.
         long until=SystemClock.elapsedRealtime()+1500;
         while(!shuttingDown&&notificationsVisible()&&!notificationPosted()&&SystemClock.elapsedRealtime()<until)Thread.sleep(50);
@@ -207,10 +265,12 @@ public class CaptureService extends Service {
             MeetingStore.openSegment(this,meeting,segment,when); // durable before recorder opens output
             if(!file.createNewFile())throw new java.io.IOException("Fresh segment unavailable");
         }catch(Exception unavailable){throw new Hold(Code.SEGMENT_OPEN_FAILED);}
+        audioSealInode=null;
+        if(audioCompletion!=null&&audioCompletion.available())try{audioSealInode=LegacyAudioSealPlatform.captureInode(this,meeting,segment,file);}catch(Exception unavailable){audioCompletion.invalidate();}
         LegacyRecorder current=new LegacyRecorder(this,meeting,segment,g->{
-            synchronized(CONTROL_LOCK){if(instance!=this||!PROCESS.ownedBy(g,this)||recorder!=g||!commandGeneration.equals(g.generation))return;recordFailure(g.failureCode());inputUnconfirmed=true;g.requestStop();failure="Recorder input interrupted. Local evidence will be retained for review.";}
+            synchronized(CONTROL_LOCK){if(instance!=this||!PROCESS.ownedBy(g,this)||recorder!=g||!commandGeneration.equals(g.generation))return;recordFailure(g.failureCode());inputUnconfirmed=true;g.requestStop();failure=interruptionMessage(g.failureCode());}
             safety.post(()->{if(recorder==g)stopPhysical(g);});
-            worker.postAtFrontOfQueue(()->{if(recorder==g)interrupt(g.meeting);});
+            worker.postAtFrontOfQueue(()->{if(recorder==g)interrupt(g.meeting);});LocalChanges.capture();
         });
         synchronized(CONTROL_LOCK){if(instance!=this)throw new Hold(Code.SERVICE_STOPPED);if(!PROCESS.claim(current,this))throw new Hold(Code.RELEASE_UNCONFIRMED);recorder=current;notificationMeeting=meeting;commandGeneration=segment;microphoneMeeting=meeting;inputUnconfirmed=true;}notice("Confirming microphone input…");main.removeCallbacks(watch);main.post(watch);
         current.start(file,()->{
@@ -220,8 +280,8 @@ public class CaptureService extends Service {
         });
         synchronized(current){if(shuttingDown||current.released())throw new Hold(shuttingDown?Code.SERVICE_STOPPED:current.failureCode()==Code.NONE?Code.START_CANCELED:current.failureCode());synchronized(CONTROL_LOCK){if(instance!=this||!PROCESS.ownedBy(current,this)||recorder!=current||!commandGeneration.equals(current.generation)||!current.inputConfirmed())throw new Hold(current.failureCode()==Code.NONE?Code.START_CANCELED:current.failureCode());inputUnconfirmed=false;}}
         notice("Recording meeting");
-    }
-    private void stopPhysical(LegacyRecorder current){
+    }finally{LocalChanges.capture();}}
+    private void stopPhysical(LegacyRecorder current){try{
         boolean released;
         synchronized(current){current.stopPhysical();released=current.released();
             synchronized(CONTROL_LOCK){
@@ -231,26 +291,48 @@ public class CaptureService extends Service {
             }
         }
         notice(released?"Microphone stopped; saving meeting":"Microphone release unconfirmed — pause now");
-    }
+    }finally{LocalChanges.capture();}}
     private void end(String stoppedNotice)throws Exception{
         LegacyRecorder current=recorder;if(current==null)return;
         stopPhysical(current);
         if(!current.drainedClean())throw new Hold(current.failureCode()==Code.NONE?Code.STOP_OR_INPUT_DRAIN_FAILED:current.failureCode());
         notice(stoppedNotice);
-        try{if(file==null||file.length()<=0)throw new java.io.IOException("Missing segment");LegacyAacValidator.validate(file);}catch(Exception invalid){throw new Hold(Code.AAC_VALIDATION_FAILED);}
-        try{JSONObject item=MeetingStore.media(segment,"audio",file,when);MeetingStore.closeSegment(this,meeting,item);}catch(Exception invalid){throw new Hold(Code.SEGMENT_COMMIT_FAILED);}file=null;synchronized(CONTROL_LOCK){if(recorder==current){PROCESS.retire(current,this,true);recorder=null;}}
+        LegacyAacValidator.Validation validation=null;
+        try{
+            if(file==null||file.length()<=0)throw new java.io.IOException("Missing segment");
+            if(audioCompletion!=null&&audioCompletion.available()){
+                File proofTarget=null;try{proofTarget=LegacyAudioSealPlatform.target(this,meeting,segment);}catch(Exception unavailable){}
+                validation=LegacyAacValidator.observed(file,proofTarget);
+            }else LegacyAacValidator.validate(file);
+        }catch(Exception invalid){throw new Hold(Code.AAC_VALIDATION_FAILED);}
+        try{
+            JSONObject item=MeetingStore.media(segment,"audio",file,when);
+            if(validation!=null&&validation.originalDigest!=null&&!validation.originalDigest.equals(item.getString("sha256")))throw new java.io.IOException("Audio changed after verification");
+            MeetingStore.closeSegment(this,meeting,item);
+            if(audioCompletion!=null&&audioCompletion.available()){
+                LegacyAudioCompletionWriter.Closed proof=null;
+                try{if(validation!=null)proof=LegacyAudioSealPlatform.close(this,meeting,segment,current,audioSealInode,validation.decoded);}catch(Exception unavailable){}
+                audioCompletion.committed(proof,item);
+            }
+        }catch(Exception invalid){throw new Hold(Code.SEGMENT_COMMIT_FAILED);}file=null;audioSealInode=null;synchronized(CONTROL_LOCK){if(recorder==current){if(!PROCESS.retire(current,this,true)&&audioCompletion!=null)audioCompletion.invalidate();recorder=null;}}
     }
+    private boolean audioSealStopped(String id){synchronized(CONTROL_LOCK){return instance==this&&!shuttingDown&&!recoveryOnly&&id.equals(meeting)&&recorder==null&&PROCESS.current()==null&&!inputUnconfirmed&&microphoneMeeting.isEmpty()&&id.equals(notificationMeeting);}}
     private boolean release(){LegacyRecorder current=recorder;if(current==null)return true;stopPhysical(current);if(!current.released()){PROCESS.poison(current,this);return false;}synchronized(CONTROL_LOCK){if(recorder==current){PROCESS.retire(current,this,true);recorder=null;}}return true;}
-    private void interrupt(String id){
-        setFailure("Capture interrupted. Review the retained local files; no automatic upload.");
+    private static String interruptionMessage(Code code){
+        if(code==Code.NOTICE_LOST)return "Recording notice unavailable. Capture stopped or stopping; review retained audio. No automatic upload.";
+        if(code==Code.OWN_INPUT_SILENCED||code==Code.OWN_INPUT_ABSENT)return "Microphone input interrupted. Capture stopped or stopping; review retained audio. No automatic upload.";
+        return "Capture interrupted. Review the retained local files; no automatic upload.";
+    }
+    private void interrupt(String id){try{
+        audioCompletion=null;audioSealInode=null;setFailure(interruptionMessage(diagnostic.first()));
         boolean released=false;try{released=release();}catch(RuntimeException ignored){}if(!released)recordFailure(Code.RELEASE_UNCONFIRMED);try{if(MeetingStore.validId(id))MeetingStore.interrupt(this,id);}catch(Exception ignored){recordFailure(Code.OWNER_OR_JOURNAL_UNAVAILABLE);}recordFailure(Code.UNKNOWN);
         synchronized(CONTROL_LOCK){if(instance!=this)return;launchPending=false;busy=false;
             if(released){if(notificationMeeting.equals(id)){notificationMeeting="";commandGeneration="";}}
             else inputUnconfirmed=true;
         }
         if(released)retireService();else notice("Microphone release unconfirmed — pause now");
-    }
-    @Override public void onDestroy(){
+    }finally{LocalChanges.capture();}}
+    @Override public void onDestroy(){try{
         shuttingDown=true;main.removeCallbacks(watch);
         LegacyRecorder current=recorder;
         if(current!=null){PROCESS.poison(current,this);recordFailure(Code.SERVICE_STOPPED);}if(current!=null&&safety!=null){current.requestStop();safety.post(()->stopPhysical(current));}
@@ -263,10 +345,10 @@ public class CaptureService extends Service {
                     else{running=false;inputUnconfirmed=false;microphoneMeeting="";notificationMeeting="";commandGeneration="";}
                     busy=false;launchPending=false;instance=null;
                 }}
-                workerThread.quitSafely();if(safetyThread!=null)safetyThread.quitSafely();
+                LocalChanges.capture();workerThread.quitSafely();if(safetyThread!=null)safetyThread.quitSafely();
             }
         });
         super.onDestroy();
-    }
+    }finally{LocalChanges.capture();}}
     @Override public IBinder onBind(Intent i){return null;}
 }
