@@ -70,3 +70,7 @@ Compact explicitly consented Start, editable nonpersisted local title, default-o
 ## Min26/API36 compatibility follow-up (source-only)
 
 [API compatibility review](../../docs/API_COMPATIBILITY_FOLLOWUP.md) on #25 adds guarded SeekBar API29 sizing, fail-closed API28 packet-size and API27 descriptor identity/fsync prerequisites, versioned navigation-bar styling and scoped Back compatibility annotations. No old-platform receipt fallback, no capture/consent/permission weakening, no app ID or target migration. API26–28 local playback and API29+/36 capture/Back/edge-to-edge and exact integrated Gradle lint remain separate runtime/build gates.
+
+## Disabled product-local original audio witness
+
+The source-only [original capture witness](../../docs/LOCAL_HEBREW_ORIGINAL_CAPTURE_WITNESS.md) preserves normal native authority and Finish. Default-null provider, bounded optional Begin worker, immutable exact writer-backed durable SQLite v2 witness, no retrospective seal, no active transcription/agent. Actual Android and owner/install/pack provisioning gates remain held.

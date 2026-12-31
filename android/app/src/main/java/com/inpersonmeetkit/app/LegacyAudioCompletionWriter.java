@@ -56,7 +56,7 @@ final class LegacyAudioCompletionWriter {
         }
     }
     static final class Prepared {
-        private final String installation,meeting,manifestDigest;private final List<Closed> ordered;private final JSONObject receipt;private boolean used;
+        private final String installation,meeting,manifestDigest;private final List<Closed> ordered;private final JSONObject receipt;private boolean used;private JSONObject issued;
         private Prepared(String installation,String meeting,List<Closed> ordered,String manifestDigest,JSONObject receipt){this.installation=installation;this.meeting=meeting;this.ordered=ordered;this.manifestDigest=manifestDigest;this.receipt=receipt;}
         /** Called once within the final MeetingStore atomic write transaction.
          * Cheap identity/inventory recheck fences stale preparation; future ASR
@@ -66,9 +66,26 @@ final class LegacyAudioCompletionWriter {
             try{
                 need(guard!=null&&guard.released()&&meeting.equals(active)&&installation.equals(guard.installation())&&manifestDigest.equals(hash(j.toString())),"seal_authority");
                 validateItems(j,meeting,ordered);need(guard.current(ordered,false)&&guard.released(),"seal_source_changed");
-                return new JSONObject(receipt.toString());
+                issued=new JSONObject(receipt.toString());return issued;
             }catch(Exception denied){return null;}
         }
+    }
+    static final class ProductFinishEvidence {
+        final String installation,meeting;final List<Closed> ordered;
+        private ProductFinishEvidence(Prepared p){installation=p.installation;meeting=p.meeting;ordered=p.ordered;}
+    }
+    static ProductFinishEvidence productEvidence(Prepared p,JSONObject sealed,JSONObject exactReceipt)throws Exception{
+        if(p==null)return null;
+        synchronized(p){
+            need(p.used&&p.issued!=null&&p.issued==exactReceipt&&sealed.optJSONObject(FIELD)==exactReceipt&&p.receipt.toString().equals(exactReceipt.toString()),"product_original_writer");
+            verifyProductFinished(sealed,p.installation,p.meeting,p.ordered);p.issued=null;
+            return new ProductFinishEvidence(p);
+        }
+    }
+    static void verifyProductFinished(JSONObject j,String installation,String meeting,List<Closed> ordered)throws Exception{
+        need("finished".equals(j.get("state"))&&Boolean.TRUE.equals(j.get("consent"))&&Boolean.FALSE.equals(j.get("automatic_upload"))&&"local".equals(j.get("delivery"))&&(!j.has("recovery_required")||Boolean.FALSE.equals(j.get("recovery_required")))&&!j.has("open_segment")&&!j.has("open_photo")&&!ordered.isEmpty()&&ordered.size()<=MAX_SEGMENTS,"product_finished");
+        need(receipt(installation,meeting,ordered).toString().equals(j.getJSONObject(FIELD).toString()),"product_receipt");
+        JSONObject before=new JSONObject(j.toString());before.put("state","finishing");before.remove(FIELD);validateItems(before,meeting,ordered);
     }
     private static void validateItems(JSONObject j,String meeting,List<Closed> ordered)throws Exception{
         need(meeting.equals(j.get("meeting_id"))&&Boolean.TRUE.equals(j.get("consent"))&&"finishing".equals(j.get("state"))&&!j.has("open_segment")&&!j.has("open_photo")&&!j.has(FIELD),"seal_manifest");

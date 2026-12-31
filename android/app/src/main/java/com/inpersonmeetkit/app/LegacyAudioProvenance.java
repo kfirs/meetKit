@@ -30,6 +30,7 @@ final class LegacyAudioProvenance {
         need(CanonicalPhotoStaging.safe(f)&&Files.isRegularFile(f.toPath(),LinkOption.NOFOLLOW_LINKS),"proof_scope");
         try(FileInputStream in=new FileInputStream(f)){long n=in.getChannel().size();need(n>0&&n<=max,"proof_bound");byte[] b=new byte[(int)n];new DataInputStream(in).readFully(b);need(in.read()==-1&&in.getChannel().size()==n,"proof_changed");return b;}
     }
+    static byte[] rawForProduct(Context c,String meeting)throws Exception{return raw(c,meeting);}
     private static byte[] raw(Context c,String meeting)throws Exception{
         File root=LegacyCameraAdmission.trustedMeetingRoot(c.getFilesDir());File dir=safeChild(root,meeting);File manifest=safeChild(dir,"meeting.json");
         need(!CaptureOwnership.anyFile(new File(dir,"meeting.json.bak"))&&!new File(dir,"meeting.json.new").exists(),"proof_manifest_pending");

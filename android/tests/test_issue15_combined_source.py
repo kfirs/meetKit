@@ -14,7 +14,7 @@ class CombinedSafety(unittest.TestCase):
         worker=s.split("private void handle(",1)[1].split("private void pauseCapture(",1)[0]
         ordered(self,worker,"stopPhysical(current)","acquireVerificationWake()",
                 'end("Microphone stopped; saving meeting")',"audioCompletion.prepare(",
-                "UploadJob.scheduleMeeting(this,id)","MeetingStore.finish(this,id,audioSeal,sealGuard)",
+                "UploadJob.scheduleMeeting(this,id)","MeetingStore.finish(this,id,audioSeal,sealGuard,productAudioProof)",
                 "audioCompletion=null;meeting=null","verificationWake.release()")
         self.assertIn("microphoneMeeting.isEmpty()&&(current==null||current.released())",worker)
         self.assertIn("audioCompletion=null;audioSealInode=null;setFailure(interruptionMessage(diagnostic.first()))",s)

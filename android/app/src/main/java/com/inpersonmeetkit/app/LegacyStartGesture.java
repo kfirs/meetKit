@@ -26,6 +26,9 @@ final class LegacyStartGesture {
         dispatched=true;return true;
     }
     synchronized boolean fresh(long now){return dispatched&&alive(now);}
+    synchronized boolean spareForOptionalProof(long now,long budget,long reserve){
+        return budget>=0&&reserve>=0&&budget<=MAX_AGE_MS&&reserve<=MAX_AGE_MS-budget&&fresh(now)&&now-issued<=MAX_AGE_MS-budget-reserve;
+    }
     synchronized boolean admit(long now){if(!fresh(now))return false;admitted=true;return true;}
     synchronized void revoke(){if(!admitted)revoked=true;}
 }
