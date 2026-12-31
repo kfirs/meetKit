@@ -19,21 +19,25 @@ final class AndroidProductHebrewIdentity {
         final Context app;final ProductHebrewTrustIssuance.Pins pins;final File apk;final String stamp;
         private Installed(Context c,ProductHebrewTrustIssuance.Pins p,File f,String stamp){app=c;pins=p;apk=f;this.stamp=stamp;}
         boolean current()throws Exception{
+            if(Build.VERSION.SDK_INT<29)return false;
             return app.getPackageName().equals(pins.packageName)&&apk.getPath().equals(app.getApplicationInfo().sourceDir)&&stamp.equals(fileStamp(Os.lstat(apk.getPath())))&&signers(app).equals(Collections.singletonList(pins.signerSha));
         }
     }
     private static String fileStamp(StructStat s)throws IOException{
-        need(OsConstants.S_ISREG(s.st_mode)&&s.st_nlink==1&&s.st_size>0&&Build.VERSION.SDK_INT>=29);
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
+        need(OsConstants.S_ISREG(s.st_mode)&&s.st_nlink==1&&s.st_size>0);
         return s.st_dev+":"+s.st_ino+":"+s.st_size+":"+s.st_mtim.tv_sec+":"+s.st_mtim.tv_nsec+":"+s.st_ctim.tv_sec+":"+s.st_ctim.tv_nsec;
     }
     private static String shaBytes(byte[] data)throws Exception{return LegacyAudioCompletionWriter.hex(MessageDigest.getInstance("SHA-256").digest(data));}
     private static List<String> signers(Context c)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         PackageInfo info=c.getPackageManager().getPackageInfo(c.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
         need(info!=null&&c.getPackageName().equals(info.packageName)&&info.signingInfo!=null&&!info.signingInfo.hasMultipleSigners());
         Signature[] signatures=info.signingInfo.getApkContentsSigners();need(signatures!=null&&signatures.length==1);
         return Collections.singletonList(shaBytes(signatures[0].toByteArray()));
     }
     static Installed verify(Context context,ProductHebrewTrustIssuance.Pins pins,SealedAacPcm.Cancellation stop)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         need(context!=null&&pins!=null&&stop!=null&&Build.VERSION.SDK_INT>=29&&!stop.canceled());
         Context app=context.getApplicationContext();ApplicationInfo info=app.getApplicationInfo();need(pins.packageName.equals(app.getPackageName())&&(info.splitSourceDirs==null||info.splitSourceDirs.length==0));
         File apk=new File(info.sourceDir);need(apk.isAbsolute()&&apk.getCanonicalFile().equals(apk));
@@ -48,6 +52,7 @@ final class AndroidProductHebrewIdentity {
         pins.verify(app.getPackageName(),signers(app),hash);Installed result=new Installed(app,pins,apk,stamp);need(!stop.canceled()&&result.current());return result;
     }
     private static File ownerPath(Context context)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         File root=context.getNoBackupFilesDir();need(root.isAbsolute()&&root.getCanonicalFile().equals(root)&&root.isDirectory());
         StructStat s=Os.lstat(root.getPath());need(OsConstants.S_ISDIR(s.st_mode)&&s.st_uid==Process.myUid());
         File f=new File(root,FILE);need(f.getCanonicalFile().equals(f));return f;
@@ -58,6 +63,7 @@ final class AndroidProductHebrewIdentity {
     /** Explicit create only. A partially-created identity is held; never
      * delete/recreate an existing owner or replace an older installation. */
     static void createOwner(Installed installed,ProductHebrewTrustIssuance.LocalOwner owner)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         need(installed!=null&&owner!=null&&installed.current()&&installed.pins.matches(owner.identity(1)));
         byte[] bytes=owner.encode();need(bytes.length<=MAX_IDENTITY);File path=ownerPath(installed.app);
         FileDescriptor fd=Os.open(path.getPath(),OsConstants.O_WRONLY|OsConstants.O_CREAT|OsConstants.O_EXCL|OsConstants.O_NOFOLLOW|OsConstants.O_CLOEXEC,0600);
@@ -69,6 +75,7 @@ final class AndroidProductHebrewIdentity {
         need(Arrays.equals(bytes,readOwner(installed).encode()));
     }
     static ProductHebrewTrustIssuance.LocalOwner readOwner(Installed installed)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         need(installed!=null&&installed.current());File path=ownerPath(installed.app);StructStat before=Os.lstat(path.getPath());privateFile(before);need(before.st_size>0);
         FileDescriptor fd=Os.open(path.getPath(),OsConstants.O_RDONLY|OsConstants.O_NOFOLLOW|OsConstants.O_CLOEXEC,0);
         byte[] raw=new byte[(int)before.st_size];
@@ -85,6 +92,7 @@ final class AndroidProductHebrewIdentity {
         need(epoch>0);File f=new File(ownerPath(installed.app).getParentFile(),"hebrew-retirement-"+epoch+".hold");need(f.getCanonicalFile().equals(f));return f;
     }
     static void markRetirement(Installed installed,ProductHebrewTrustIssuance.LocalOwner owner,Identity exact)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         need(owner.identity(exact.authorityEpoch).same(exact)&&installed.current());
         File path=retirementPath(installed,exact.authorityEpoch);byte[] raw=retirementBytes(exact);
         FileDescriptor fd=Os.open(path.getPath(),OsConstants.O_WRONLY|OsConstants.O_CREAT|OsConstants.O_EXCL|OsConstants.O_NOFOLLOW|OsConstants.O_CLOEXEC,0600);

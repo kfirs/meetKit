@@ -60,6 +60,8 @@ final class AndroidLocalHebrewPilotSqliteStore implements Authority,Journal,Prod
      * DB cannot be recreated by ordinary reopen, and existing wrong schema
      * never migrates/deletes/reinitializes automatically. */
     synchronized void open(boolean explicitlyCreateNew)throws Exception{
+        // Explicit guard before any private-file initialization or native open.
+        if(Build.VERSION.SDK_INT<29)throw new IOException("local_pilot_android_store_held");
         need(db==null&&core==null);safeDirectory();
         boolean fresh=!exists(path);
         need(fresh==explicitlyCreateNew);
@@ -78,10 +80,7 @@ final class AndroidLocalHebrewPilotSqliteStore implements Authority,Journal,Prod
         // Explicit DELETE/FULL avoids Android compatibility-WAL selection;
         // existing file was first proved rollback-format. No CREATE flag,
         // fallback mode change, destructive default corruption handler.
-        SQLiteDatabase.OpenParams params=new SQLiteDatabase.OpenParams.Builder()
-            .setOpenFlags(SQLiteDatabase.OPEN_READWRITE|SQLiteDatabase.NO_LOCALIZED_COLLATORS)
-            .setJournalMode("DELETE").setSynchronousMode("FULL").setErrorHandler(ignored->{}).build();
-        db=SQLiteDatabase.openDatabase(path.toFile(),params);
+        db=openExactRollback(path.toFile());
         try{
             safeDirectory();db.setForeignKeyConstraintsEnabled(true);
             if(!"delete".equalsIgnoreCase(textPragma("PRAGMA journal_mode")))throw new IOException("local_pilot_android_store_held");
@@ -89,6 +88,26 @@ final class AndroidLocalHebrewPilotSqliteStore implements Authority,Journal,Prod
             if(fresh)candidate.initializeNew();candidate.verifyExisting();safeDirectory();
             core=candidate;
         }catch(Exception|LinkageError failure){close();throw failure;}
+    }
+    /** Only reached after the explicit API29 and rollback-header guards. */
+    @android.annotation.TargetApi(29)
+    private static SQLiteDatabase openExactRollback(File file)throws IOException{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("local_pilot_android_store_held");
+        SQLiteDatabase.OpenParams.Builder builder=new SQLiteDatabase.OpenParams.Builder()
+            .setOpenFlags(SQLiteDatabase.OPEN_READWRITE|SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+            .setErrorHandler(ignored->{});
+        if(Build.VERSION.SDK_INT>=33){
+            builder.setJournalMode(SQLiteDatabase.JOURNAL_MODE_DELETE).setSynchronousMode(SQLiteDatabase.SYNC_MODE_FULL);
+        }else setLegacyRollbackModes(builder);
+        return SQLiteDatabase.openDatabase(file,builder.build());
+    }
+    /** API28 setters accepted these exact SQLite strings before the public
+     * mode constants were added in API33. No fallback to device defaults. */
+    @android.annotation.TargetApi(29)
+    @android.annotation.SuppressLint("WrongConstant") // API29–32 exact documented string values only.
+    private static void setLegacyRollbackModes(SQLiteDatabase.OpenParams.Builder builder)throws IOException{
+        if(Build.VERSION.SDK_INT<29||Build.VERSION.SDK_INT>=33)throw new IOException("local_pilot_android_store_held");
+        builder.setJournalMode("DELETE").setSynchronousMode("FULL");
     }
     private String textPragma(String sql)throws Exception{
         try(Cursor c=db.rawQuery(sql,null)){need(c.moveToFirst()&&c.getType(0)==Cursor.FIELD_TYPE_STRING);String s=c.getString(0);need(!c.moveToNext());return s;}

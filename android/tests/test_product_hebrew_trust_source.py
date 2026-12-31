@@ -37,3 +37,22 @@ class Scope(unittest.TestCase):
         self.assertIn("ProductHebrewTrustRegistry.capture()",read("CaptureService"))
         self.assertIn("ProductHebrewTrustRegistry.setup(this)",read("MainActivity"))
         self.assertNotIn("java.net",h)
+
+    def test_api29_guards_precede_sensitive_work(self):
+        guard='if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");'
+        i=read("AndroidProductHebrewIdentity")
+        for method in ("fileStamp(StructStat s)", "signers(Context c)", "verify(Context context,", "ownerPath(Context context)", "createOwner(Installed installed,", "readOwner(Installed installed)", "markRetirement(Installed installed,"):
+            start=i.index("{",i.index(method))+1
+            self.assertTrue(i[start:].lstrip().startswith(guard),method)
+        self.assertIn("if(Build.VERSION.SDK_INT<29)return false;",i)
+        h=read("AndroidProductHebrewTrust")
+        for method in ("explicit(Context context,", "modelStamp(File file)", "public void warmCapturePack()"):
+            start=h.index("{",h.index(method))+1
+            self.assertTrue(h[start:].lstrip().startswith(guard),method)
+        self.assertIn("if(pins==null)return null;\n        "+guard,h)
+        s=read("AndroidProductHebrewSetupHost")
+        for method in ("AndroidProductHebrewSetupHost(Context c,", "Distribution(Context context,", "stamp()throws"):
+            start=s.index("{",s.index(method))+1
+            self.assertTrue(s[start:].lstrip().startswith(guard),method)
+        for source in (i,h,s):
+            self.assertNotIn('SuppressLint("NewApi")',source)
