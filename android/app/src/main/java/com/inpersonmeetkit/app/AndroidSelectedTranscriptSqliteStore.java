@@ -22,7 +22,7 @@ final class AndroidSelectedTranscriptSqliteStore implements DurableStore {
     private final StageObserver stages;
     private SQLiteDatabase db;
     AndroidSelectedTranscriptSqliteStore(Context c,String installation,Selection selected,Connection recipient,StageObserver observer)throws Exception{
-        context=c.getApplicationContext();if(!DebugJourneyAgentBinding.enabled(context)||!LegacyTranscriptSelectionSpike.id(installation)||!installation.equals(LegacyAudioSealPlatform.installation(context)))throw deny();
+        context=c.getApplicationContext();if(!LegacyTranscriptProductCoordinator.available(context)||!LegacyTranscriptSelectionSpike.id(installation)||!installation.equals(LegacyAudioSealPlatform.installation(context)))throw deny();
         this.installation=installation;boundSelection=Objects.requireNonNull(selected);boundConnection=Objects.requireNonNull(recipient);
         dir=context.getNoBackupFilesDir().getCanonicalFile().toPath();path=dir.resolve("selected-agent-insights-sqlite-v1.sqlite");stages=Objects.requireNonNull(observer);safeDirectory();
         // Never migrate, delete, or re-offer across uncertain previous file-store state.
@@ -54,7 +54,7 @@ final class AndroidSelectedTranscriptSqliteStore implements DurableStore {
     private void verifySchema()throws Exception{if(number("PRAGMA user_version")!=SelectedTranscriptSqliteSchema.VERSION||number("PRAGMA application_id")!=SelectedTranscriptSqliteSchema.APPLICATION_ID||!schema().equals(new HashSet<>(Arrays.asList(SelectedTranscriptSqliteSchema.DDL))))throw deny();}
     private JSONObject scope(Selection s,Connection c)throws Exception{return s.reference().put("installation",installation).put("owner",c.owner).put("config",c.config).put("principal",c.principal);}
     private String key(Selection s,Connection c)throws Exception{return NativeTimeline.digest(scope(s,c));}
-    private void current(Selection s,Connection c,Authority a)throws Exception{safeDirectory();if(db==null||!db.isOpen()||s!=boundSelection||c!=boundConnection||!DebugJourneyAgentBinding.enabled(context)||!installation.equals(LegacyAudioSealPlatform.installation(context)))throw deny();check(s,c,a);}
+    private void current(Selection s,Connection c,Authority a)throws Exception{safeDirectory();if(db==null||!db.isOpen()||s!=boundSelection||c!=boundConnection||!LegacyTranscriptProductCoordinator.available(context)||!installation.equals(LegacyAudioSealPlatform.installation(context)))throw deny();check(s,c,a);}
     private interface Work<T>{T run()throws Exception;}
     private <T>T transaction(Selection s,Connection c,Authority a,Work<T> work)throws Exception{
         note(Stage.SQL_TRANSACTION);current(s,c,a);durability();db.beginTransaction();try{current(s,c,a);T result=work.run();current(s,c,a);durability();note(Stage.SQL_COMMIT);db.setTransactionSuccessful();return result;}finally{db.endTransaction();}

@@ -184,8 +184,8 @@ def note_component_category(name):
 
 def note_window_evidence(raw):
     """Current focused window and app independently; fixed enums only."""
-    current=re.findall(r"(?m)^[ \t]*mCurrentFocus=([^\r\n]+)$",raw)
-    app=re.findall(r"(?m)^[ \t]*mFocusedApp=([^\r\n]+)$",raw)
+    current=re.findall(r"(?m)^[ \t]*mCurrentFocus=([^\r\n]*)$",raw)
+    app=re.findall(r"(?m)^[ \t]*mFocusedApp=([^\r\n]*)$",raw)
     top="UNKNOWN";activity="UNKNOWN"
     if len(current)==1:
         value=current[0].strip()
@@ -293,7 +293,7 @@ def wait_note_own_focus(read_window,read_ime,read_field,expected,phase,*,focused
     raise Hold("NOTE_"+phase+"_FOCUS_TIMEOUT")
 
 def focus_package(raw):
-    lines=re.findall(r"(?m)^\s*mCurrentFocus=([^\n]+)",raw)
+    lines=re.findall(r"(?m)^[ \t]*mCurrentFocus=([^\r\n]*)$",raw)
     if len(lines)!=1:return None
     m=re.fullmatch(r"Window\{[0-9a-fA-F]+ u[0-9]+ ([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+\}",lines[0].strip())
     return m[1] if m else None
@@ -305,7 +305,7 @@ PERMISSION_DIALOGS={
 }
 def permission_dialog_focus(raw,package):
     if package not in PERMISSION_PACKAGES:return False
-    lines=re.findall(r"(?m)^\s*mCurrentFocus=([^\n]+)",raw)
+    lines=re.findall(r"(?m)^[ \t]*mCurrentFocus=([^\r\n]*)$",raw)
     if len(lines)!=1:return False
     match=re.fullmatch(r"Window\{[0-9a-fA-F]+ u0 "+re.escape(package)+r"/([A-Za-z0-9_.$]+)\}",lines[0].strip())
     return bool(match and match[1] in {".permission.ui.GrantPermissionsActivity"}|{p+".permission.ui.GrantPermissionsActivity" for p in PERMISSION_PACKAGES})
@@ -360,6 +360,15 @@ def stable_permission_dialog_action(read_tree,read_window,package,permission,sle
             last=str(exc)
         if attempt<3:sleep(.3)
     raise Hold(last)
+
+def explicit_permissions(read,expect_denied=False):
+    values={}
+    for permission in (RECORD,NOTIFY):
+        raw=read(permission)
+        require(type(raw) is str and re.fullmatch(r"(?:-1|0)[\r\n]*",raw) is not None,"PERMISSION_EXPLICIT_UNKNOWN")
+        values[permission]=raw.strip()=="0"
+    if expect_denied:require(values=={RECORD:False,NOTIFY:False},"PERMISSION_PRESTART_NOT_DENIED")
+    return values
 
 def appops(raw):
     values=[line.strip() for line in raw.splitlines() if re.match(r"^\s*RECORD_AUDIO:\s*allow(?:;|$)",line)]
@@ -678,7 +687,7 @@ def media_facts(probe,frames_bytes,receipt,lower,upper):
     require(type(frames_bytes) is int and frames_bytes==samples*2 and frames_bytes<=MAX_PCM,"MEDIA_DECODE")
     return round(duration*1000)
 
-def validate_audio(src,receipt,lower,upper,folder):
+def validate_audio(src,receipt,lower,upper,folder,frames_observer=None):
     probe_path=folder/"probe.json";pcm=folder/"synthetic.pcm";unused=folder/"decoder.stdout"
     strict_media_command(["ffprobe","-v","error","-err_detect","explode","-protocol_whitelist","file,pipe",
         "-count_frames","-count_packets","-show_frames","-show_entries",
@@ -696,6 +705,7 @@ def validate_audio(src,receipt,lower,upper,folder):
         "-i",str(src),"-map","0:a:0","-f","s16le","-y",str(pcm)],MAX_PCM,unused)
     require(pcm.is_file(),"MEDIA_DECODE")
     ms=media_facts(probe,pcm.stat().st_size,receipt,lower,upper)
+    if frames_observer is not None:frames_observer(receipt,expected_samples)
     probe_path.unlink();unused.unlink();pcm.unlink();return ms
 
 def no_service(raw):
@@ -798,11 +808,12 @@ def main():
     parser.add_argument("--scope",choices=("core","full"),required=True)
     parser.add_argument("--animation-folder",type=Path)
     a=parser.parse_args();include_notes=a.scope=="full";animation=None
-    from journeytest_hooks import Hooks
-    from journeytest_after_capture import Hold as JourneyHold
-    from pinned_virtual_speech import Hold as SpeechHold
+    from normal_finish_hooks import Hooks
+    from normal_finish_oracle import Hold as D1Hold
+    from journeytest_native_adapter import AndroidUi
+    from journeytest_after_capture import Hold as UiHold
     hooks=None
-    journey_markers=("MODEL_INSTALLED","GRPC_AUTH_MIC_OFF","SYNTHETIC_INJECTION_COMPLETE","RECORDED_POSITIVE_AUDIO","NATIVE_TRANSCRIPT_READY","PROJECTION_READY","PAIR_VERIFIED","CONSENT_CANCEL_NO_REQUEST","AGENT_SCOPED_RETURN","INSIGHTS_DISPLAYED","COLD_INSIGHTS_REOPEN","ORIGINALS_UNCHANGED","FIXTURE_CLEANUP")
+    journey_markers=("D1_MODEL_INSTALLATION","D1_WRITER_PROVENANCE","D1_COLD_PROVENANCE","D1_FINAL_STOP")
     seen_journey=[]
     def mark_journey(name):
         require(len(seen_journey)<len(journey_markers) and name==journey_markers[len(seen_journey)],"JOURNEY_STAGE_ORDER")
@@ -825,7 +836,9 @@ def main():
         try:return ET.fromstring(data)
         except ET.ParseError:raise Hold("UI_DUMP_INVALID")
     def focus():return focus_package(sh("dumpsys","window",timeout=5))
-    def perm(expect_denied=False):return wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)
+    def perm(expect_denied=False):
+        return explicit_permissions(lambda permission:sh("dumpsys","package","check-permission",permission,PACKAGE,"0",timeout=5),expect_denied)
+
     def op():return appops(sh("cmd","appops","get",PACKAGE,"RECORD_AUDIO",timeout=5))
     def notice(expected):require(notification_present(sh("cmd","notification","list",timeout=5)) is expected,"NOTIFICATION_UNCONFIRMED")
     def assert_op(expected):
@@ -1136,7 +1149,7 @@ def main():
     try:
         print("PRODUCT_CAPTURE_SCOPE:"+("FULL_NOTE_AND_CORE" if include_notes else "CORE_ONLY_NOTE_NOT_EXERCISED"),flush=True)
         emit(stage,"BEGIN")
-        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-journeytest-f2-loopback","RUNNER_SCOPE")
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Linux" and os.environ.get("RUNNER_ARCH")=="X64" and os.environ.get("GITHUB_REPOSITORY")=="kfirs/meetKit" and os.environ.get("GITHUB_REF")=="refs/heads/codex/meetkit-d1-normal-finish-inert" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1","RUNNER_SCOPE")
         require(Path("/dev/kvm").exists() and stat.S_ISCHR(Path("/dev/kvm").stat().st_mode) and not Path("/dev/snd").exists() and not list(Path("/dev").glob("video*")),"HOST_MEDIA_OR_KVM")
         verify_virtual_audio_environment(os.environ)
         require(re.fullmatch(r"emulator-[0-9]+",a.serial) is not None and re.fullmatch(r"[A-Za-z0-9_-]+",a.avd) is not None,"EMULATOR_SCOPE")
@@ -1177,12 +1190,15 @@ def main():
         stage_pass()
         require(a.scope=="core" and a.animation_folder is None,"JOURNEY_CORE_SCOPE")
         def exact_host():return verify_host_process(a.emulator_pid,a.netns,a.avd,a.serial,Path(os.environ["ANDROID_HOME"]))
-        def originals_unchanged():
-            require(manifest(meeting)==stored,"JOURNEY_MANIFEST_CHANGED")
-            for item in audio:
-                data=adb("exec-out","run-as",PACKAGE,"head","-c",str(MAX_SEGMENT+1),"files/meetings/"+meeting+"/"+item["filename"],timeout=20)
-                require(len(data)==item["size_bytes"] and hashlib.sha256(data).hexdigest()==item["sha256"],"JOURNEY_ORIGINAL_AUDIO_CHANGED")
-        hooks=Hooks(repo=Path(__file__).resolve().parents[3],serial=a.serial,emulator_pid=a.emulator_pid,netns=a.netns,host_boundary=exact_host,assert_offline=assert_offline,adb=adb,sh=sh,dump=dump,focus=focus,scroll=scroll,assert_op=assert_op,notice=notice,wait_status=wait_status,history=lambda:history(),tap=tap,manifest_raw=manifest,verify_original_audio=originals_unchanged,stage=mark_journey)
+        def prestart():
+            require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False} and op() is not True
+                    and no_service(sh("dumpsys","activity","services",PACKAGE,timeout=5)),"PRESTART_NOT_DENIED")
+            notice(False)
+            return True
+        ui=AndroidUi(boundary=assert_offline,adb=adb,sh=sh,dump=dump,focus=focus,scroll=scroll,
+                     cold_reopen=lambda *_:None,original_audio=lambda:None,meeting_title=TITLE)
+        hooks=Hooks(host_boundary=exact_host,assert_offline=assert_offline,assert_op=assert_op,
+                    assert_prestart=prestart,notice=notice,adb=adb,sh=sh,ui=ui,stage=mark_journey)
         hooks.install_model()
         stage_begin("UNCONSENTED")
         require(find("Everyone agrees to recording and photos").get("checked")=="false","CONSENT_DEFAULT")
@@ -1205,7 +1221,6 @@ def main():
             require(find("Allow automatic upload for this meeting").get("checked")=="false","UPLOAD_UNCONFIRMED")
             require(perm()==expected,"PERMISSION_SEQUENCE")
             assert_offline()
-            if requested is None:hooks.start_speech()
             start_tap=tap("Start meeting")
             time.sleep(.8);pkg=focus()
             if requested is None:
@@ -1221,9 +1236,6 @@ def main():
         wait_status("Microphone recording",reveal=False);assert_op(True);notice(True);first_active=time.monotonic();assert_offline()
         meeting=selected_meeting();require(not observed_start_id or observed_start_id==meeting,"START_JOURNAL_OWNER_CHANGED")
         wait_recording_journal(lambda:read_startup_journal(meeting));assert_op(True);notice(True)
-        def positive_recorder():
-            assert_op(True);notice(True);require(selected_meeting()==meeting,"INJECTION_OWNER");require(read_startup_journal(meeting)=="RECORDING_OPEN","INJECTION_JOURNAL");return True
-        hooks.actual_first_segment(positive_recorder)
         assert_op(True);notice(True);first_view=settled_active_view("recording",meeting);animation_capture("recording",meeting);print("PRODUCT_CAPTURE_VIEWPORT:RECORDING:PASS",flush=True);stage_pass()
         if include_notes:
             stage_begin("NOTE")
@@ -1290,11 +1302,10 @@ def main():
                 data=adb("exec-out","run-as",PACKAGE,"head","-c",str(MAX_SEGMENT+1),"files/meetings/"+meeting+"/"+item["filename"],timeout=20)
                 require(len(data)==item["size_bytes"] and hashlib.sha256(data).hexdigest()==item["sha256"],"MEDIA_DIGEST")
                 src=Path(d)/"synthetic.m4a";src.write_bytes(data)
-                ms=validate_audio(src,item,*intervals[i],Path(d))
+                ms=validate_audio(src,item,*intervals[i],Path(d),frames_observer=hooks.native_audio_frames)
                 print("PRODUCT_MEDIA:VALIDATED_SEGMENT_MS:"+str(ms),flush=True)
-                if i==0:hooks.validate_first_audio(src,item["sha256"])
                 src.unlink()
-        stage_pass()
+        hooks.finished(meeting);stage_pass()
         stage_begin("HISTORY")
         def history():
             tap("Meetings");tap("Open meeting: "+TITLE)
@@ -1325,12 +1336,16 @@ def main():
         sh("am","force-stop",PACKAGE,timeout=5);wait_op(False)
         sh("am","start","-W","-n",PACKAGE+"/"+ACTIVITY,timeout=20);history()
         require(manifest(meeting)==stored,"HISTORY_JOURNAL_CHANGED");assert_offline();stage_pass()
-        hooks.finished_journey(meeting)
+        hooks.cold(meeting)
         if animation is not None:
             for name,digest in animation.finish():print("PRODUCT_CAPTURE_ANIMATION_IMAGE:"+name+":"+digest,flush=True)
         stage_begin("COMPLETE");journey_complete=True;return 0
-    except (JourneyHold,SpeechHold):
-        print("JOURNEYTEST_STAGE:HOLD",flush=True);command_diagnostics(False);emit(stage,"HOLD");return 1
+    except (D1Hold,UiHold) as exc:
+        code=str(exc)
+        print("JOURNEYTEST_STAGE:HOLD",flush=True)
+        command_diagnostics(False);emit(stage,"HOLD")
+        print("PRODUCT_CAPTURE_HOLD:"+stage+":"+(code if re.fullmatch(r"[A-Z_]{1,64}",code) else "D1_HOLD"),flush=True)
+        return 1
     except Hold as exc:
         command_diagnostics(False);emit(stage,"HOLD")
         code=str(exc);print("PRODUCT_CAPTURE_HOLD:"+stage+":"+(code if re.fullmatch(r"[A-Z_]+",code) else "CONTRACT_HOLD"),flush=True)
@@ -1360,8 +1375,7 @@ def main():
             except Exception:clean=False
             if hooks is not None:
                 try:
-                    hooks.close()
-                    if journey_complete:mark_journey("FIXTURE_CLEANUP")
+                    if journey_complete and clean:hooks.terminal();mark_journey("D1_FINAL_STOP")
                 except Exception:
                     clean=False;print("JOURNEYTEST_STAGE:CLEANUP:HOLD",flush=True)
             print("PRODUCT_CAPTURE_CLEANUP:"+("INACTIVE" if clean else "UNKNOWN"),flush=True)

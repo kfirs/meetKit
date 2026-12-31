@@ -1,7 +1,6 @@
 package com.inpersonmeetkit.app;
 
 import android.content.Context;
-import android.content.pm.ApplicationInfo;
 import java.io.*;
 import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -25,7 +24,7 @@ final class LegacyTranscriptProductCoordinator {
         boolean publicationClaimed(){LocalAudioProcessingGate.Lease l=lease;return l!=null&&l.publicationClaimed();}
     }
     static boolean available(Context context){
-        if(!LegacyAudioSealPlatform.ENABLED||(context.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0)return false;
+        if(!LegacyAudioSealPlatform.qualified(context))return false;
         try{return LegacyTranscriptWorkerSpike.Runtime.class.isAssignableFrom(Class.forName(RUNTIME_CLASS,false,context.getClassLoader()));}
         catch(Exception|LinkageError unavailable){return false;}
     }

@@ -5,16 +5,17 @@ umask 077
 # Scope fixed before any startup; separately reviewed one-shot may select full.
 capture_scope=core
 animation_proof=0
-[[ "$animation_proof" == 0 || "$animation_proof" == 1 ]] || exit 1
+[[ "$animation_proof" == 0 && "$capture_scope" == core ]] || exit 1
 cd "$(git rev-parse --show-toplevel)"
 repo="$PWD"; lane="$repo/experiments/full-journey-debug"; shared="$repo/experiments/product-ui-smoke"
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-journeytest-f2-loopback && "${GITHUB_EVENT_NAME:-}" == push ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY:-}" == kfirs/meetKit && "${GITHUB_REF:-}" == refs/heads/codex/meetkit-d1-normal-finish-inert && "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CONTEXT"; exit 1; }
 [[ "${MEETKIT_CAPTURE_APPROVED_PARENT:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$MEETKIT_CAPTURE_APPROVED_PARENT" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_REVISION"; exit 1; }
 python - "${GITHUB_EVENT_PATH:?}" "$MEETKIT_CAPTURE_APPROVED_PARENT" "$GITHUB_SHA" <<'PY' >/dev/null
 import json,sys
 e=json.load(open(sys.argv[1]));assert e.get("before")==sys.argv[2] and e.get("after")==sys.argv[3] and not e.get("forced") and not e.get("deleted")
 PY
 [[ "${MEETKIT_CAPTURE_LAB_RUN_ID:-}" =~ ^[0-9]+$ && "${MEETKIT_CAPTURE_LAB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_DIAGNOSTIC_APPROVAL";exit 1; }
+python "$lane/verify_d1_main_snapshot.py" "$repo" || { echo D1_MAIN_SNAPSHOT:HOLD;exit 1; }
 [[ -c /dev/kvm && ! -e /dev/snd ]] && ! compgen -G "/dev/video*" >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_HARDWARE"; exit 1; }
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
   sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -49,8 +50,8 @@ cleanup(){
   if ((failed));then echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_TEARDOWN";exit 1;fi
   echo "PRODUCT_VIRTUAL_CAPTURE:TEARDOWN_COMPLETE"
   if ((rc==0 && qualified==1)); then
-    echo "JOURNEYTEST:FULL_SYNTHETIC_FIXTURE_PASS"
-    printf 'MeetMeKit disposable journeytest actual synthetic virtual-speech recorder/transcript/fixture-agent return/history PASS; source %s; ephemeral test APK SHA256 %s; signer SHA256 %s; approved diagnostic run %s at %s. No physical microphone, camera, live provider, real meeting or physical device qualification. Agent responder is an isolated deterministic fixture, not independent model analysis.\n' "$GITHUB_SHA" "$digest" "$signer" "$MEETKIT_CAPTURE_LAB_RUN_ID" "$MEETKIT_CAPTURE_LAB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
+    echo "JOURNEYTEST:D1_NORMAL_FINISH_PASS"
+    printf 'MeetMeKit disposable journeytest actual stock virtual-silence native recording, normal Finish private writer witness and cold identical originals PASS; source %s; ephemeral test APK SHA256 %s; signer SHA256 %s; prior diagnostic run %s at %s. No physical audio/camera, gRPC, transcript inference, external agent, real meeting, phone or product release.\n' "$GITHUB_SHA" "$digest" "$signer" "$MEETKIT_CAPTURE_LAB_RUN_ID" "$MEETKIT_CAPTURE_LAB_SHA" >>"${GITHUB_STEP_SUMMARY:?}" || exit 1
   fi
   exit "$rc"
 }
@@ -65,26 +66,12 @@ unzip -q "$base/image.zip" -d "$ANDROID_HOME/system-images/android-35/default"
 unzip -q "$base/tools/buildtools.zip" -d "$base/bt"
 unzip -q "$base/tools/platform.zip" -d "$base/platform"
 bt="$base/bt/android-15"
-# Pinned dependency acquisition on disposable host before loopback isolation.
-[[ "$(python -c 'import sys;print(str(sys.version_info.major)+"."+str(sys.version_info.minor))')" == 3.12 ]] || { echo "JOURNEYTEST_PREFLIGHT:HOLD_PYTHON_VERSION";exit 1; }
-wheel_dir="$base/wheels";mkdir "$wheel_dir" "$base/grpc-pinned"
-grpc_wheel=grpcio-1.76.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
-typing_wheel=typing_extensions-4.15.0-py3-none-any.whl
-wheel(){
-  local url=$1 out=$2 hash=$3
-  curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 120 "$url" -o "$out" && printf '%s  %s\n' "$hash" "$out" | sha256sum -c --status
-}
-wheel "https://files.pythonhosted.org/packages/f5/86/f6ec2164f743d9609691115ae8ece098c76b894ebe4f7c94a655c6b03e98/$grpc_wheel" "$wheel_dir/$grpc_wheel" 980a846182ce88c4f2f7e2c22c56aefd515daeb36149d1c897f83cf57999e0b6 || { echo "JOURNEYTEST_PREFLIGHT:HOLD_GRPC_PIN";exit 1; }
-wheel "https://files.pythonhosted.org/packages/18/67/36e9267722cc04a6b9f15c7f3441c2363321a3ea07da7ae0c0707beb2a9c/$typing_wheel" "$wheel_dir/$typing_wheel" f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548 || { echo "JOURNEYTEST_PREFLIGHT:HOLD_GRPC_PIN";exit 1; }
-python -m pip install --disable-pip-version-check --no-cache-dir --no-index --no-deps --target "$base/grpc-pinned" "$wheel_dir/$grpc_wheel" "$wheel_dir/$typing_wheel" >/dev/null 2>&1 || { echo "JOURNEYTEST_PREFLIGHT:HOLD_GRPC_INSTALL";exit 1; }
-PYTHONPATH="$base/grpc-pinned" python -c 'import grpc;assert grpc.__version__=="1.76.0"' || { echo "JOURNEYTEST_PREFLIGHT:HOLD_GRPC_IMPORT";exit 1; }
-printf '%s  %s\n' 49c279d81bc4fe8087e82b3345a4355095f28a678248f77345123c8dff7a97dc "$ANDROID_HOME/emulator/lib/emulator_controller.proto" | sha256sum -c --status || { echo "JOURNEYTEST_PREFLIGHT:HOLD_GRPC_DESCRIPTOR";exit 1; }
-echo "JOURNEYTEST_PREFLIGHT:PINNED_GRPC_AND_DESCRIPTOR:PASS"
 set +e
 bash "$lane/build-journeytest-overlay.sh" "$repo" "$base" 2>&1 | python "$shared/bounded_log.py" "$base/build.log" 1048576
 build_status=("${PIPESTATUS[@]}")
 set -e
-[[ "${build_status[*]}" == "0 0" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_BUILD_OR_PACKAGE";exit 1; }
+python "$lane/d1_build_receipt.py" "$base/build.log" --filter || true
+[[ "${build_status[*]}" == "0 0" ]] && python "$lane/d1_build_receipt.py" "$base/build.log" --require-pass >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_BUILD_OR_PACKAGE";exit 1; }
 digest=$(sha256sum "$base/apk/journeytest-debug.apk"|cut -d' ' -f1)
 certs=$("$bt/apksigner" verify --print-certs "$base/apk/journeytest-debug.apk") || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SIGNER";exit 1; }
 signer=$(printf '%s\n' "$certs"|python "$lane/receipt_filter.py" --signer) || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_SIGNER";exit 1; }
@@ -106,12 +93,12 @@ decoder_version=$(decoder_package_version) || { decoder_marker PRODUCT_VIRTUAL_C
 mkdir -p "$base/tmp"
 # Host-only deterministic capture harness tests, separate from device journey.
 test -f "$lane/runner/test_product_capture_smoke.py" && python "$lane/runner/test_product_capture_smoke.py" >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_CAPTURE_PARSER";exit 1; }
-python "$lane/runner/test_product_active_ergonomics.py" >/dev/null 2>&1 && python "$lane/runner/test_product_capture_animation.py" >/dev/null 2>&1 && python "$lane/test_animation_receipt.py" >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_ACTIVE_LAYOUT_PARSER";exit 1; }
+python "$lane/runner/test_product_active_ergonomics.py" >/dev/null 2>&1 && python "$lane/runner/test_product_capture_animation.py" >/dev/null 2>&1 && PYTHONPATH="$lane/runner" python "$lane/test_animation_receipt.py" >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_ACTIVE_LAYOUT_PARSER";exit 1; }
 if [[ "$capture_scope" == full ]];then python "$lane/runner/test_note_snapshot.py" >/dev/null 2>&1 || { echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_NOTE_PARSER";exit 1; };fi
-for test in test_journeytest_scope.py test_journeytest_after_capture.py test_pinned_virtual_speech.py test_positive_speech_receipt.py;do
-  PYTHONPATH="$base/grpc-pinned:$lane/runner" python "$lane/runner/$test" >/dev/null 2>&1 || { echo "JOURNEYTEST_PREFLIGHT:HOLD_FIXTURE_PARSER";exit 1; }
+for test in test_normal_finish_oracle.py test_normal_finish_hooks.py test_normal_finish_network.py;do
+  PYTHONDONTWRITEBYTECODE=1 python "$lane/runner/$test" >/dev/null 2>&1 || { echo "JOURNEYTEST_PREFLIGHT:HOLD_D1_PARSER";exit 1; }
 done
-python "$lane/test_journey_receipt.py" >/dev/null 2>&1 || { echo "JOURNEYTEST_PREFLIGHT:HOLD_JOURNEY_RECEIPT";exit 1; }
+python "$lane/test_d1_main_overlay.py" >/dev/null 2>&1 && python "$lane/test_journey_receipt.py" >/dev/null 2>&1 || { echo "JOURNEYTEST_PREFLIGHT:HOLD_JOURNEY_RECEIPT";exit 1; }
 echo "JOURNEYTEST_PREFLIGHT:HOST_GUARD_TESTS:PASS"
 # New private Linux network namespace without external interfaces or veth.
 # ADB and emulator share its loopback; runner network remains separate.
@@ -137,12 +124,14 @@ echo "PRODUCT_VIRTUAL_CAPTURE:HOST_LOOPBACK_ONLY"
 # Drop sudo privileges and all runner secrets before entering child. Only local
 # tool paths and synthetic APK supplied. Never emit raw runner/ADB/UI logs.
 set +e
-timeout -k 10 1040 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-journeytest-f2-loopback bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" "$animation_proof" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
+timeout -k 10 1040 sudo ip netns exec "$ns" runuser -u "$(id -un)" -- env -i HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" PATH="$ANDROID_HOME/platform-tools:/usr/bin:/bin:/usr/local/bin" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio TMPDIR="$base/tmp" LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 GITHUB_REPOSITORY=kfirs/meetKit GITHUB_REF=refs/heads/codex/meetkit-d1-normal-finish-inert GITHUB_RUN_ATTEMPT=1 bash "$lane/run-in-namespace.sh" "$repo" "$base" "$bt/aapt" "$bt/apksigner" "$(command -v python)" "$ns" "$digest" "$signer" "$decoder_version" "$capture_scope" "$animation_proof" 2>&1 | python "$shared/bounded_log.py" "$base/child.log" 1048576
 child_status=("${PIPESTATUS[@]}")
 set -e
 # Emit only allowlisted finite capture stages/durations, never raw child data.
 python "$lane/receipt_filter.py" "$base/child.log" --filter || true
 python "$lane/journey_receipt.py" "$base/child.log" --filter || true
+# Keep only finite console/ADB family counts and owner class, never socket text/PID.
+grep -E '^HOST_(CONSOLE|ADB)_LISTENERS:V4_(0|1|2|MANY):V6_(0|1|2|MANY):OTHER_(0|1|2|MANY):OWNER_(NONE|MATCH|FOREIGN|INVALID)$' "$base/child.log" | sort -u | head -16 || true
 grep -E '^PRODUCT_CAPTURE_VIEWPORT:(RECORDING|PAUSED|RESUMED):PASS$' "$base/child.log" || true
 grep -E '^PRODUCT_(CAPTURE_NOTE_COMMAND_HOLD:(WINDOW|IME|INPUT|APPOPS|NOTIFICATION|JOURNAL|DUMP|OTHER)|CAPTURE_NOTE_SNAPSHOT_RETRY:HELPER_ROOT_NOT_READY|CAPTURE_NOTE_SNAPSHOT_HOLD:(OUTPUT|ENCODING|RECEIPT_COUNT|HELPER_UNKNOWN|HELPER_CONNECT|HELPER_ROOT_QUERY|HELPER_ROOT_NOT_READY|HELPER_ROOT_SCOPE|HELPER_TRAVERSAL|RECEIPT_STATUS|BASE64|SCHEMA|SCOPE|GEOMETRY|VALUE|WINDOW|TIMEOUT|COMMAND|READ|STDERR)|VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_(INSTALLED|REMOVED|HOLD_[A-Z_]{1,24}))$' "$base/child.log" | tail -8 || true
 grep -Fx 'PRODUCT_CAPTURE_RESUME_TOUCH:SENT' "$base/child.log" | head -1 || true
@@ -175,6 +164,6 @@ PYNET2
   else echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_MISSING_RECEIPT";exit 1;fi
 else
   # Public receipt allows only literal bounded enum stage markers.
-  grep -E '^(PRODUCT_VIRTUAL_CAPTURE_CHILD:(BOOT|GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE|RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER|INSTALL|SMOKE|SETUP_[A-Z_]{1,32}|HOLD_[A-Z_]{1,32})|HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ENV_FORMAT|ENV_PATHS|ENV_AUDIO|ENV_OVERRIDE|ENV_LIBRARY|ENV_ENGINE|ADB_OVERRIDE|HOST_NETWORK|GRPC_LISTENER_COUNT|GRPC_LISTENER_LOOPBACK|GRPC_LISTENER_OWNER|GRPC_LISTENER_READ))$' "$base/child.log" | tail -32 || true
+  grep -E '^(PRODUCT_VIRTUAL_CAPTURE_CHILD:(BOOT|GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE|RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER|INSTALL|SMOKE|SETUP_[A-Z_]{1,32}|HOLD_[A-Z_]{1,32})|HOST_BOUNDARY_HOLD:(IDENTITY|NAMESPACE|PRIVILEGE|EXECUTABLE|ARGV|MEDIA|ENVIRONMENT|ENV_FORMAT|ENV_PATHS|ENV_AUDIO|ENV_OVERRIDE|ENV_LIBRARY|ENV_ENGINE|ADB_OVERRIDE|HOST_NETWORK|CONSOLE_LISTENER_ABSENT|CONSOLE_LISTENER_DUPLICATE|CONSOLE_LISTENER_LOOPBACK|CONSOLE_LISTENER_OWNER|CONSOLE_LISTENER_READ|ADB_LISTENER_ABSENT|ADB_LISTENER_DUPLICATE|ADB_LISTENER_LOOPBACK|ADB_LISTENER_OWNER|ADB_LISTENER_READ|GRPC_QUERY_FAILED|GRPC_UNEXPECTED))$' "$base/child.log" | tail -32 || true
   echo "PRODUCT_VIRTUAL_CAPTURE:HOLD_PRODUCT_SYNTHETIC";exit 1
 fi

@@ -89,6 +89,12 @@ class ProductCaptureHostTests(unittest.TestCase):
  def test_focus_and_permission(self):
   self.assertEqual(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/com.inpersonmeetkit.app.MainActivity}"),PACKAGE)
   self.assertIsNone(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/com.inpersonmeetkit.app.MainActivity}\nmCurrentFocus=null"))
+  self.assertIsNone(focus_package("mCurrentFocus=Window{abc u0 "+PACKAGE+"/com.inpersonmeetkit.app.MainActivity}\nmCurrentFocus="))
+  from product_capture_smoke import note_own_window
+  exact="mCurrentFocus=Window{abc u0 "+PACKAGE+"/com.inpersonmeetkit.app.MainActivity}\nmFocusedApp=ActivityRecord{abc u0 "+PACKAGE+"/com.inpersonmeetkit.app.MainActivity t1}"
+  self.assertTrue(note_own_window(exact))
+  self.assertFalse(note_own_window(exact+"\nmFocusedApp="))
+
   self.assertEqual(permissions(RECORD+": granted=false\n"+NOTIFY+": granted=true"),{RECORD:False,NOTIFY:True})
   with self.assertRaises(Hold):permissions(RECORD+": granted=true")
  def test_exact_native_permission_dialog_scope(self):
@@ -166,7 +172,14 @@ class ProductCaptureHostTests(unittest.TestCase):
   self.assertEqual(execute([granted,denied],True),("PERMISSION_RECORD_UNEXPECTED_GRANTED",1,[]))
   self.assertEqual(execute(["",denied],True),({RECORD:False,NOTIFY:False},2,[.5]))
   source=Path(__file__).with_name("product_capture_smoke.py").read_text()
-  self.assertIn('wait_permission_evidence(lambda:sh("dumpsys","package",PACKAGE,timeout=4),expect_denied=expect_denied)',source)
+  self.assertIn('explicit_permissions(lambda permission:sh("dumpsys","package","check-permission",permission,PACKAGE,"0",timeout=5),expect_denied)',source)
+  from product_capture_smoke import explicit_permissions
+  self.assertEqual(explicit_permissions(lambda _: "-1\n",True),{RECORD:False,NOTIFY:False})
+  self.assertEqual(explicit_permissions(lambda p: "0" if p==RECORD else "-1"),{RECORD:True,NOTIFY:False})
+  for invalid in ("", "error", "-1\n0", " -1", "-10"):
+   with self.assertRaisesRegex(Hold,"PERMISSION_EXPLICIT_UNKNOWN"):explicit_permissions(lambda _: invalid)
+  with self.assertRaisesRegex(Hold,"PERMISSION_PRESTART_NOT_DENIED"):explicit_permissions(lambda _: "0",True)
+
   self.assertIn('require(perm(expect_denied=True)=={RECORD:False,NOTIFY:False},"FRESH_PERMISSION")',source)
  def test_documented_preparing_state_only_and_terminal_diagnostics(self):
   from product_capture_smoke import capture_ui_evidence,startup_journal_evidence,wait_preparing_ui,wait_recording_journal,wait_finished_notification

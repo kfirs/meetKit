@@ -16,10 +16,11 @@ import static com.inpersonmeetkit.app.LegacyAudioCompletionWriter.*;
  * Disabled pending actual qualification/provisioning; creates no identity,
  * source files, startup state, or runtime/transcript dependency. */
 final class LegacyAudioSealPlatform {
-    static final boolean ENABLED=true; // DISPOSABLE D1 QUALIFICATION ONLY; do not merge or release.
+    static final boolean ENABLED=true; // DISPOSABLE D1 QUALIFICATION ONLY; normal app remains disabled.
+    static boolean qualified(Context c){return ENABLED&&LocalFlowQualification.admitted(c.getPackageName(),(c.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0);}
     private static final String ID_FILE="legacy-audio-installation-v1";
     static String installation(Context c){
-        if(!ENABLED||(c.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)return null;
+        if(!qualified(c))return null;
         try{
             File base=c.getNoBackupFilesDir().getCanonicalFile();File f=new File(base,ID_FILE);
             need(base.isDirectory()&&CanonicalPhotoStaging.safe(base)&&CanonicalPhotoStaging.safe(f),"install_scope");
@@ -30,7 +31,7 @@ final class LegacyAudioSealPlatform {
         }catch(Exception unavailable){return null;}
     }
     static String provision(Context c,boolean explicit)throws Exception{
-        need(explicit&&ENABLED&&(c.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0,"install_not_qualified");
+        need(explicit&&qualified(c),"install_not_qualified");
         synchronized(MeetingStore.class){
             File base=c.getNoBackupFilesDir().getCanonicalFile(),f=new File(base,ID_FILE);
             need(base.isDirectory()&&CanonicalPhotoStaging.safe(base)&&CanonicalPhotoStaging.safe(f),"install_scope");

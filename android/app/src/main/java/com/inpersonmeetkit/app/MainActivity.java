@@ -40,11 +40,6 @@ public class MainActivity extends Activity {
     private LegacyStartGesture startGesture;private LegacyStartGesture.Tap pendingStartTap;private boolean captureForeground;
     private String finishRequestId="",finishFeedback="";private long finishRequestAt;private boolean finishAwaiting,finishTerminal,finishFeedbackHiddenForStart;
     private boolean visible,refreshing;private String activeId="",activeState="",activePhotoId="";private long lastCommand=0;
-    // Disposable journeytest overlay only: no fixture agent route in standard package.
-    private LinearLayout debugPanelHost;private TextView debugJourneyStatus;private Button debugChoose,debugConnect;
-    private LegacyTranscriptWorkerSpike.Result debugTranscript;private SelectedTranscriptProjection debugProjection;
-    private LegacyTranscriptProductCoordinator.Request debugRequest;private DebugJourneyAgentBinding.Session debugSession;
-    private AlertDialog debugSelectDialog;private long debugJourneyEpoch;
     private LegacyTranscriptProductCoordinator.Request transcriptRequest;private TextView transcriptStatus,modelStatus;private Button transcriptStart,transcriptReopen,transcriptCancel,modelInstall;
     private LinearLayout meetingList,selectedPanel,selectedRows;private TextView selectedHeading,selectedStatus,selectedRange,selectedAgentStatus,selectedTransferDetail;
     private Button selectedPrev,selectedNext,selectedRefresh,selectedExport;
@@ -130,14 +125,6 @@ public class MainActivity extends Activity {
         }
         heading("Agent review");selectedAgentStatus=compactLabel("");selectedAgentStatus.setTextColor(MUTED);selectedTransferDetail=compactLabel("");selectedTransferDetail.setTextColor(MUTED);
         Button send=button("Send to agent",()->{});identify(send,"agent_unavailable");send.setEnabled(false);
-        if(DebugJourneyAgentBinding.enabled(this)){
-            heading("Synthetic agent journey test");debugJourneyStatus=compactLabel("Select exact saved transcript segments after local transcription.");
-            debugChoose=button("Choose transcript segments for test agent",this::chooseDebugSegments);debugChoose.setEnabled(false);
-            debugConnect=button("Open synthetic agent pairing",this::connectDebugAgent);debugConnect.setEnabled(false);
-            Button disconnect=button("Close test agent session",this::retireDebugJourney);subtle(disconnect);
-            debugPanelHost=new LinearLayout(this);debugPanelHost.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(debugPanelHost,new LinearLayout.LayoutParams(-1,-2));
-        }
-
         agentsPanel=panel();layout=agentsPanel;heading("Settings");compactLabel("No verified agent connection is available here yet. Names stay on this device; no sharing is granted.").setTextColor(MUTED);layout=section();TextView agentsTitle=heading("Agents");agentsTitle.setTextSize(18);agentsTitle.setPadding(0,dp(3),0,dp(3));
         agentName=field("Add agent display name",false);agentName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ProductPreferences.MAX_NAME)});
         addAgent=button("Add named agent",this::addAgentPreference);subtle(addAgent);
@@ -299,7 +286,7 @@ public class MainActivity extends Activity {
         pageControls(previousPage,nextPage,historyPage>0,to<data.size());layout=previous;
     }
     private void closeSelectedMeeting(){
-        cancelTranscript();if(transcriptStatus!=null)transcriptStatus.setText("No verified transcript loaded.");
+        cancelTranscript();if(transcriptStart!=null)transcriptStatus.setText("No verified transcript loaded.");
         historyFocus.advance();selectedMediaFence.invalidate();stopSelectedMedia();pendingSelectedRefresh="";selectedMeeting="";selectedDetail=null;selectedPage=0;
         selectedRows.removeAllViews();selectedHeading.setText("Selected meeting");selectedStatus.setText("");selectedRange.setText("");selectedAgentStatus.setText("");selectedTransferDetail.setText("");selectedPanel.setVisibility(View.GONE);meetingList.setVisibility(View.VISIBLE);
         if(tab==1)revealHistoryTarget(recent,()->visible&&!isDestroyed()&&tab==1&&selectedMeeting.isEmpty());
@@ -308,7 +295,7 @@ public class MainActivity extends Activity {
     private void loadSelectedMeeting(String mid,boolean resetPage){
         if(!MeetingStore.validId(mid)||tab!=1||!activeId.isEmpty()||CaptureService.running||CaptureService.launchPending)return;
         historyFocus.advance();selectedMediaFence.invalidate();stopSelectedMedia();
-        cancelTranscript();if(transcriptStatus!=null)transcriptStatus.setText("No verified transcript loaded.");selectedMeeting=mid;selectedDetail=null;if(resetPage)selectedPage=0;long generation=selectedMediaFence.open(mid);selectionGeneration=generation;
+        cancelTranscript();if(transcriptStart!=null)transcriptStatus.setText("No verified transcript loaded.");selectedMeeting=mid;selectedDetail=null;if(resetPage)selectedPage=0;long generation=selectedMediaFence.open(mid);selectionGeneration=generation;
         pendingSelectedRefresh="";
         meetingList.setVisibility(View.GONE);selectedPanel.setVisibility(View.VISIBLE);selectedRows.removeAllViews();
         selectedHeading.setText("Loading selected meeting…");selectedStatus.setText("");selectedRange.setText("");selectedAgentStatus.setText("");selectedTransferDetail.setText("");pageControls(selectedPrev,selectedNext,false,false);selectedExport.setEnabled(false);
@@ -324,56 +311,7 @@ public class MainActivity extends Activity {
         return visible&&!isDestroyed()&&tab==1&&mid.equals(selectedMeeting)&&selectedMediaFence.current(mid,generation)&&activeId.isEmpty()&&!CaptureService.running&&!CaptureService.launchPending;
     }
 
-    private void retireDebugJourney(){
-        debugJourneyEpoch++;if(debugSelectDialog!=null){debugSelectDialog.dismiss();debugSelectDialog=null;}
-        if(debugRequest!=null){debugRequest.cancel();debugRequest=null;}
-        if(debugSession!=null){DebugJourneyAgentBinding.Session old=debugSession;debugSession=null;old.close();}
-        if(debugPanelHost!=null)debugPanelHost.removeAllViews();debugTranscript=null;debugProjection=null;
-        if(debugChoose!=null)debugChoose.setEnabled(false);if(debugConnect!=null)debugConnect.setEnabled(false);
-        if(debugJourneyStatus!=null)debugJourneyStatus.setText("Test agent session closed. Reopen verified local transcript to select segments.");
-    }
-    private void chooseDebugSegments(){
-        if(debugChoose==null||debugTranscript==null||debugRequest!=null||debugSession!=null||!currentSelection(selectedMeeting,selectionGeneration))return;
-        LegacyTranscriptWorkerSpike.Result result=debugTranscript;ArrayList<LegacyTranscriptWorkerSpike.Segment> rows=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();int n=0;
-        for(LegacyTranscriptWorkerSpike.Segment row:result.ordered){n++;if(!row.text.trim().isEmpty()){rows.add(row);labels.add("Saved audio segment "+n+" · "+row.frames/16000+" seconds");}}
-        if(rows.isEmpty()){debugJourneyStatus.setText("No nonempty transcript segments available");return;}
-        boolean[] choices=new boolean[rows.size()];String mid=selectedMeeting;long generation=selectionGeneration,epoch=debugJourneyEpoch;
-        debugSelectDialog=new AlertDialog.Builder(this).setTitle("Choose transcript segments (synthetic test only)").setMultiChoiceItems(labels.toArray(new String[0]),choices,(d,index,checked)->choices[index]=checked)
-            .setNegativeButton("Cancel",null).setPositiveButton("Prepare selected text",(d,w)->{
-                if(!currentSelection(mid,generation)||epoch!=debugJourneyEpoch||debugTranscript!=result)return;
-                ArrayList<String> ids=new ArrayList<>();for(int i=0;i<choices.length;i++)if(choices[i])ids.add(rows.get(i).id);
-                if(ids.isEmpty()){debugJourneyStatus.setText("Choose at least one segment. Nothing shared.");return;}
-                prepareDebugProjection(result,ids,mid,generation,epoch);
-            }).create();debugSelectDialog.setOnDismissListener(d->debugSelectDialog=null);debugSelectDialog.show();
-    }
-    private void prepareDebugProjection(LegacyTranscriptWorkerSpike.Result result,List<String> ids,String mid,long generation,long epoch){
-        LegacyTranscriptProductCoordinator.Request req=new LegacyTranscriptProductCoordinator.Request();debugRequest=req;debugProjection=null;debugChoose.setEnabled(false);debugConnect.setEnabled(false);debugJourneyStatus.setText("Verifying exact selected text…");
-        TRANSCRIPTION.execute(()->{
-            SelectedTranscriptProjection p=null;LegacyTranscriptProductCoordinator.HeldRead checked=null;
-            try{checked=LegacyTranscriptProductCoordinator.openSelectedRead(getApplicationContext(),mid,result.key,ids,req);SelectedTranscriptProjection candidate=checked.selected();if(checked.current(candidate)&&req.current()){DebugJourneyAgentBinding.stage(getApplicationContext(),candidate);p=candidate;}}catch(Exception rejected){p=null;}
-            SelectedTranscriptProjection projection=p;LegacyTranscriptProductCoordinator.HeldRead displayLease=checked;
-            handler.post(()->{try{if(debugRequest!=req)return;debugRequest=null;if(!req.current()||debugJourneyEpoch!=epoch||!currentSelection(mid,generation))return;
-                boolean ready=projection!=null&&displayLease!=null&&displayLease.publicationAllowed();debugChoose.setEnabled(true);debugProjection=ready?projection:null;debugConnect.setEnabled(ready);
-                debugJourneyStatus.setText(!ready?"Selected text unavailable. Nothing shared.":"Exact selected text ready for synthetic pairing. Nothing shared. Selection version: "+projection.version);
-            }finally{if(displayLease!=null)TRANSCRIPTION.execute(()->{try{displayLease.close();}catch(Exception ignored){}});}});
-        });
-    }
-
-    private void connectDebugAgent(){
-        if(debugProjection==null||debugRequest!=null||debugSession!=null||!currentSelection(selectedMeeting,selectionGeneration))return;
-        final SelectedTranscriptProjection p=debugProjection;final long epoch=debugJourneyEpoch,generation=selectionGeneration;final String mid=selectedMeeting;
-        LegacyTranscriptProductCoordinator.Request req=new LegacyTranscriptProductCoordinator.Request();debugRequest=req;debugChoose.setEnabled(false);debugConnect.setEnabled(false);debugJourneyStatus.setText("Verifying synthetic pairing and selected text…");
-        TRANSCRIPTION.execute(()->{DebugJourneyAgentBinding.Session candidate=null;try{candidate=DebugJourneyAgentBinding.Session.open(getApplicationContext(),p,req,TRANSCRIPTION);}catch(Exception rejected){}
-            DebugJourneyAgentBinding.Session verified=candidate;handler.post(()->{
-                if(debugRequest!=req||!req.current()||debugJourneyEpoch!=epoch||!currentSelection(mid,generation)){if(verified!=null)verified.close();return;}
-                debugRequest=null;if(verified==null){debugJourneyStatus.setText("Synthetic pairing unavailable. No sharing granted.");debugConnect.setEnabled(true);debugChoose.setEnabled(true);return;}
-                debugSession=verified;debugJourneyStatus.setText("Exact synthetic test pairing verified. Explicit consent required.");debugPanelHost.removeAllViews();
-                debugPanelHost.addView(verified.attach(this,()->debugSession==verified&&debugJourneyEpoch==epoch&&currentSelection(mid,generation)),new LinearLayout.LayoutParams(-1,-2));
-            });
-        });
-    }
     private void cancelTranscript(){
-        retireDebugJourney();
         LegacyTranscriptProductCoordinator.Request current=transcriptRequest;
         if(current!=null){current.cancel();if(transcriptStatus!=null)transcriptStatus.setText("Cancellation requested; native cleanup pending.");}
     }
@@ -391,7 +329,7 @@ public class MainActivity extends Activity {
     }
     private void requestTranscript(boolean reopen){
         if(selectedDetail==null||transcriptRequest!=null||operation.get()||playbackActive.get()||!currentSelection(selectedMeeting,selectionGeneration))return;
-        retireDebugJourney();String mid=selectedMeeting;long generation=selectionGeneration;
+        String mid=selectedMeeting;long generation=selectionGeneration;
         if(reopen){beginTranscript(mid,generation,true);return;}
         new AlertDialog.Builder(this).setTitle("Transcribe saved audio locally in Hebrew?").setMessage("Only this finished meeting's verified saved audio is processed on this device. Notes, photos and retained camera files are excluded. No agent transfer.")
           .setNegativeButton("Cancel",null).setPositiveButton("Transcribe",(d,w)->beginTranscript(mid,generation,false)).show();
@@ -420,7 +358,7 @@ public class MainActivity extends Activity {
                 display.append("Transcript version: ").append(result.key).append("\n");
                 for(LegacyTranscriptWorkerSpike.Segment row:result.ordered)
                     display.append("\nSaved audio segment · ").append(row.frames/16000).append(" seconds\n").append(row.text.isEmpty()?"No speech transcribed":row.text).append("\n");
-                transcriptStatus.setText(display.toString());if(debugChoose!=null){debugTranscript=result;debugChoose.setEnabled(true);debugJourneyStatus.setText("Verified local transcript ready. Select nonempty segments for the synthetic test agent.");}
+                transcriptStatus.setText(display.toString());
             }finally{if(displayLease!=null)TRANSCRIPTION.execute(()->{try{displayLease.close();}catch(Exception ignored){}});}});
         });
     }
@@ -784,7 +722,7 @@ public class MainActivity extends Activity {
         },"Camera unavailable. Pause to resolve any pending photo.",
            ()->photoLaunchCurrent(meeting,generation,epoch,id,durable[0]),()->{});
     }
-    private static Uri photoUri(String meeting,String photo){return Uri.parse("content://com.inpersonmeetkit.app.journeytest.photos/"+meeting+"/"+photo);}
+    private static Uri photoUri(String meeting,String photo){return Uri.parse("content://com.inpersonmeetkit.app.photos/"+meeting+"/"+photo);}
     private void resolvePendingPhoto(){
         final String meeting=activeId,id=activePhotoId;if(!MeetingStore.validId(meeting)||!MeetingStore.validId(id))return;
         if(FoundationPolicy.pauseAvailable(meeting,CaptureService.microphoneMeeting)||!"paused".equals(activeState)){toast("Pause microphone before resolving the pending photo.");return;}

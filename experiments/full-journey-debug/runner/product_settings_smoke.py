@@ -776,7 +776,7 @@ def verify_ui_external_boundary(host,inventory,sh,probe):
     require(classification in GUEST_TOPOLOGY_STATES and radio in GUEST_RADIO_STATES,"Unknown diagnostic classification")
     return classification,radio
 
-HOST_BOUNDARY_CODES=frozenset({'IDENTITY','NAMESPACE','PRIVILEGE','EXECUTABLE','ARGV','MEDIA','ENVIRONMENT','ENV_FORMAT','ENV_PATHS','ENV_AUDIO','ENV_OVERRIDE','ENV_LIBRARY','ENV_ENGINE','ADB_OVERRIDE','HOST_NETWORK','GRPC_LISTENER_COUNT','GRPC_LISTENER_LOOPBACK','GRPC_LISTENER_OWNER','GRPC_LISTENER_READ'})
+HOST_BOUNDARY_CODES=frozenset({'IDENTITY','NAMESPACE','PRIVILEGE','EXECUTABLE','ARGV','MEDIA','ENVIRONMENT','ENV_FORMAT','ENV_PATHS','ENV_AUDIO','ENV_OVERRIDE','ENV_LIBRARY','ENV_ENGINE','ADB_OVERRIDE','HOST_NETWORK','CONSOLE_LISTENER_ABSENT','CONSOLE_LISTENER_DUPLICATE','CONSOLE_LISTENER_LOOPBACK','CONSOLE_LISTENER_OWNER','CONSOLE_LISTENER_READ','ADB_LISTENER_ABSENT','ADB_LISTENER_DUPLICATE','ADB_LISTENER_LOOPBACK','ADB_LISTENER_OWNER','ADB_LISTENER_READ','GRPC_LISTENER_ABSENT','GRPC_LISTENER_DUPLICATE','GRPC_LISTENER_LOOPBACK','GRPC_LISTENER_OWNER','GRPC_LISTENER_READ','GRPC_QUERY_FAILED','GRPC_UNEXPECTED'})
 
 
 class HostBoundaryHold(Exception):
@@ -854,15 +854,10 @@ def _host_executable(executable,sdk):
     return executable in {root/'emulator',root/'qemu/linux-x86_64/qemu-system-x86_64',root/'qemu/linux-x86_64/qemu-system-x86_64-headless'}
 
 
-def verify_grpc_socket(text,pid):
-    # Single strict parser for the host gate and each pre-RPC proof.
-    from pinned_virtual_speech import verify_listener_receipt,Hold as ListenerHold
-    try:return verify_listener_receipt(text,pid)
-    except ListenerHold as exc:
-        code=str(exc)
-        if code not in {'GRPC_LISTENER_COUNT','GRPC_LISTENER_LOOPBACK','GRPC_LISTENER_OWNER','GRPC_LISTENER_READ'}:code='GRPC_LISTENER_READ'
-        raise HostBoundaryHold(code) from None
-
+def verify_control_socket(text,pid,port):
+    from normal_finish_network import verify_control_socket as verify,Hold as ListenerHold
+    try:return verify(text,pid,port)
+    except ListenerHold as exc:raise HostBoundaryHold(str(exc)) from None
 
 def verify_host_emulator(pid,netns,avd,serial,sdk,*,audio_capture=False):
     """Kernel external-egress boundary proof, not complete guest isolation.
@@ -884,7 +879,8 @@ def verify_host_emulator(pid,netns,avd,serial,sdk,*,audio_capture=False):
         require(Path(args[0]).resolve()==executable,"Engine argv0 mismatch")
         for flag,value in (('-avd',avd),('-port','5554'),('-camera-back','none'),('-camera-front','none')):
             require(args.count(flag)==1 and args.index(flag)+1<len(args) and args[args.index(flag)+1]==value,"Emulator argument mismatch")
-        require([x for x in args if x.startswith('-grpc') or x.startswith('-gnss-grpc')]==['-grpc-use-token'],"gRPC default-loopback launch scope")
+        require(not any(x=='-ports' or x.startswith(('-port=','-ports=')) for x in args),"Explicit stock port scope")
+        require(not any(x.startswith(('-grpc','-gnss-grpc')) or x=='-allow-host-audio' for x in args),"No gRPC or host audio")
         stage='MEDIA';require(args.count('-no-audio')==(0 if audio_capture else 1) and not set(args).intersection({'-qemu','-audio','-audio-in','-audio-out','-audiodev','-allow-host-audio','-webcam'}),"Media override")
         require(not Path('/dev/snd').exists() and not list(Path('/dev').glob('video*')),"Unexpected host media device")
         stage='ENVIRONMENT'
@@ -894,8 +890,12 @@ def verify_host_emulator(pid,netns,avd,serial,sdk,*,audio_capture=False):
         stage='HOST_NETWORK';output=lambda *a:subprocess.check_output(['ip',*a],text=True,timeout=5)
         links=output('-o','link','show');require(len(network_lines(links,'host links'))==1,"Host only loopback")
         verify_isolated_network(links,output('-o','-4','addr','show'),output('-o','-6','addr','show'),output('-o','-4','route','show','table','all'),output('-o','-6','route','show','table','all'))
-        stage='GRPC_LISTENER_READ'
-        verify_grpc_socket(subprocess.check_output(['ss','-H','-ltnp','sport = :8554'],text=True,timeout=5),pid)
+        for port,prefix in ((5554,'CONSOLE'),(5555,'ADB')):
+            stage=prefix+'_LISTENER_READ'
+            verify_control_socket(subprocess.check_output(['ss','-H','-ltnp',f'sport = :{port}'],text=True,stderr=subprocess.PIPE,timeout=5),pid,port)
+        from normal_finish_hooks import no_grpc,Hold as NoRpcHold
+        try:no_grpc()
+        except NoRpcHold as exc:raise HostBoundaryHold(str(exc)) from None
         return True
     except (AssertionError,OSError,UnicodeError,ValueError,subprocess.SubprocessError):raise HostBoundaryHold(stage) from None
 

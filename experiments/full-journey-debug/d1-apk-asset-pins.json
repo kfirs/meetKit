@@ -1,0 +1,58 @@
+{
+  "assets/models/encoder.int8.onnx": {
+    "sha256": "6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd",
+    "bytes": 70478964
+  },
+  "assets/models/decoder.int8.onnx": {
+    "sha256": "feb03e7c8aa761593a9284a6fa1e91259be3702de75f630062256c1a59c5a906",
+    "bytes": 1049105
+  },
+  "assets/models/joiner.int8.onnx": {
+    "sha256": "1d2c6d8e6dabc5eb52de52e95718e9bdfbffbfe7ead3808fb5ffd74e83bd9cae",
+    "bytes": 771805
+  },
+  "assets/models/tokens.txt": {
+    "sha256": "e4ebb5e72a6aeef47437a55fa2308ebbedb7c51c557de7a89bf965c23ea9af4a",
+    "bytes": 17086
+  },
+  "assets/NOTICES.txt": {
+    "bytes": 2121,
+    "sha256": "c2f2cceca7179c36d1156507de1739789d4903e93593afa5a39881a513d95a7b"
+  },
+  "assets/licenses/CC-BY-4.0.txt": {
+    "bytes": 17023,
+    "sha256": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744"
+  },
+  "assets/licenses/icefall-Apache-2.0.txt": {
+    "bytes": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "assets/licenses/kotlin-Apache-2.0.txt": {
+    "bytes": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "assets/licenses/onnxruntime-MIT.txt": {
+    "bytes": 1073,
+    "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+  },
+  "assets/licenses/onnxruntime-third-party.txt": {
+    "bytes": 325054,
+    "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2"
+  },
+  "assets/licenses/sherpa-Apache-2.0.txt": {
+    "bytes": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "assets/licenses/zipformer-model-card.md": {
+    "bytes": 5003,
+    "sha256": "22682db4469f60a4da510fc6ee552696890f8dc8ef11c8b408df6f2813a8a9fa"
+  },
+  "lib/x86_64/libonnxruntime.so": {
+    "bytes": 25581120,
+    "sha256": "087e84297cad64acb823c3d901d6e0cc934e91add7cdb20da802cd1c0bea5c3e"
+  },
+  "lib/x86_64/libsherpa-onnx-jni.so": {
+    "bytes": 7548728,
+    "sha256": "cb12a3815a347ab7b2f36a9d2fcbd5f328ee2726af841903a699e3f855368b85"
+  }
+}

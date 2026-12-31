@@ -6,6 +6,7 @@ repo=$1;base=$2;aapt=$3;apksigner=$4;python=$5;netns=$6;digest=$7;signer=$8;deco
 [[ "$animation_proof" == 0 ]] || exit 1
 animation_args=();if [[ "$animation_proof" == 1 ]];then animation_args=(--animation-folder "$base/animation-png");fi
 case "$capture_scope" in core) :;; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_SCOPE";exit 1;;esac
+[[ "${GITHUB_REF:-}" == refs/heads/codex/meetkit-d1-normal-finish-inert && "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || exit 1
 cd "$repo"
 [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_AVD_HOME:-}" && "$(id -u)" != 0 && ! -e /dev/snd ]] && ! compgen -G "/dev/video*" >/dev/null || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_CONTEXT";exit 1; }
 lane="$repo/experiments/full-journey-debug";shared="$repo/experiments/product-ui-smoke"
@@ -95,7 +96,7 @@ inventory=$(read_receipt timeout -k 2 5 adb devices) || { echo "PRODUCT_VIRTUAL_
 mkfifo "$base/emulator-log.pipe"
 "$python" "$shared/bounded_log.py" "$base/emulator.log" 1048576 <"$base/emulator-log.pipe" &
 sinkpid=$!
-env -i HOME="$HOME" PATH="$PATH" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio LANG=C.UTF-8 TMPDIR="$base/tmp" "$ANDROID_HOME/emulator/emulator" -avd MeetMeKitVirtualCapture -no-metrics -no-window -accel on -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -port 5554 -grpc-use-token >"$base/emulator-log.pipe" 2>&1 &
+env -i HOME="$HOME" PATH="$PATH" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_USER_HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" QEMU_AUDIO_DRV=none PULSE_SERVER=unix:/nonexistent-meetkit-ci-audio LANG=C.UTF-8 TMPDIR="$base/tmp" "$ANDROID_HOME/emulator/emulator" -avd MeetMeKitVirtualCapture -no-metrics -no-window -accel on -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none -port 5554 >"$base/emulator-log.pipe" 2>&1 &
 epid=$!
 boot=0
 for _ in $(seq 1 45); do
@@ -162,6 +163,8 @@ guest_boundary=${guest_diagnostics[1]}
 case "$guest_radio" in RADIO_OFF_VERIFIED|RADIO_UNAVAILABLE|RADIO_OTHER) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:$guest_radio";; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PROOF_NETWORK";exit 1;;esac
 case "$guest_boundary" in GUEST_LOOPBACK_ONLY_HOST_BOUNDARY|GUEST_VIRTUAL_ROUTES_RETAINED|GUEST_TOPOLOGY_UNAVAILABLE) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:$guest_boundary";; *) echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PROOF_NETWORK";exit 1;;esac
 pkg=com.inpersonmeetkit.app.journeytest
+prior_product=$(read_receipt adb_local shell pm list packages com.inpersonmeetkit.app) || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
+[[ -z "$prior_product" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PREEXISTING_PACKAGE";exit 1; }
 packages=$(read_receipt adb_local shell pm list packages "$pkg") || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PACKAGE_QUERY";exit 1; }
 [[ -z "$packages" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PREEXISTING_PACKAGE";exit 1; }
 # Harness alone installs the exact package from fresh state and uses visible
@@ -187,13 +190,13 @@ if [[ "$capture_scope" == full ]];then
   echo PRODUCT_VIRTUAL_CAPTURE_CHILD:NOTE_OBSERVER_INSTALLED
   echo JOURNEYTEST_PREFLIGHT:PERM_OBSERVER:PASS
 fi
-# No reverse/forward mappings or gRPC access prior to exact host boundary.
+# No reverse/forward mappings or gRPC access at any stage.
 reverse_before=$(read_receipt adb_local reverse --list) || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PREEXISTING_REVERSE";exit 1; }
 forward_before=$(read_receipt adb_local forward --list) || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PREEXISTING_FORWARD";exit 1; }
 [[ -z "$reverse_before" && -z "$forward_before" ]] || { echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:HOLD_PREEXISTING_REVERSE";exit 1; }
 echo "PRODUCT_VIRTUAL_CAPTURE_CHILD:SMOKE"
 set +e
-PYTHONPATH="$base/grpc-pinned" timeout -k 5 700 "$python" "$lane/runner/product_capture_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/journeytest-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled --scope "$capture_scope" "${animation_args[@]}" 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
+timeout -k 5 700 "$python" "$lane/runner/product_capture_smoke.py" --serial emulator-5554 --avd MeetMeKitVirtualCapture --emulator-pid "$epid" --netns "$netns" --apk "$base/apk/journeytest-debug.apk" --sha256 "$digest" --signer-sha256 "$signer" --aapt "$aapt" --apksigner "$apksigner" --virtual-silence-host-mic-disabled --scope "$capture_scope" "${animation_args[@]}" 2>&1 | "$python" "$shared/bounded_log.py" "$base/capture.log" 1048576
 capture_status=("${PIPESTATUS[@]}")
 set -e
 # Exact fixed optional diagnostic only; never raw guest data.
