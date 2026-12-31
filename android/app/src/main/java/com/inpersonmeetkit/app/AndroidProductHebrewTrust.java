@@ -2,6 +2,7 @@ package com.inpersonmeetkit.app;
 
 import android.content.Context;
 import android.os.SystemClock;
+import android.os.Build;
 import android.system.*;
 import android.os.Process;
 import java.io.*;
@@ -27,6 +28,7 @@ final class AndroidProductHebrewTrust implements ProductLocalHebrewBindings.Trus
     /** Explicit owner confirmation only; no startup factory, downloader,
      * recreation of missing DB or reuse of a retired epoch. */
     static AndroidProductHebrewTrust explicit(Context context,ProductHebrewTrustIssuance.Pins pins,ProductHebrewTrustIssuance.Tap tap,Gesture exactSetup,SealedAacPcm.Cancellation stop)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         need(pins!=null&&tap!=null&&stop!=null&&!stop.canceled()&&exactSetup!=null&&exactSetup.action==Action.ENABLE_LOCAL&&exactSetup.source==Source.LOCAL_OWNER_UI&&exactSetup.meeting==null);
         // Fresh consent is consumed at the action entry, before expensive APK
         // verification. Random IDs are memory-only until real pins pass.
@@ -50,7 +52,9 @@ final class AndroidProductHebrewTrust implements ProductLocalHebrewBindings.Trus
         need(!stop.canceled());AndroidProductHebrewTrust result=new AndroidProductHebrewTrust(installed,owner,selected,false);result.gestures.adoptSetup(exactSetup,consent);return result;
     }
     static AndroidProductHebrewTrust cold(Context context,ProductHebrewTrustIssuance.Pins pins,SealedAacPcm.Cancellation stop)throws Exception{
-        if(pins==null)return null;AndroidProductHebrewIdentity.Installed installed=AndroidProductHebrewIdentity.verify(context,pins,stop);
+        if(pins==null)return null;
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
+        AndroidProductHebrewIdentity.Installed installed=AndroidProductHebrewIdentity.verify(context,pins,stop);
         if(!AndroidProductHebrewIdentity.ownerExists(installed))return null;
         ProductHebrewTrustIssuance.LocalOwner owner=AndroidProductHebrewIdentity.readOwner(installed);
         LocalHebrewPilotSqliteCore.EpochStatus status=epoch(installed.app,owner.identity(1));AndroidProductHebrewIdentity.noUnresolvedRetirement(installed,owner,status);Identity active=ProductHebrewTrustIssuance.coldActive(owner,status);
@@ -107,6 +111,7 @@ final class AndroidProductHebrewTrust implements ProductLocalHebrewBindings.Trus
         if(!presentationCurrent(expected))return false;publication.run();return presentationCurrent(expected);
     }
     private static String modelStamp(File file)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         StructStat s=Os.lstat(file.getPath());need(OsConstants.S_ISREG(s.st_mode)&&s.st_uid==Process.myUid()&&s.st_nlink==1&&s.st_size>0);
         return s.st_dev+":"+s.st_ino+":"+s.st_size+":"+s.st_mtim.tv_sec+":"+s.st_mtim.tv_nsec+":"+s.st_ctim.tv_sec+":"+s.st_ctim.tv_nsec;
     }
@@ -131,7 +136,9 @@ final class AndroidProductHebrewTrust implements ProductLocalHebrewBindings.Trus
     }
     /** Worker-only exact cold/after-setup recheck; no model installation.
      * Keep a verified private lease for fast original capture admission. */
-    public void warmCapturePack()throws Exception{packLock.lock();try{
+    public void warmCapturePack()throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
+        packLock.lock();try{
         need(!retired&&identity.same(currentApprovedOwner())&&warm==null);
         LocalHebrewPilotSqliteCore.EpochStatus status=epoch(installed.app,owner.identity(1));AndroidProductHebrewIdentity.noUnresolvedRetirement(installed,owner,status);Identity live=ProductHebrewTrustIssuance.coldActive(owner,status);
         need(identity.same(live)&&status.state.pack!=null);

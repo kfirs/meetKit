@@ -30,6 +30,7 @@ final class AndroidProductHebrewSetupHost implements ProductHebrewSetup.Host,Aut
     private volatile Pack stagedPack;
     private boolean closed;
     AndroidProductHebrewSetupHost(Context c,Binding b,Identity i,Gesture click,boolean explicitCreateNew)throws Exception{
+        if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
         context=c.getApplicationContext();binding=b;expected=i;privateRoot=context.getNoBackupFilesDir();
         need(Build.VERSION.SDK_INT>=29&&binding!=null&&expected!=null&&approvedOwner());
         need(click!=null&&click.action==Action.ENABLE_LOCAL&&click.source==Source.LOCAL_OWNER_UI&&click.meeting==null&&binding.authenticLocalSetup(click,expected));
@@ -58,12 +59,14 @@ final class AndroidProductHebrewSetupHost implements ProductHebrewSetup.Host,Aut
         private final File apk;private final String original,approved;
         private ZipFile zip;
         Distribution(Context context,Binding binding,Identity expected,CurrentOwner owner)throws Exception{
+            if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
             this.context=context;this.binding=binding;this.expected=expected;this.owner=owner;privateRoot=context.getNoBackupFilesDir();
             ApplicationInfo app=context.getApplicationInfo();need(app.splitSourceDirs==null||app.splitSourceDirs.length==0);
             apk=new File(app.sourceDir);need(apk.isAbsolute()&&apk.getCanonicalFile().equals(apk));
             original=stamp();approved=sha(binding.approvedDistributionReceiptSha(expected));
         }
         private String stamp()throws Exception{
+            if(Build.VERSION.SDK_INT<29)throw new IOException("product_hebrew_api_unavailable");
             StructStat s=Os.lstat(apk.getPath());need(OsConstants.S_ISREG(s.st_mode)&&s.st_nlink==1&&s.st_size>0&&s.st_size<=ProductHebrewDistribution.MAX_APK_BYTES);
             return s.st_dev+":"+s.st_ino+":"+s.st_size+":"+s.st_mtim.tv_sec+":"+s.st_mtim.tv_nsec+":"+s.st_ctim.tv_sec+":"+s.st_ctim.tv_nsec;
         }
