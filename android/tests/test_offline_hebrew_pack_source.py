@@ -47,13 +47,27 @@ class Checks(unittest.TestCase):
         self.assertEqual(P.verify_aar(io.BytesIO(raw),pin(raw),pin(b"fake classes")[1],N)["libfixture.so"],1)
         with self.assertRaises(ValueError):P.verify_aar(io.BytesIO(raw+b"x"),pin(raw),pin(b"fake classes")[1],N)
     def test_duplicate_and_unsafe(self):
-        for names in (["a","a"],["../a"],["/a"],["a\\b"]):
+        for names in (["a","a"],["../a"],["/a"]):
             out=io.BytesIO()
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore",UserWarning)
                 with zipfile.ZipFile(out,"w") as z:
                     for n in names:z.writestr(n,b"")
             with zipfile.ZipFile(out) as z,self.assertRaises(ValueError):P.members(z)
+        # Write a neutral name then mutate both ZIP headers. On Windows
+        # ZipInfo writer normalizes backslashes before serializing names.
+        out=io.BytesIO()
+        with zipfile.ZipFile(out,"w") as z:z.writestr("a/b",b"")
+        raw=out.getvalue().replace(b"a/b",b"a\\b")
+        with zipfile.ZipFile(io.BytesIO(raw)) as z,self.assertRaises(ValueError):P.members(z)
+    def test_exact_notice_pin(self):
+        from unittest.mock import patch
+        original=P.NOTICE.read_bytes()
+        class ChangedNotice:
+            def read_bytes(self):return original.replace(b"\n",b"\r\n")
+        candidate=apk()
+        with patch.object(P,"NOTICE",ChangedNotice()),self.assertRaises(ValueError):
+            P.verify_package(candidate,False,A,N)
     def test_archive_nul_alias_and_file_as_parent(self):
         # Mutate both local and central raw names; ZipInfo.filename truncates NUL.
         out=io.BytesIO()

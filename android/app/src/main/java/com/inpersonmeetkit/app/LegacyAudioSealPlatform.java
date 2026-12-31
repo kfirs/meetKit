@@ -98,6 +98,29 @@ final class LegacyAudioSealPlatform {
             if(hashBytes)try(FileInputStream in=new FileInputStream(f)){need(item.identity.equals(check(f,in,item.bytes))&&item.sha.equals(hash(in,item.bytes))&&item.identity.equals(check(f,in,item.bytes)),"descriptor_changed");}}
         return inventory(c,meeting,closed);
     }
+    /** Product-local execution only: a separately qualified provider must
+     * already hold the exact current writer witness and processing lease.
+     * No package identity/permission or legacy journeytest gate is changed. */
+    static LegacyTranscriptWorkerSpike.Descriptor openProductDescriptor(Context c,ProductLocalAudioWitness packet,
+            LegacyTranscriptSelectionSpike.Selection selection,LegacyTranscriptSelectionSpike.Audio audio)throws Exception{
+        need(packet!=null&&selection!=null&&audio!=null&&selection.meeting.equals(packet.original.meeting)
+                &&selection.installation.equals(packet.original.installation)&&selection.sourceDigest.equals(packet.manifestSha)
+                &&selection.audioSeal.equals(packet.audioSealSha)&&selection.ordered.contains(audio),"product_audio_scope");
+        Closed item=null;for(Closed q:packet.ordered)if(q.id.equals(audio.id)){need(item==null,"product_audio_scope");item=q;}
+        need(item!=null&&item.sha.equals(audio.digest)&&item.bytes==audio.bytes,"product_audio_scope");
+        final Closed exact=item;final File f=target(c,packet.original.meeting,item.id);
+        need(exact.identity.equals(same(f,exact.bytes)),"descriptor_changed");
+        final FileInputStream in=new FileInputStream(f);
+        try{
+            need(exact.identity.equals(check(f,in,exact.bytes)),"descriptor_changed");
+            return new LegacyTranscriptWorkerSpike.Descriptor(){
+                boolean closed;
+                public FileInputStream stream(){return in;}
+                public void exactPathStillBound()throws Exception{need(!closed&&exact.identity.equals(check(f,in,exact.bytes)),"descriptor_changed");}
+                public void close()throws Exception{if(!closed){closed=true;in.close();}}
+            };
+        }catch(Exception|Error fail){in.close();throw fail;}
+    }
     static FinishGuard finishGuard(Context c,String meeting,BooleanSupplier stopped){return new FinishGuard(){
         public String installation(){return LegacyAudioSealPlatform.installation(c);}public boolean released(){return stopped.getAsBoolean();}
         public boolean current(List<Closed> exact,boolean hashBytes)throws Exception{return LegacyAudioSealPlatform.current(c,meeting,exact,hashBytes);}

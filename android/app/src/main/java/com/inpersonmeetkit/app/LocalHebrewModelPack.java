@@ -58,6 +58,23 @@ final class LocalHebrewModelPack {
                 require(lock!=null,"model_pack_busy");return new Guard(file,lock);
             }catch(Exception e){if(lock!=null)lock.release();file.close();throw e;}
         }
+        /** Product cold receipt path: never creates or repairs a lock.
+         * A WRITE channel is required for an exclusive OS file lock, but
+         * CREATE/TRUNCATE/APPEND are forbidden and no bytes are written. */
+        private Guard lockExistingNoCreate()throws Exception{
+            safe(root);require(Files.isDirectory(root.toPath(),LinkOption.NOFOLLOW_LINKS),"model_pack_absent");
+            File f=child(root,"pack.lock");Path path=f.toPath();
+            java.nio.file.attribute.BasicFileAttributes before=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+            require(before.isRegularFile()&&!before.isSymbolicLink()&&before.size()==0,"model_lock_unavailable");
+            FileChannel file=FileChannel.open(path,StandardOpenOption.READ,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);FileLock lock=null;
+            try{
+                try{lock=file.tryLock();}catch(OverlappingFileLockException busy){throw new IOException("model_pack_busy");}
+                require(lock!=null&&file.size()==0,"model_lock_unavailable");safe(f);
+                java.nio.file.attribute.BasicFileAttributes after=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                require(after.isRegularFile()&&!after.isSymbolicLink()&&after.size()==0&&Objects.equals(before.fileKey(),after.fileKey())&&before.creationTime().equals(after.creationTime())&&before.lastModifiedTime().equals(after.lastModifiedTime()),"model_lock_changed");
+                return new Guard(file,lock);
+            }catch(Exception|Error failure){try{if(lock!=null)lock.release();}finally{file.close();}throw failure;}
+        }
         private JSONObject status(String state)throws Exception{
             return new JSONObject().put("language","he").put("model_revision",MODEL_REVISION)
                     .put("state",state).put("test_fixture",testOnly).put("automatic_download",false)
@@ -180,6 +197,12 @@ final class LocalHebrewModelPack {
             try{File installed=child(root,"installed");verify(installed,owner,stop);return new VerifiedLease(guard,installed,owner,stop);}
             catch(Exception|Error e){guard.close();throw e;}
         }
+        /** Cold product verification only; old test/import lease unchanged. */
+        VerifiedLease leaseExisting(Owner owner,SealedAacPcm.Cancellation stop)throws Exception{
+            authorize(owner,stop);Guard guard=lockExistingNoCreate();
+            try{File installed=child(root,"installed");verify(installed,owner,stop);return new VerifiedLease(guard,installed,owner,stop);}
+            catch(Exception|Error e){guard.close();throw e;}
+        }
         final class VerifiedLease implements AutoCloseable{
             private final Guard guard;private final File installed;private final Owner owner;private final SealedAacPcm.Cancellation stop;private boolean closed;
             private VerifiedLease(Guard guard,File installed,Owner owner,SealedAacPcm.Cancellation stop){this.guard=guard;this.installed=installed;this.owner=owner;this.stop=stop;}
@@ -192,7 +215,7 @@ final class LocalHebrewModelPack {
         }
     }
     private static final class Guard implements AutoCloseable{
-        private final RandomAccessFile file;private final FileLock lock;Guard(RandomAccessFile f,FileLock l){file=f;lock=l;}
+        private final Closeable file;private final FileLock lock;Guard(Closeable f,FileLock l){file=f;lock=l;}
         @Override public void close()throws IOException{try{if(lock.isValid())lock.release();}finally{file.close();}}
     }
     private static void safe(File f)throws IOException{require(!Files.isSymbolicLink(f.toPath())&&f.getCanonicalFile().equals(f.getAbsoluteFile()),"noncanonical_model_path");}

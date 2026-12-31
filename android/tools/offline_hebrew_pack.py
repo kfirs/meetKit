@@ -164,7 +164,8 @@ def verify_package(stream, bundle=False, assets=ASSETS, native=NATIVE):
     prefix = "base/" if bundle else ""
     expected_assets = {prefix + n: p for n, p in assets.items()}
     notice = NOTICE.read_bytes()
-    expected_assets[prefix+"assets/NOTICES.txt"] = (len(notice),hashlib.sha256(notice).hexdigest())
+    need((len(notice),hashlib.sha256(notice).hexdigest()) == (1020, "4dfa4599e0505cb52f5a526f1f542adba2699b91e519ab2f9ab44886e5c784e3"))
+    expected_assets[prefix+"assets/NOTICES.txt"] = (1020, "4dfa4599e0505cb52f5a526f1f542adba2699b91e519ab2f9ab44886e5c784e3")
     expected_libs = {prefix+"lib/arm64-v8a/"+n:p for n,p in native.items()}
     count = bounded_zip_directory(stream)
     out = {}
