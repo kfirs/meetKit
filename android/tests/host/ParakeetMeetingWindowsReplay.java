@@ -28,7 +28,7 @@ public final class ParakeetMeetingWindowsReplay {
         out.println(label+"\t"+t.window+"\t"+t.index+"\t"+t.originalStart+"\t"+t.agreeingWindow+"\t"+t.agreeingIndex+"\t"+t.agreeingStart+"\t"+encode(t.value));
     }
     public static void main(String[] args)throws Exception{
-        need(args.length==3);Path pcm=Paths.get(args[0]),nativeFile=Paths.get(args[1]),output=Paths.get(args[2]);List<NativeRow> rows=new ArrayList<>();
+        need(args.length==3||args.length==4);boolean adaptive=args.length==4;Path pcm=Paths.get(args[0]),nativeFile=Paths.get(args[1]),output=Paths.get(args[2]);List<NativeRow> rows=new ArrayList<>();
         long n;String pin;int windows,strict;
         try(BufferedReader b=Files.newBufferedReader(nativeFile,StandardCharsets.US_ASCII)){
             String[] h=b.readLine().split("\t",-1);need(h.length==4);n=Long.parseLong(h[0]);pin=h[1];windows=Integer.parseInt(h[2]);strict=Integer.parseInt(h[3]);
@@ -41,7 +41,7 @@ public final class ParakeetMeetingWindowsReplay {
         }
         need(Files.size(pcm)==2*n&&windows==rows.size());
         final int[] opened={0},closed={0};Input input=new Input(pcm);
-        ParakeetMeetingWindows.Result result=ParakeetMeetingWindows.runDraft(n,pin,input,()->{
+        ParakeetOfflineWindow.Factory factory=()->{
             NativeRow row=rows.get(opened[0]++);
             return new ParakeetOfflineWindow.Engine(){
                 public ParakeetOfflineWindow.Raw decode(float[] a,int rate)throws Exception{
@@ -51,7 +51,22 @@ public final class ParakeetMeetingWindowsReplay {
                 }
                 public void close(){closed[0]++;}
             };
-        },()->{});
+        };
+        ParakeetMeetingWindows.Result result=adaptive?
+                ParakeetMeetingWindows.runAdaptiveDraft(n,pin,input,factory,()->{},new ParakeetEnergyWindowStrategy()):
+                ParakeetMeetingWindows.runDraft(n,pin,input,factory,()->{});
+        if(adaptive){
+            List<String> plan=Files.readAllLines(Paths.get(args[3]),StandardCharsets.US_ASCII);
+            need(plan.size()==result.windows.size()&&result.strategyVersion.equals(ParakeetPauseCandidate.VERSION)
+                    &&result.schema.equals(ParakeetMeetingWindows.ADAPTIVE_SCHEMA));
+            for(int i=0;i<plan.size();i++){
+                String[] x=plan.get(i).split("\t",-1);ParakeetMeetingWindows.WindowReceipt w=result.windows.get(i);
+                need(x.length>=3&&w.start==Long.parseLong(x[0])&&w.start+w.samples==Long.parseLong(x[1]));
+                need(w.cutKind.equals(x[2].equals("energy")?"preferred":x[2]));
+                need(w.readThrough==Math.min(n,w.start+ParakeetMeetingWindows.WINDOW));
+                long next=i+1==plan.size()?n:Long.parseLong(plan.get(i+1).split("\t",-1)[0]);need(w.nextStart==next);
+            }
+        }
         need(input.closed&&opened[0]==windows&&closed[0]==windows&&result.windows.size()==windows);
         Set<String> all=new HashSet<>();int raw=0,stableEvidence=0,agree=0,alternatives=0;
         for(NativeRow r:rows)raw+=r.raw.tokens.length;

@@ -1,0 +1,22 @@
+MeetMeKit optional diarization candidate (not approved for distribution or activation)
+
+Segmentation: Sherpa-ONNX public conversion of pyannote/segmentation-3.0.
+Upstream authors/CNRS; MIT License, copyright 2022 CNRS. Include exact MIT license.
+https://huggingface.co/pyannote/segmentation-3.0
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models
+Public release asset 197666131; observed archive/model hashes, publisher SHA absent.
+Converted model revision and redistribution conditions require review.
+
+Embedding: 3D-Speaker ERes2Net base, derived from ModelScope model
+iic/speech_eres2net_base_sv_zh-cn_3dspeaker_16k, Apache License 2.0.
+Attribution: Based on 3D-Speaker by ModelScope. Include exact Apache license.
+https://github.com/modelscope/3D-Speaker
+https://github.com/modelscope/3D-Speaker/issues/268
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models
+Public release asset 766772087, publisher-pinned ONNX hash.
+Exact converted checkpoint/notice provenance requires review.
+
+Sherpa-ONNX 2.0.4 shared runtime / ONNX Runtime notices remain in the existing
+separate runtime pack. No additional native executable is part of this candidate.
+Only anonymous within-recording clustering is intended; no identity enrollment,
+cross-meeting voice matching, embedding storage or automatic transfer.

@@ -7,7 +7,7 @@ APP=ROOT/"android/app/src/main/java/com/inpersonmeetkit/app"
 class ParakeetMeetingWindowsSourceTest(unittest.TestCase):
     def test_only_inert_consumer(self):
         references=[p.name for p in APP.glob("*.java") if "ParakeetMeetingWindows" in p.read_text(encoding="utf-8")]
-        self.assertEqual(["ParakeetMeetingWindows.java"],references)
+        self.assertEqual(["ParakeetEnergyWindowStrategy.java","ParakeetMeetingWindows.java"],sorted(references))
         source=(APP/"ParakeetMeetingWindows.java").read_text(encoding="utf-8")
         for prohibited in ("android.","VoiceModelRegistry","ProductLocalHebrew","MeetingStore","AgentTranscriptHandoff","HttpURLConnection","java.net","getFilesDir"):
             self.assertNotIn(prohibited,source)
