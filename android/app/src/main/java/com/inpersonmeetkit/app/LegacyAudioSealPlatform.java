@@ -17,7 +17,7 @@ import static com.inpersonmeetkit.app.LegacyAudioCompletionWriter.*;
  * source files, startup state, or runtime/transcript dependency. */
 final class LegacyAudioSealPlatform {
     static final boolean ENABLED=true; // DISPOSABLE D1 QUALIFICATION ONLY; normal app remains disabled.
-    static boolean qualified(Context c){return ENABLED&&LocalFlowQualification.admitted(c.getPackageName(),(c.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0);}
+    static boolean qualified(Context c){return android.os.Build.VERSION.SDK_INT>=28&&ENABLED&&LocalFlowQualification.admitted(c.getPackageName(),(c.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0);}
     private static final String ID_FILE="legacy-audio-installation-v1";
     static String installation(Context c){
         if(!qualified(c))return null;
@@ -55,7 +55,11 @@ final class LegacyAudioSealPlatform {
         StructStat x=Os.lstat(f.getPath());need(OsConstants.S_ISREG(x.st_mode)&&x.st_nlink==1&&x.st_size==0,"audio_scope");return inode(x);
     }
     private static String inode(StructStat s){return s.st_dev+":"+s.st_ino;}
-    private static String stamp(StructStat s){return inode(s)+":"+s.st_size+":"+s.st_mtim.tv_sec+":"+s.st_mtim.tv_nsec+":"+s.st_ctim.tv_sec+":"+s.st_ctim.tv_nsec;}
+    private static String stamp(StructStat s)throws IOException{
+        // Nanosecond identity is required by the existing proof, not optional.
+        if(android.os.Build.VERSION.SDK_INT<27)throw new IOException("descriptor_stamp_requires_api27");
+        return inode(s)+":"+s.st_size+":"+s.st_mtim.tv_sec+":"+s.st_mtim.tv_nsec+":"+s.st_ctim.tv_sec+":"+s.st_ctim.tv_nsec;
+    }
     private static String same(File f,long bytes)throws Exception{
         need(CanonicalPhotoStaging.safe(f),"descriptor_scope");StructStat p=Os.lstat(f.getPath());
         need(OsConstants.S_ISREG(p.st_mode)&&p.st_nlink==1&&p.st_size==bytes,"descriptor_scope");return stamp(p);

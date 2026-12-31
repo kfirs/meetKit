@@ -16,7 +16,11 @@ class DarkPlaybackSourceTest(unittest.TestCase):
         self.assertEqual(items['android:colorBackground'],'#0F0E15')
         self.assertEqual(items['android:alertDialogTheme'],'@style/MeetMeKitPreferenceDialogTheme')
         self.assertEqual(items['android:windowLightStatusBar'],'false')
-        self.assertEqual(items['android:windowLightNavigationBar'],'false')
+        self.assertNotIn('android:windowLightNavigationBar',items)
+        v27=ET.parse(RES.parent/'values-v27/navigation_themes.xml').getroot()
+        app=v27.find("style[@name='AppTheme']")
+        self.assertEqual(app.attrib['parent'],'@style/MeetMeKitDarkBaseTheme')
+        self.assertEqual(app.find("item[@name='android:windowLightNavigationBar']").text,'false')
         dialog=ET.parse(RES/'preference_dialog.xml').find('style')
         self.assertEqual(dialog.attrib['parent'],'@android:style/Theme.Material.Dialog.Alert')
         colors={i.attrib['name']:i.text for i in dialog.findall('item')}

@@ -29,7 +29,7 @@ final class LocalPlaybackPanel {
         TextView info=new TextView(activity);info.setText(str(verified?"playback_saved_audio":"playback_partial_audio"));root.addView(info);
         status=new TextView(activity);root.addView(status);
         time=new TextView(activity);root.addView(time);
-        progress=new SeekBar(activity);progress.setMinHeight(dp(activity,48));progress.setMinimumHeight(dp(activity,48));progress.setContentDescription(str("playback_position_label"));
+        progress=new SeekBar(activity);progress.setMinimumHeight(dp(activity,48));if(Build.VERSION.SDK_INT>=29)progress.setMinHeight(dp(activity,48));progress.setContentDescription(str("playback_position_label"));
         // Keep native SeekBar range/actions. Read current state when queried, rather than
         // announcing each player tick or replacing the control with custom accessibility actions.
         progress.setAccessibilityDelegate(new View.AccessibilityDelegate(){

@@ -330,6 +330,7 @@ public class MainActivity extends Activity {
         });
     }
     // Keep API33 classes out of the compatibility path for API26-32.
+    @android.annotation.TargetApi(33) // Only reached through syncDetailBack SDK >= 33.
     private static final class Api33DetailBack{
         static Runnable register(Activity activity,Runnable commit){
             android.window.OnBackInvokedDispatcher dispatcher=activity.getOnBackInvokedDispatcher();
@@ -338,6 +339,8 @@ public class MainActivity extends Activity {
             return ()->dispatcher.unregisterOnBackInvokedCallback(callback);
         }
     }
+    // Legacy API 26–32 fallback; API 33+ uses the guarded detail-only dispatcher.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed(){if(tab==1&&!selectedMeeting.isEmpty()){closeSelectedMeeting();return;}super.onBackPressed();}
     private void loadSelectedMeeting(String mid,boolean resetPage){
         if(!MeetingStore.validId(mid)||tab!=1||!activeId.isEmpty()||CaptureService.running||CaptureService.launchPending)return;

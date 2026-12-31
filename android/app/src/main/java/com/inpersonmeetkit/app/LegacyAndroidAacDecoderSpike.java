@@ -12,7 +12,8 @@ final class LegacyAndroidAacDecoderSpike implements Decoder {
     private static final long POLL_US=10000,MAX_IDLE_NANOS=5_000_000_000L,MAX_RUN_NANOS=300_000_000_000L;
     private static final int MAX_AAC_PACKET=1024*1024,MAX_PCM_BYTES=1024*1024;
     public Decoded decode(FileInputStream verified,long size,Selection selected,Gate gate,Pcm sink)throws Exception{
-        need(verified!=null&&size>0&&size<=MAX_BYTES&&android.os.Build.VERSION.SDK_INT>=28,"invalid_decoder_input");
+        if(android.os.Build.VERSION.SDK_INT<28)throw new java.io.IOException("decoder_requires_api28");
+        need(verified!=null&&size>0&&size<=MAX_BYTES,"invalid_decoder_input");
         need(released,"decoder_previous_release_unknown");released=false;MediaExtractor extractor=new MediaExtractor();MediaCodec codec=null;boolean started=false;
         try{
             gate.check();extractor.setDataSource(verified.getFD(),0,size);need(extractor.getTrackCount()==1,"unsupported_track_count");

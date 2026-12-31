@@ -19,6 +19,7 @@ final class AndroidSealedAacDecoder {
     }
 
     private static Receipt decodeFd(FileInputStream in,Segment segment,Cancellation cancel,Sink sink)throws Exception{
+        if(android.os.Build.VERSION.SDK_INT<28)throw new IOException("decoder_requires_api28");
         MediaExtractor extractor=new MediaExtractor();MediaCodec codec=null;boolean started=false;
         try{
             check(cancel);extractor.setDataSource(in.getFD(),0,segment.size);
