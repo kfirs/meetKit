@@ -22,29 +22,34 @@ import java.util.function.BooleanSupplier;
 @SuppressLint("ViewConstructor")
 final class SpeakerReviewPanel extends LinearLayout {
     private static final int MUTED=0xffd7cedf,INK=0xfff8f1ea;
-    private static final Executor WORK=new ThreadPoolExecutor(0,1,20,TimeUnit.SECONDS,new SynchronousQueue<>(),
-        r->{Thread t=new Thread(r,"speaker-review");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
-    private final Activity owner;private final SpeakerReviewSelection.Binding binding;
-    private final TextView intro,status,editorLabel;private final LinearLayout rows,editorEvidence;
+    private static final SpeakerReviewWorker WORK=new SpeakerReviewWorker(new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(1),
+        r->{Thread t=new Thread(r,"speaker-review");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy()));
+    private final Activity owner;private final SpeakerReviewSelection.Binding binding;private final boolean production;
+    private final TextView intro,status,editorLabel,nameUnavailable;private final LinearLayout rows,editorEvidence;
     private final Button open,previous,next,save,clear,listen,backToSpeakers;
     private final EditText name;
     private SpeakerReviewSelection selection;private BooleanSupplier visible=()->false;
-    private List<SpeakerReviewPresenter.Row> page=Collections.emptyList();private SpeakerReviewPresenter.Row chosen;
+    private List<SpeakerReviewPresenter.Row> page=Collections.emptyList();private Set<SpeakerAliasModel.Key> editable=Collections.emptySet();private SpeakerReviewPresenter.Row chosen;
     private int offset;private boolean busy,opened;
     private String lastEditorViewport;
     private final ViewTreeObserver.OnGlobalLayoutListener editorLayout=this::revealFocusedEditor;
     SpeakerReviewPanel(Activity a){this(a,null);}
-    SpeakerReviewPanel(Activity a,SpeakerReviewSelection.Binding b){
-        super(a);owner=a;binding=b;setOrientation(VERTICAL);setSaveEnabled(false);
+    /** Existing standalone test-fixture constructor; volatile aliases only unless typed ProductionBinding. */
+    SpeakerReviewPanel(Activity a,SpeakerReviewSelection.Binding b){this(a,b,b instanceof SpeakerReviewSelection.ProductionBinding);}
+    /** Future normal selected-detail caller must use this explicit production seam.
+     * No normal registration, default authority, provisioning or store opening. */
+    static SpeakerReviewPanel production(Activity a,SpeakerReviewSelection.Binding b){return new SpeakerReviewPanel(a,b,true);}
+    private SpeakerReviewPanel(Activity a,SpeakerReviewSelection.Binding b,boolean production){
+        super(a);owner=a;binding=b;this.production=production;setOrientation(VERTICAL);setSaveEnabled(false);
         label(this,str(R.string.speaker_review_heading));
-        intro=label(this,str(R.string.speaker_review_intro));
+        intro=label(this,str(production?R.string.speaker_review_production_intro:R.string.speaker_review_intro));
         status=label(this,str(R.string.speaker_review_unavailable));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         open=button(this,str(R.string.speaker_review_open),()->performOpen());
         rows=new LinearLayout(a);rows.setOrientation(VERTICAL);rows.setSaveEnabled(false);addView(rows,new LayoutParams(-1,-2));
         previous=button(this,str(R.string.speaker_review_previous),()->move(-SpeakerReviewPresenter.PAGE));
         next=button(this,str(R.string.speaker_review_next),()->move(SpeakerReviewPresenter.PAGE));
-        editorLabel=label(this,"");name=new EditText(a);name.setTextColor(INK);name.setHint(str(R.string.speaker_review_optional_name));name.setContentDescription(str(R.string.speaker_review_name_description));name.setMinHeight(dp(48));name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});name.setSingleLine(false);name.setSaveEnabled(false);name.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);name.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);addView(name,new LayoutParams(-1,-2));
+        editorLabel=label(this,"");nameUnavailable=label(this,str(R.string.speaker_review_names_unavailable));name=new EditText(a);name.setTextColor(INK);name.setHint(str(R.string.speaker_review_optional_name));name.setContentDescription(str(R.string.speaker_review_name_description));name.setMinHeight(dp(48));name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});name.setSingleLine(false);name.setSaveEnabled(false);name.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);name.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);addView(name,new LayoutParams(-1,-2));
         name.setOnFocusChangeListener((v,focused)->{
             lastEditorViewport=null;
             if(focused)name.post(this::revealFocusedEditor);
@@ -91,35 +96,32 @@ final class SpeakerReviewPanel extends LinearLayout {
     private boolean current(){return selection!=null&&!owner.isDestroyed()&&!owner.isFinishing()&&visible.getAsBoolean()&&isShown();}
     void attach(SpeakerReviewSelection.Scope scope,BooleanSupplier exactVisible){
         detach();visible=Objects.requireNonNull(exactVisible);
-        if(binding!=null&&scope!=null&&visible.getAsBoolean()&&!owner.isDestroyed()&&!owner.isFinishing()){
-            selection=new SpeakerReviewSelection(scope,binding);status.setText(str(R.string.speaker_review_ready));
+        if(binding!=null&&scope!=null&&!WORK.cleanupHeld()&&visible.getAsBoolean()&&!owner.isDestroyed()&&!owner.isFinishing()){
+            selection=production?SpeakerReviewSelection.production(scope,binding):new SpeakerReviewSelection(scope,binding);status.setText(str(R.string.speaker_review_ready));
         }
         render();
     }
     void detach(){
-        SpeakerReviewSelection old=selection;selection=null;visible=()->false;busy=false;opened=false;offset=0;page=Collections.emptyList();chosen=null;resetEditor();
-        if(old!=null){old.retire();try{WORK.execute(old::close);}catch(RejectedExecutionException ignored){/* active worker retires in finally; no transport or durable state */}}
-        status.setText(str(R.string.speaker_review_unavailable));render();
+        SpeakerReviewSelection old=selection;selection=null;visible=()->false;busy=false;opened=false;offset=0;page=Collections.emptyList();editable=Collections.emptySet();chosen=null;resetEditor();
+        if(old!=null){old.retire();WORK.retire(old,()->owner.runOnUiThread(this::showCleanupHeld));}
+        status.setText(str(WORK.cleanupHeld()?R.string.speaker_review_cleanup_held:R.string.speaker_review_unavailable));render();
     }
     private interface Work {SpeakerReviewSelection.Page run(SpeakerReviewSelection s)throws Exception;}
     private void submit(Work work,int proposedOffset){
         if(!current()||busy||!selection.available())return;
         final SpeakerReviewSelection exact=selection;busy=true;render();status.setText(str(R.string.speaker_review_checking));
-        try{
-            WORK.execute(()->{
-                SpeakerReviewSelection.Page result=null;
-                try{result=work.run(exact);}catch(Exception unavailable){exact.close();}
-                finally{if(!exact.available())exact.close();}
-                final SpeakerReviewSelection.Page out=result;
-                owner.runOnUiThread(()->{
-                    if(selection!=exact){exact.close();return;}
-                    if(!current()||!exact.available()||out==null){detach();return;}
-                    busy=false;opened=true;page=out.rows;offset=proposedOffset;chosen=null;resetEditor();
-                    status.setText(owner.getString(R.string.speaker_review_status_summary,str(page.isEmpty()?R.string.speaker_review_no_more:R.string.speaker_review_estimated_local),out.unknownWords,out.overlapWords));render();
-                });
+        final SpeakerReviewSelection.Page[] result={null};
+        if(!WORK.submit(exact,()->result[0]=work.run(exact),failed->{
+            final SpeakerReviewSelection.Page out=result[0];
+            owner.runOnUiThread(()->{
+                if(selection!=exact){if(WORK.cleanupHeld())showCleanupHeld();return;}
+                if(failed||!current()||!exact.available()||out==null){detach();return;}
+                busy=false;opened=true;page=out.rows;editable=out.editable;offset=proposedOffset;chosen=null;resetEditor();
+                status.setText(owner.getString(R.string.speaker_review_status_summary,str(page.isEmpty()?R.string.speaker_review_no_more:R.string.speaker_review_estimated_local),out.unknownWords,out.overlapWords));render();
             });
-        }catch(RejectedExecutionException unavailable){detach();}
+        }))detach();
     }
+    private void showCleanupHeld(){if(!owner.isDestroyed()&&!owner.isFinishing()){if(selection!=null)detach();status.setText(str(R.string.speaker_review_cleanup_held));}}
     private void performOpen(){if(!opened&&chosen==null)submit(s->s.open(true),0);}
     private void move(int delta){if(!current()||busy||chosen!=null)return;int to=offset+delta;if(to>=0)submit(s->s.page(to),to);}
     private void resetEditor(){lastEditorViewport=null;name.clearFocus();name.setText("");}
@@ -130,7 +132,7 @@ final class SpeakerReviewPanel extends LinearLayout {
         // The explicit choice can leave the old list scroll offset below the
         // compact subview. Reveal its field once, without giving it focus.
         name.post(()->{
-            if(selection==exact&&current()&&!busy&&chosen==row&&name.isShown()&&name.getWidth()>0&&name.getHeight()>0)scrollEditor();
+            if(selection==exact&&current()&&!busy&&chosen==row&&editable.contains(row.key)&&name.isShown()&&name.getWidth()>0&&name.getHeight()>0)scrollEditor();
         });
     }
     private void leaveEditor(){
@@ -138,7 +140,7 @@ final class SpeakerReviewPanel extends LinearLayout {
         chosen=null;resetEditor();render();
     }
     private void assign(boolean remove){
-        if(!current()||busy||chosen==null||!page.contains(chosen))return;
+        if(!current()||busy||chosen==null||!page.contains(chosen)||!editable.contains(chosen.key))return;
         final SpeakerAliasModel.Key k=chosen.key;final String text=remove?null:name.getText().toString();
         if(!remove&&text.trim().isEmpty())return;
         final int existing=offset;submit(s->s.assign(k,text,true,existing),existing);
@@ -161,7 +163,7 @@ final class SpeakerReviewPanel extends LinearLayout {
         }else label(target,str(R.string.speaker_review_no_sample));
     }
     private void render(){
-        boolean live=current(),show=live&&chosen!=null;rows.removeAllViews();editorEvidence.removeAllViews();
+        boolean live=current(),show=live&&chosen!=null,canEdit=show&&editable.contains(chosen.key);rows.removeAllViews();editorEvidence.removeAllViews();
         if(live&&!show)for(SpeakerReviewPresenter.Row r:page){
             Button b=button(rows,display(r),()->choose(r));b.setEnabled(!busy);
             sampleEvidence(rows,r);
@@ -175,8 +177,8 @@ final class SpeakerReviewPanel extends LinearLayout {
         open.setEnabled(live&&!show&&selection.available()&&!busy&&!opened);
         previous.setEnabled(live&&!show&&!busy&&offset>0);next.setEnabled(live&&!show&&!busy&&page.size()==SpeakerReviewPresenter.PAGE);
         editorLabel.setText(show?owner.getString(R.string.speaker_review_name_for,wrap(anonymous(chosen))):"");
-        editorLabel.setVisibility(show?VISIBLE:GONE);name.setVisibility(show?VISIBLE:GONE);name.setEnabled(show&&!busy);
-        save.setVisibility(show?VISIBLE:GONE);save.setEnabled(show&&!busy);clear.setVisibility(show?VISIBLE:GONE);clear.setEnabled(show&&!busy);
+        editorLabel.setVisibility(show?VISIBLE:GONE);name.setVisibility(show?VISIBLE:GONE);name.setEnabled(canEdit&&!busy);nameUnavailable.setVisibility(show&&!canEdit?VISIBLE:GONE);
+        save.setVisibility(show?VISIBLE:GONE);save.setEnabled(canEdit&&!busy);clear.setVisibility(show?VISIBLE:GONE);clear.setEnabled(canEdit&&!busy);
         editorEvidence.setVisibility(show?VISIBLE:GONE);
         if(show)sampleEvidence(editorEvidence,chosen);
         listen.setVisibility(show?VISIBLE:GONE);listen.setEnabled(false);listen.setContentDescription(str(R.string.speaker_review_listen_description));

@@ -5,8 +5,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Source-only worker boundary for a future verified selected-detail host.
  * No default host, no model or file access. A cheap UI fence additionally guards publication.
- * Never persist or forward aliases or previews. */
-final class SpeakerReviewSelection {
+ * Legacy standalone test review is volatile. Production-mode aliases can persist
+ * only through an independently verified injected local lease. No forwarding. */
+final class SpeakerReviewSelection implements SpeakerReviewWorker.Resource {
     static final class Scope {
         final String owner,installation,meeting,seal,version;final long generation,epoch;
         Scope(String o,String i,String m,long e,String s,String v,long g){
@@ -21,16 +22,39 @@ final class SpeakerReviewSelection {
         /** Reopen existing independently verified sidecar only; never infer or install. */
         SpeakerTimelineSidecar.Timeline openExisting(Scope scope)throws Exception;
     }
+    /** Normal product adapter contract, worker-only. A null lease means
+     * independently verified anonymous review only; no automatic provisioning.
+     * Never infer authority from a name, package or visible UI. */
+    interface ProductionBinding extends Binding {
+        AliasLease openVerifiedAliasLease(Scope exact,SpeakerTimelineSidecar.Timeline verified)throws Exception;
+    }
+    interface AliasLease extends AutoCloseable {
+        PrivateSpeakerAliasCore.Authority authority();
+        PrivateSpeakerAliasCore.Store store();
+        /** Release the independently owned private DB/worker lease; no UI IO. */
+        @Override void close();
+    }
+    private final boolean production;
+    private volatile PrivateSpeakerAliasCore durable;
+    private AliasLease aliasLease;
+    private boolean opened,cleanupHeld;
     private final Scope scope;private final Binding binding;private final AtomicBoolean retired=new AtomicBoolean();
     private SpeakerReviewPresenter presenter;private String identity;
     private int unknownWords,overlapWords;
     static final class Page {
         final List<SpeakerReviewPresenter.Row> rows;final int unknownWords,overlapWords;
-        Page(List<SpeakerReviewPresenter.Row> r,int u,int o){rows=r;unknownWords=u;overlapWords=o;}
+        final Set<SpeakerAliasModel.Key> editable;
+        Page(List<SpeakerReviewPresenter.Row> r,int u,int o,Set<SpeakerAliasModel.Key> names){
+            rows=r;unknownWords=u;overlapWords=o;editable=Collections.unmodifiableSet(new HashSet<>(names));
+        }
     }
-    SpeakerReviewSelection(Scope s,Binding b){scope=Objects.requireNonNull(s);binding=b;}
-    boolean available(){return binding!=null&&!retired.get();}
-    void retire(){retired.set(true);}
+    /** Existing standalone fixture/test mode only (volatile names); no normal caller. */
+    SpeakerReviewSelection(Scope s,Binding b){this(s,b,b instanceof ProductionBinding);}
+    private SpeakerReviewSelection(Scope s,Binding b,boolean production){scope=Objects.requireNonNull(s);binding=b;this.production=production;}
+    static SpeakerReviewSelection production(Scope exact,Binding verified){return new SpeakerReviewSelection(exact,verified,true);}
+
+    @Override public boolean available(){return binding!=null&&!retired.get();}
+    @Override public void retire(){retired.set(true);PrivateSpeakerAliasCore d=durable;if(d!=null)d.retire();}
     private void current()throws Exception{
         if(!available()||!binding.current(scope)||retired.get())throw new IllegalStateException("speaker_scope");
     }
@@ -41,10 +65,23 @@ final class SpeakerReviewSelection {
             throw new IllegalStateException("speaker_scope");
     }
     synchronized Page open(boolean explicit)throws Exception{
-        if(!explicit||presenter!=null)throw new IllegalStateException("speaker_action");
+        if(!explicit||opened||presenter!=null||durable!=null)throw new IllegalStateException("speaker_action");
         try{
             current();SpeakerTimelineSidecar.Timeline t=binding.openExisting(scope);current();exact(t);
-            presenter=new SpeakerReviewPresenter(t,this::current);identity=t.identity;
+            identity=t.identity;
+            if(production&&binding instanceof ProductionBinding){
+                aliasLease=((ProductionBinding)binding).openVerifiedAliasLease(scope,t);current();
+                if(aliasLease!=null){
+                    final PrivateSpeakerAliasCore.Authority verified=Objects.requireNonNull(aliasLease.authority());
+                    final PrivateSpeakerAliasCore.Store store=Objects.requireNonNull(aliasLease.store());
+                    durable=PrivateSpeakerAliasCore.open(scope,t,(selected,timeline)->{
+                        current();verified.requireCurrent(selected,timeline);current();
+                    },store,true);
+                    current();
+                }
+            }
+            if(durable==null)presenter=new SpeakerReviewPresenter(t,this::current);
+            opened=true;
             for(List<SpeakerAlignmentPolicy.Label> labels:t.estimatedLabels)for(SpeakerAlignmentPolicy.Label label:labels){
                 current();if(label.speaker<0)unknownWords++;if(label.reason==SpeakerAlignmentPolicy.Reason.OVERLAP)overlapWords++;
             }
@@ -52,16 +89,35 @@ final class SpeakerReviewSelection {
         }catch(Exception e){retire();close();throw e;}
     }
     synchronized Page page(int offset)throws Exception{
-        try{current();if(presenter==null)throw new IllegalStateException("speaker_action");
-            List<SpeakerReviewPresenter.Row> out=presenter.page(identity,offset,this::current);current();return new Page(out,unknownWords,overlapWords);
+        try{current();if(!opened)throw new IllegalStateException("speaker_action");
+            List<SpeakerReviewPresenter.Row> out=durable!=null?durable.page(offset):presenter.page(identity,offset,this::current);
+            Set<SpeakerAliasModel.Key> editable=new HashSet<>();
+            for(SpeakerReviewPresenter.Row row:out){
+                current();if(durable!=null?durable.canName(row.key):!production)editable.add(row.key);
+            }
+            current();return new Page(out,unknownWords,overlapWords,editable);
         }catch(Exception e){retire();close();throw e;}
     }
     synchronized Page assign(SpeakerAliasModel.Key key,String name,boolean explicit,int offset)throws Exception{
         try{
-            current();if(presenter==null||!explicit)throw new IllegalStateException("speaker_action");
-            presenter.name(identity,key,name,true,this::current);return page(offset);
+            current();if(!opened||!explicit)throw new IllegalStateException("speaker_action");
+            if(production){
+                if(durable==null||!durable.canName(key))throw new IllegalStateException("speaker_alias_unavailable");
+                durable.assign(key,name,true,offset);
+            }else presenter.name(identity,key,name,true,this::current);
+            return page(offset);
         }catch(Exception e){retire();close();throw e;}
     }
     /** Worker cleanup only. UI first retires atomically and clears visible text. */
-    synchronized void close(){retire();if(presenter!=null)presenter.retire();presenter=null;identity=null;unknownWords=overlapWords=0;}
+    @Override public synchronized void close(){
+        retire();if(cleanupHeld)throw new IllegalStateException("speaker_alias_cleanup_held");PrivateSpeakerAliasCore d=durable;durable=null;AliasLease owned=aliasLease;aliasLease=null;
+        try{
+            try{if(d!=null)d.close();}finally{
+                try{if(presenter!=null)presenter.retire();}finally{
+                    presenter=null;identity=null;opened=false;unknownWords=overlapWords=0;
+                    if(owned!=null)owned.close();
+                }
+            }
+        }catch(RuntimeException|LinkageError failure){cleanupHeld=true;throw failure;}
+    }
 }

@@ -1,0 +1,13 @@
+package com.inpersonmeetkit.app;
+
+/** Separate normal-package store schema. These constants describe a future
+ * explicit provisioning migration; opening a store never executes DDL. */
+final class NormalSelectedResultSchema {
+    static final int APPLICATION_ID=0x4D4B4E52,VERSION=1,MAX_ROWS=1024;
+    static final String[] DDL={
+        "CREATE TABLE normal_selected(scope_key TEXT NOT NULL PRIMARY KEY CHECK(length(scope_key)=64), scope BLOB NOT NULL CHECK(typeof(scope)='blob' AND length(scope) BETWEEN 1 AND 4096), envelope_digest TEXT NOT NULL CHECK(length(envelope_digest)=64), state TEXT NOT NULL CHECK(state IN ('reserved','accepted','cancel_pending','canceled')), request_id TEXT UNIQUE CHECK(request_id IS NULL OR length(request_id)=36), receipt BLOB CHECK(receipt IS NULL OR (typeof(receipt)='blob' AND length(receipt) BETWEEN 1 AND 4096)), result_id TEXT UNIQUE CHECK(result_id IS NULL OR length(result_id)=36), result BLOB CHECK(result IS NULL OR (typeof(result)='blob' AND length(result) BETWEEN 1 AND 65536)), CHECK(result_id IS NULL OR request_id IS NOT NULL), CHECK((state='reserved' AND request_id IS NULL AND receipt IS NULL AND result_id IS NULL AND result IS NULL) OR (state='accepted' AND request_id IS NOT NULL AND receipt IS NOT NULL AND ((result_id IS NULL AND result IS NULL) OR (result_id IS NOT NULL AND result IS NOT NULL))) OR (state IN ('cancel_pending','canceled') AND receipt IS NULL AND result IS NULL)))",
+        "CREATE TRIGGER normal_selected_no_delete BEFORE DELETE ON normal_selected BEGIN SELECT RAISE(ABORT,'immutable'); END",
+        "CREATE TRIGGER normal_selected_transition BEFORE UPDATE ON normal_selected WHEN NEW.scope_key IS NOT OLD.scope_key OR NEW.scope IS NOT OLD.scope OR NEW.envelope_digest IS NOT OLD.envelope_digest OR NOT ((OLD.state='reserved' AND NEW.state='accepted' AND NEW.request_id IS NOT NULL AND NEW.receipt IS NOT NULL AND NEW.result_id IS NULL AND NEW.result IS NULL) OR (OLD.state='accepted' AND NEW.state='accepted' AND NEW.request_id IS OLD.request_id AND NEW.receipt IS OLD.receipt AND OLD.result_id IS NULL AND NEW.result_id IS NOT NULL AND NEW.result IS NOT NULL) OR (OLD.state IN ('reserved','accepted') AND NEW.state='cancel_pending' AND NEW.request_id IS OLD.request_id AND NEW.result_id IS OLD.result_id AND NEW.receipt IS NULL AND NEW.result IS NULL) OR (OLD.state='cancel_pending' AND NEW.state='canceled' AND NEW.request_id IS OLD.request_id AND NEW.result_id IS OLD.result_id AND NEW.receipt IS NULL AND NEW.result IS NULL)) BEGIN SELECT RAISE(ABORT,'immutable'); END"
+    };
+    private NormalSelectedResultSchema(){}
+}

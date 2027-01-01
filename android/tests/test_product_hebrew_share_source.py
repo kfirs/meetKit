@@ -19,7 +19,7 @@ class ProductShareSource(unittest.TestCase):
         self.assertIn("static ProductHebrewDetailSession.Binding detail(){\n        if(qualifiedBuildPins()==null)return null;",registry)
         self.assertNotIn("new ProductHebrewTrustIssuance.Pins",registry)
         self.assertIn("productLocalProofProvider(){return ProductHebrewTrustRegistry.capture();}",read("CaptureService"))
-        self.assertIn("new ProductHebrewDetailPanel(this,trustedProductHebrewDetailBinding())",read("MainActivity"))
+        self.assertIn("new ProductHebrewDetailPanel(this,trustedProductHebrewDetailBinding(),normalAgentBinding)",read("MainActivity"))
         self.assertIn("trustedSelectedAgentFactory(){return null;}",read("MainActivity"))
         self.assertIn("this(owner,binding,null)",read("ProductHebrewDetailPanel"))
     def test_exact_product_only_scope_and_selected_owner(self):
@@ -28,9 +28,9 @@ class ProductShareSource(unittest.TestCase):
         self.assertIn("state.identity.owner.equals(recipient.owner)",read("ProductHebrewShareSource"))
         self.assertIn("same(c,permit.slot().connection)&&source.recipientCurrent(c)",read("SelectedAgentDetailSession"))
     def test_explicit_section_and_same_consent_panel(self):
-        p=read("ProductHebrewDetailPanel");self.assertIn("session.chooseShare(page)",p)
+        p=read("ProductHebrewDetailPanel");self.assertIn("session.beginShare(page,agentBinding)",p)
         self.assertIn("display.wholeShareHeld?R.string.he_detail_share_full_held",p)
-        self.assertIn("shareLauncher!=null",p)
+        self.assertIn("session.agentAvailable(agentBinding)",p)
         i=read("AgentInsightPanel");self.assertIn("forSelectedSession",i)
         self.assertIn('setPositiveButton("Share transcript"',i);self.assertIn("AgentTranscriptHandoff.Consent.explicit",i)
     def test_no_new_network_or_agent_scope(self):

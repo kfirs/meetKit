@@ -15,13 +15,15 @@ final class PairingSettingsPanel extends LinearLayout {
     private final PairingPanelSession session;private final Runnable onPresentationChanged;private AlertDialog dialog;
     PairingSettingsPanel(Activity owner,PairingPanelSession.Binding binding,Executor worker){this(owner,binding,worker,()->{});}
     PairingSettingsPanel(Activity owner,PairingPanelSession.Binding binding,Executor worker,Runnable onPresentationChanged){
+        this(owner,binding,worker,onPresentationChanged,true);}
+    PairingSettingsPanel(Activity owner,PairingPanelSession.Binding binding,Executor worker,Runnable onPresentationChanged,boolean selectedReviewEnabled){
         super(owner);this.owner=owner;this.onPresentationChanged=java.util.Objects.requireNonNull(onPresentationChanged);setOrientation(VERTICAL);setPadding(dp(4),dp(4),dp(4),dp(8));
         recipient=label("");status=label(PairingPanelSession.UNAVAILABLE);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         act(PairingSettingsController.Action.BEGIN,"Create connection");act(PairingSettingsController.Action.CHECK,"Check connection");
         act(PairingSettingsController.Action.RETRY_BEGIN,"Retry connection request");act(PairingSettingsController.Action.CONFIRM,"Confirm selected agent");
         act(PairingSettingsController.Action.DISCONNECT,"Cancel or disconnect");
         reviewStatus=label("");send=button("Review selected transcript for sharing");pull=button("Check selected review result");result=label("");
-        session=new PairingPanelSession(binding,worker,owner::runOnUiThread,this::render);
+        session=new PairingPanelSession(binding,worker,owner::runOnUiThread,this::render,selectedReviewEnabled);
         send.setOnClickListener(v->showConsent());pull.setOnClickListener(v->session.pull());
         for(java.util.Map.Entry<PairingSettingsController.Action,Button> row:actions.entrySet())row.getValue().setOnClickListener(v->session.act(row.getKey()));
         hideActions();

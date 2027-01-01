@@ -52,6 +52,17 @@ public class MainActivity extends Activity {
     /** No production host, default credential, provider or route. A separately
      * qualified same-package host may override this dependency in a future build. */
     SelectedAgentDetailSession.Factory trustedSelectedAgentFactory(){return null;}
+    /** No production binding: a separately qualified build may inject exact verified
+     * Settings metadata only. Never derive this from the preference name/token. */
+    PairingPanelSession.Binding trustedPairingSettingsBinding(){return null;}
+    /** Single separately qualified host for Settings and the selected review.
+     * Metadata-only Settings visibility is distinct from durable pairing.
+     * No normal provider, credential, endpoint or default account. */
+    interface NormalAgentBinding extends PairingPanelSession.Binding,MeetingAgentSelectedSession.Binding {
+        @Override boolean retireSelectedReviews();
+    }
+    NormalAgentBinding trustedNormalAgentBinding(){return null;}
+    private NormalAgentBinding normalAgentBinding;
 
     private String pendingMeeting,pendingPhoto,exportMeeting;private int pendingPhotoRequest;
     private QuickNoteDraft quickNote=new QuickNoteDraft();private boolean updatingNoteView;private long cameraForegroundEpoch;
@@ -76,7 +87,7 @@ public class MainActivity extends Activity {
     private static final AtomicInteger playbackGeneration=new AtomicInteger();private static MediaPlayer player; // playback worker only
     private LocalPlaybackSession localPlayback; // main thread only
 
-    @Override public void onCreate(Bundle b){super.onCreate(b);quickNote=QuickNoteDraft.restore(getLastNonConfigurationInstance());agentDetailFactory=trustedSelectedAgentFactory();
+    @Override public void onCreate(Bundle b){super.onCreate(b);quickNote=QuickNoteDraft.restore(getLastNonConfigurationInstance());agentDetailFactory=trustedSelectedAgentFactory();normalAgentBinding=trustedNormalAgentBinding();
         if(b!=null){pendingMeeting=b.getString("pendingMeeting");pendingPhoto=b.getString("pendingPhoto");pendingPhotoRequest=b.getInt("pendingPhotoRequest",0);exportMeeting=b.getString("exportMeeting");finishRequestId=b.getString("finishRequestId","");finishRequestAt=b.getLong("finishRequestAt");finishFeedback=b.getString("finishFeedback","");finishAwaiting=b.getBoolean("finishAwaiting");finishTerminal=b.getBoolean("finishTerminal");finishFeedbackHiddenForStart=b.getBoolean("finishFeedbackHiddenForStart");}
         scroll=new ScrollView(this);scroll.setFillViewport(true);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(2),dp(16),dp(16));root.setBackgroundColor(BG);root.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);scroll.addView(root);
@@ -152,16 +163,16 @@ public class MainActivity extends Activity {
             transcriptReopen=button("Reopen verified Hebrew transcript",()->requestTranscript(true));subtle(transcriptReopen);
             transcriptCancel=button("Cancel local transcription",this::cancelTranscript);subtle(transcriptCancel);transcriptCancel.setEnabled(false);
         }else{
-            productHebrewDetail=new ProductHebrewDetailPanel(this,trustedProductHebrewDetailBinding());
+            productHebrewDetail=new ProductHebrewDetailPanel(this,trustedProductHebrewDetailBinding(),normalAgentBinding);
             selectedPanel.addView(productHebrewDetail,new LinearLayout.LayoutParams(-1,-2));
         }
         heading("Agent review");selectedAgentStatus=compactLabel("");selectedAgentStatus.setTextColor(MUTED);selectedTransferDetail=compactLabel("");selectedTransferDetail.setTextColor(MUTED);
         Button send=button("Send to agent",()->{});identify(send,"agent_unavailable");send.setEnabled(false);
-        selectedAgentSend=send;
+        selectedAgentSend=send;if(productHebrewDetail!=null)send.setVisibility(View.GONE);
         chooseReviewSegment=button("Choose saved transcript segment for agent review",this::chooseAgentSegment);chooseReviewSegment.setVisibility(View.GONE);chooseReviewSegment.setEnabled(false);
         agentDetailContainer=new LinearLayout(this);agentDetailContainer.setOrientation(LinearLayout.VERTICAL);selectedPanel.addView(agentDetailContainer,new LinearLayout.LayoutParams(-1,-2));
 
-        agentsPanel=panel();layout=agentsPanel;heading("Settings"); connectionPanel=new PairingSettingsPanel(this,null,RECONCILE);agentsPanel.addView(connectionPanel,new LinearLayout.LayoutParams(-1,-2));hebrewSetupPanel=new ProductHebrewSetupPanel(this,ProductHebrewTrustRegistry.setup(this));agentsPanel.addView(hebrewSetupPanel,new LinearLayout.LayoutParams(-1,-2));layout=section();TextView agentsTitle=heading("Agents");agentsTitle.setTextSize(18);agentsTitle.setPadding(0,dp(3),0,dp(3));
+        agentsPanel=panel();layout=agentsPanel;heading("Settings"); connectionPanel=new PairingSettingsPanel(this,normalAgentBinding!=null?normalAgentBinding:trustedPairingSettingsBinding(),RECONCILE,()->{},false);agentsPanel.addView(connectionPanel,new LinearLayout.LayoutParams(-1,-2));hebrewSetupPanel=new ProductHebrewSetupPanel(this,ProductHebrewTrustRegistry.setup(this));agentsPanel.addView(hebrewSetupPanel,new LinearLayout.LayoutParams(-1,-2));layout=section();TextView agentsTitle=heading("Agents");agentsTitle.setTextSize(18);agentsTitle.setPadding(0,dp(3),0,dp(3));
         agentName=field("Add agent display name",false);agentName.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ProductPreferences.MAX_NAME)});
         addAgent=button("Add named agent",this::addAgentPreference);subtle(addAgent);
         compactLabel("Preferred agent");agentChoice=preferenceChoiceButton(()->openPreferenceChoice(true));
@@ -544,8 +555,8 @@ public class MainActivity extends Activity {
         SelectedAgentDetailSession old=agentSession;agentSession=null;AgentInsightPanel panel=agentPanel;agentPanel=null;
         try{if(panel!=null){try{panel.retire();}finally{agentDetailContainer.removeView(panel);}}}
         finally{if(old!=null)disposeAgentSession(old);}
-        if(selectedAgentSend!=null){selectedAgentSend.setEnabled(false);selectedAgentSend.setVisibility(View.VISIBLE);}
-        if(selectedAgentStatus!=null&&selectedDetail!=null)selectedAgentStatus.setText("Agent review unavailable");
+        if(selectedAgentSend!=null){selectedAgentSend.setEnabled(false);selectedAgentSend.setVisibility(productHebrewDetail==null?View.VISIBLE:View.GONE);}
+        if(selectedAgentStatus!=null&&selectedDetail!=null)selectedAgentStatus.setText(productHebrewDetail!=null&&normalAgentBinding!=null?"Select a verified transcript section above; sharing requires current agent approval.":"Agent review unavailable");
     }
 
     private void revealHistoryTarget(TextView target,BooleanSupplier stillCurrent){
@@ -569,7 +580,7 @@ public class MainActivity extends Activity {
         selectedHeading.setText(m.title);
         selectedStatus.setText("Finished local record\n"+FinishUiOutcome.localTiming(m.started,m.finished,java.time.ZoneId.systemDefault(),Locale.getDefault())+
             "\n"+LivingProductState.delivery(m.delivery));
-        selectedAgentStatus.setText("Agent review unavailable");selectedTransferDetail.setText(m.transferExplanation()+"\n"+m.agentExplanation());
+        selectedAgentStatus.setText(productHebrewDetail!=null&&normalAgentBinding!=null?"Select a verified transcript section above; sharing requires current agent approval.":"Agent review unavailable");selectedTransferDetail.setText(m.transferExplanation()+"\n"+m.agentExplanation());
         selectedExport.setEnabled(true);renderEvidence();attachProductHebrewDetail();
     }
     private void renderEvidence(){

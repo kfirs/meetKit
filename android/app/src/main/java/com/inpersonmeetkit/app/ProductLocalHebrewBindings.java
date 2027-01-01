@@ -215,6 +215,14 @@ final class ProductLocalHebrewBindings implements AutoCloseable {
                 requireWorker();Presentation p=live.get();need(selected(p)&&p.offered==exact&&p.request==request);
                 return new Execution(shared(),p,request);
             }
+            public boolean shareCurrent(Offer exact,ProductHebrewExecution.Request request){
+                Presentation p=live.get();return selected(p)&&p.scope==exact.scope&&p.offered==exact&&p.request==request
+                    &&request!=null&&request.reopen()&&!request.canceled();
+            }
+            public boolean publishShareCurrent(Offer exact,ProductHebrewExecution.Request request,Runnable publication){
+                if(!shareCurrent(exact,request))return false;
+                return trust.publishUnderCurrentAuthority(identity,()->{if(shareCurrent(exact,request))publication.run();})&&shareCurrent(exact,request);
+            }
             public boolean publishCurrent(Offer exact,ProductHebrewExecution.Request request,LegacyTranscriptWorkerSpike.Result result,Runnable publication){
                 Presentation p=live.get();if(!selected(p)||p.scope!=exact.scope)return false;
                 if(request==null){if(exact.phase==ProductHebrewDetailSession.Phase.READY&&p.offered!=exact)return false;}

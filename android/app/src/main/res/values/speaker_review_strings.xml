@@ -24,4 +24,7 @@
     <string name="speaker_review_no_sample">No reliable exclusive sample available.</string>
     <string name="speaker_review_name_for">Optional name for %1$s</string>
     <string name="speaker_review_back">Back to speakers</string>
+    <string name="speaker_review_production_intro">Estimated speakers are section-specific. When local naming is available, saved names stay on this device for this exact verified transcript.</string>
+    <string name="speaker_review_names_unavailable">Local name editing is unavailable for this selection.</string>
+    <string name="speaker_review_cleanup_held">Speaker review unavailable: private cleanup could not be verified. Reopen only after recovery.</string>
 </resources>
