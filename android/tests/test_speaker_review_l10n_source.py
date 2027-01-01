@@ -4,7 +4,7 @@ def read(folder):
  return {x.get('name'):x.text for x in E.parse(root/'res'/folder/'speaker_review_strings.xml').getroot()}
 class Test(unittest.TestCase):
  def test_resources(self):
-  en=read('values');he=read('values-b+he');self.assertEqual(set(en),set(he));self.assertEqual(len(en),25)
+  en=read('values');he=read('values-b+he');self.assertEqual(set(en),set(he));self.assertEqual(len(en),28)
   for k,t in en.items():
    self.assertTrue(t and he[k]);self.assertTrue(t!=he[k] or k=="speaker_review_named");self.assertEqual(re.findall(r'%\d+\$[sd]',t),re.findall(r'%\d+\$[sd]',he[k]))
  def test_panel(self):

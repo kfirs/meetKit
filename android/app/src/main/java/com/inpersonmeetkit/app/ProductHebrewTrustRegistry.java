@@ -94,6 +94,8 @@ final class ProductHebrewTrustRegistry {
             public ProductHebrewExecution.Request authorizeTap(ProductHebrewDetailSession.Offer o,Action a)throws Exception{need(exact!=null);return exact.authorizeTap(o,a);}
             public ProductHebrewDetailSession.HostLease openOnWorker(ProductHebrewDetailSession.Offer o,ProductHebrewExecution.Request r)throws Exception{need(exact!=null);return exact.openOnWorker(o,r);}
             public boolean publishCurrent(ProductHebrewDetailSession.Offer o,ProductHebrewExecution.Request r,LegacyTranscriptWorkerSpike.Result result,Runnable publication){return exact!=null&&exact.publishCurrent(o,r,result,publication);}
+            public boolean shareCurrent(ProductHebrewDetailSession.Offer o,ProductHebrewExecution.Request r){ProductHebrewDetailSession.Binding e=exact;return e!=null&&e.shareCurrent(o,r)&&exact==e;}
+            public boolean publishShareCurrent(ProductHebrewDetailSession.Offer o,ProductHebrewExecution.Request r,Runnable publish){ProductHebrewDetailSession.Binding e=exact;return e!=null&&e.publishShareCurrent(o,r,()->{if(exact==e)publish.run();})&&exact==e;}
         };
     }
     static void ownerLost(AndroidProductHebrewTrust trust){

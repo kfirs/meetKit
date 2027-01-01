@@ -1,0 +1,48 @@
+from pathlib import Path
+import unittest
+P=Path(__file__).resolve().parents[1]/"app/src/main/java/com/inpersonmeetkit/app"
+def read(n):return (P/(n+".java")).read_text()
+class NormalAgentSource(unittest.TestCase):
+    def test_default_disabled_shared_host_and_no_legacy_activation(self):
+        m=read("MainActivity")
+        self.assertIn("NormalAgentBinding trustedNormalAgentBinding(){return null;}",m)
+        self.assertIn("trustedSelectedAgentFactory(){return null;}",m)
+        self.assertIn("new ProductHebrewDetailPanel(this,trustedProductHebrewDetailBinding(),normalAgentBinding)",m)
+        self.assertIn("normalAgentBinding!=null?normalAgentBinding:trustedPairingSettingsBinding(),RECONCILE,()->{},false",m)
+        p=read("ProductHebrewDetailPanel")
+        self.assertIn("!agentBusy()&&session.agentAvailable(agentBinding)",p)
+        self.assertNotIn("AgentInsightPanel",p)
+    def test_new_cold_read_one_explicit_action_and_exact_pin(self):
+        s=read("ProductHebrewDetailSession")
+        self.assertIn("fresh=binding.authorizeTap(choice.offer,Action.REOPEN_LOCAL)",s)
+        self.assertIn("binding.shareCurrent(choice.offer,fresh)",s)
+        self.assertIn("displayRequest=null;displayResult=null;state=new State(Phase.REOPEN_ONLY,null)",s)
+        self.assertIn("!started.compareAndSet(false,true)",s)
+        self.assertIn("MeetingAgentSelectedSession.open(owner,request,choice,pin,agent)",s)
+        self.assertIn("if(read!=null)read.request.cancel()",s)
+        b=read("ProductLocalHebrewBindings")
+        self.assertIn("p.request==request",b)
+        self.assertIn("trust.publishUnderCurrentAuthority(identity,()->{if(shareCurrent(exact,request))publication.run();})",b)
+    def test_explicit_consent_retirement_and_disposal(self):
+        v=read("MeetingAgentSelectedReviewPanel")
+        self.assertEqual(v.count("controller.confirm(true)"),1)
+        self.assertIn("confirm.setOnClickListener",v)
+        self.assertIn("controller.cancelPreview()",v)
+        self.assertIn("lab.session.gate.observeInvalidation",v)
+        self.assertIn('destination.setText("");preview.setText("");result.setText("");',v)
+        p=read("ProductHebrewDetailPanel")
+        self.assertIn("activeRead!=read||agentReservation!=token||!read.current()||!current()",p)
+        self.assertIn("!agentOpening&&!agentClosing&&!AGENT_RESOURCES.outstanding()",p)
+        self.assertIn("if(!old.session.reserveDisposal())return",p)
+        self.assertIn("activeRead=null;session.retireShare()",p)
+        self.assertIn("read.openForPresentation()",p)
+        self.assertIn("AGENT_RESOURCES.reserve()",p)
+        self.assertIn("OpenPhase.DENIED_NO_RESOURCE)AGENT_RESOURCES.verifiedDrain(token)",p)
+        self.assertIn("OpenPhase.CLEANUP_HELD)AGENT_RESOURCES.unknown(token)",p)
+        self.assertIn("if(closed)AGENT_RESOURCES.verifiedDrain(token);else AGENT_RESOURCES.unknown(token)",p)
+    def test_disconnect_is_local_fence_before_worker(self):
+        p=read("PairingPanelSession")
+        self.assertIn("default boolean retireSelectedReviews(){return false;}",p)
+        self.assertLess(p.index("if(!binding.retireSelectedReviews())"),p.index("proposal=null;launch(action,null,null)"))
+        self.assertIn("if(selectedReviewEnabled&&p.connectedLastVerified)",p)
+if __name__=="__main__":unittest.main()

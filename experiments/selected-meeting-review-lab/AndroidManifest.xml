@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.meetmekit.selectedmeetingreviewlab">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
+    <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Selected meeting review lab"/>
+</manifest>

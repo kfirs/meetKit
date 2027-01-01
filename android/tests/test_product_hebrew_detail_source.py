@@ -11,7 +11,7 @@ class ProductHebrewDetailSource(unittest.TestCase):
         a=read('MainActivity')
         self.assertIn('trustedProductHebrewDetailBinding(){return ProductHebrewTrustRegistry.detail();}',a)
         self.assertIn('if(LegacyTranscriptProductCoordinator.available(this)){\n            transcriptStatus=',a)
-        self.assertIn('new ProductHebrewDetailPanel(this,trustedProductHebrewDetailBinding())',a)
+        self.assertIn('new ProductHebrewDetailPanel(this,trustedProductHebrewDetailBinding(),normalAgentBinding)',a)
         self.assertIn('identify(send,"agent_unavailable");send.setEnabled(false)',a)
         self.assertNotIn('offerAgentSource',read('ProductHebrewDetailPanel'))
         self.assertNotIn('ProductHebrewDetail', (ROOT/'app/src/main/AndroidManifest.xml').read_text())

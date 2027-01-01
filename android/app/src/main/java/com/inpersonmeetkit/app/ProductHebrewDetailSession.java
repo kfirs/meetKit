@@ -51,6 +51,10 @@ final class ProductHebrewDetailSession {
          * no I/O or asynchronous callback. The host must deny on uncertainty. */
         boolean publishCurrent(Offer exact,ProductHebrewExecution.Request request,
                                LegacyTranscriptWorkerSpike.Result result,Runnable publication);
+        /** Separate selected cold-read gate after the explicit REOPEN tap has
+         * superseded the displayed request. No default authority, no I/O. */
+        default boolean shareCurrent(Offer exact,ProductHebrewExecution.Request request){return false;}
+        default boolean publishShareCurrent(Offer exact,ProductHebrewExecution.Request request,Runnable publication){return false;}
     }
     interface Listener {void changed(State state);}
     static final class Display {
@@ -85,7 +89,8 @@ final class ProductHebrewDetailSession {
     private State state=new State(Phase.UNAVAILABLE,null);
     private Offer offer;private boolean busy;private ProductHebrewExecution.Request request,displayRequest;
     private LegacyTranscriptWorkerSpike.Result displayResult;
-    private ProductHebrewShareSource.Choice shareChoice;
+    private volatile ProductHebrewShareSource.Choice shareChoice;
+    private volatile ShareRead shareRead;
     ProductHebrewDetailSession(Binding binding,Executor worker,Executor ui,Listener listener){
         this.binding=binding;this.worker=Objects.requireNonNull(worker);this.ui=Objects.requireNonNull(ui);this.listener=Objects.requireNonNull(listener);
     }
@@ -108,7 +113,7 @@ final class ProductHebrewDetailSession {
     }
     boolean draining(){return busy;}
     /** Metadata only; no implicit reopen or recognition. */
-    void check(){if(state.canCheck())inspect();}
+    void check(){if(shareRead==null&&state.canCheck())inspect();}
     private void inspect(){
         Scope s=scope;if(busy||!live(s)||s.recoveryHint)return;
         offer=null;busy=true;show(Phase.CHECKING,null);
@@ -125,7 +130,7 @@ final class ProductHebrewDetailSession {
         if(!publish(value,null,null,()->{offer=value;show(value.phase,null);})){detach();}
     }
     boolean action(boolean reopen){
-        Scope s=scope;Offer exact=offer;if(busy||!live(s)||exact==null||exact.scope!=s||
+        Scope s=scope;Offer exact=offer;if(shareRead!=null||busy||!live(s)||exact==null||exact.scope!=s||
             (reopen?!state.canReopen():!state.canStart()))return false;
         Action action=reopen?Action.REOPEN_LOCAL:Action.TRANSCRIBE_LOCAL;
         ProductHebrewExecution.Request r;
@@ -179,7 +184,77 @@ final class ProductHebrewDetailSession {
         }))return null;
         shareChoice=selected[0];return shareChoice;
     }
-    void retireShare(){ProductHebrewShareSource.Choice old=shareChoice;shareChoice=null;if(old!=null)old.retire();}
+    void retireShare(){
+        ShareRead read=shareRead;shareRead=null;ProductHebrewShareSource.Choice old=shareChoice;shareChoice=null;
+        try{if(read!=null)read.request.cancel();}catch(RuntimeException ignored){/* local fence retired */}
+        finally{if(old!=null)try{old.retire();}catch(RuntimeException ignored){/* ticket retired */}}
+    }
+    boolean agentAvailable(MeetingAgentSelectedSession.Binding agent){
+        Scope s=scope;try{return agent!=null&&shareRead==null&&live(s)&&agent.available(s);}catch(RuntimeException held){return false;}
+    }
+    /** One actual explicit tap, new independently authorized cold read.
+     * No automatic dispatch. The old local display authority is superseded
+     * and hidden immediately; the new held read revalidates every byte. */
+    ShareRead beginShare(int section,MeetingAgentSelectedSession.Binding agent){
+        if(!agentAvailable(agent)||busy)return null;
+        ProductHebrewShareSource.Choice choice=chooseShare(section);if(choice==null)return null;
+        ProductHebrewExecution.Request fresh=null;
+        try{
+            if(!agentAvailable(agent))throw new IllegalStateException();
+            fresh=binding.authorizeTap(choice.offer,Action.REOPEN_LOCAL);
+            if(fresh==null||!choice.exact(fresh)||!binding.shareCurrent(choice.offer,fresh))throw new IllegalStateException();
+            ShareRead next=new ShareRead(choice,fresh,agent);shareRead=next;
+            if(!next.current())throw new IllegalStateException();
+            displayRequest=null;displayResult=null;state=new State(Phase.REOPEN_ONLY,null);listener.changed(state);
+            return next;
+        }catch(Exception|LinkageError held){
+            if(fresh!=null)fresh.cancel();retireShare();show(Phase.REOPEN_ONLY,null);return null;
+        }
+    }
+    final class ShareRead {
+        final ProductHebrewShareSource.Choice choice;final ProductHebrewExecution.Request request;
+        final MeetingAgentSelectedSession.Binding agent;
+        private final java.util.concurrent.atomic.AtomicBoolean started=new java.util.concurrent.atomic.AtomicBoolean();
+        private ShareRead(ProductHebrewShareSource.Choice c,ProductHebrewExecution.Request r,MeetingAgentSelectedSession.Binding a){choice=c;request=r;agent=a;}
+        boolean current(){
+            try{return shareRead==this&&shareChoice==choice&&choice.exact(request)&&live(choice.offer.scope)&&binding.shareCurrent(choice.offer,request)&&agent.available(choice.offer.scope);}
+            catch(RuntimeException held){return false;}
+        }
+        /** Worker-only open. Unverified exceptions after a lease attempt
+         * are deliberately held; a null result never implies cleanup. */
+        OpenResult openForPresentation(){
+            if(!current()||!started.compareAndSet(false,true))return OpenResult.denied();
+            HostLease owner;
+            try{owner=binding.openOnWorker(choice.offer,request);if(owner==null)return OpenResult.held();}
+            catch(Exception|LinkageError unknown){return OpenResult.held();}
+            if(!current()){
+                try{owner.close();return OpenResult.denied();}
+                catch(Exception|LinkageError unknown){return OpenResult.held();}
+            }
+            ProductHebrewShareSource.Pin pin=new ProductHebrewShareSource.Pin(){
+                public boolean current(ProductHebrewShareSource.Choice c,LocalHebrewPilotAuthorization.State state){return c==choice&&ShareRead.this.current();}
+                public boolean withCurrent(ProductHebrewShareSource.Choice c,LocalHebrewPilotAuthorization.State state,Runnable publish){
+                    return current(c,state)&&binding.publishShareCurrent(choice.offer,request,()->{if(current(c,state))publish.run();})&&current(c,state);
+                }
+            };
+            try{return OpenResult.opened(MeetingAgentSelectedSession.open(owner,request,choice,pin,agent));}
+            catch(Exception|LinkageError unknown){return OpenResult.held();}
+        }
+        /** Direct host regression entry; product UI consumes typed outcome. */
+        MeetingAgentSelectedSession open()throws Exception{
+            OpenResult result=openForPresentation();
+            if(result.phase!=OpenPhase.OPENED)throw new java.io.IOException(result.phase.name());
+            return result.session;
+        }
+    }
+    enum OpenPhase { OPENED, DENIED_NO_RESOURCE, CLEANUP_HELD }
+    static final class OpenResult {
+        final OpenPhase phase;final MeetingAgentSelectedSession session;
+        private OpenResult(OpenPhase phase,MeetingAgentSelectedSession session){this.phase=phase;this.session=session;}
+        static OpenResult opened(MeetingAgentSelectedSession session){return new OpenResult(OpenPhase.OPENED,Objects.requireNonNull(session));}
+        static OpenResult denied(){return new OpenResult(OpenPhase.DENIED_NO_RESOURCE,null);}
+        static OpenResult held(){return new OpenResult(OpenPhase.CLEANUP_HELD,null);}
+    }
     /** Paging exposes another section; pin the same exact authority again. */
     boolean withCurrentDisplay(Runnable publication){
         Offer exact=offer;ProductHebrewExecution.Request r=displayRequest;LegacyTranscriptWorkerSpike.Result result=displayResult;

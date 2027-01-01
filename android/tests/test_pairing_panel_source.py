@@ -7,7 +7,8 @@ LAB=ROOT/"experiments/pairing-ui-lab"
 class PairingPanelSource(unittest.TestCase):
     def test_normal_main_disabled_binding_and_no_selected_route(self):
         source=(JAVA/"MainActivity.java").read_text()
-        self.assertIn("new PairingSettingsPanel(this,null,RECONCILE)",source)
+        self.assertIn("trustedPairingSettingsBinding(){return null;}",source)
+        self.assertIn("new PairingSettingsPanel(this,normalAgentBinding!=null?normalAgentBinding:trustedPairingSettingsBinding(),RECONCILE,()->{},false)",source)
         self.assertIn('identify(send,"agent_unavailable");send.setEnabled(false)',source)
         self.assertIn('detailBack.clear();if(connectionPanel!=null)connectionPanel.detach();retireSelectedAgent();super.onPause()',source)
         self.assertNotIn("PairingFixture",source)
@@ -26,6 +27,18 @@ class PairingPanelSource(unittest.TestCase):
         self.assertIn("p.used=true;proposal=null;if(binding!=null)detach();return;",session)
         self.assertIn("if(inFlight){show(waiting());return;}",session)
         self.assertIn("binding.send(permit,selected,consent)",session)
+    def test_settings_only_composition_does_not_read_or_share_selected_content(self):
+        session=(JAVA/"PairingPanelSession.java").read_text()
+        panel=(JAVA/"PairingSettingsPanel.java").read_text()
+        self.assertIn("owner::runOnUiThread,this::render,selectedReviewEnabled",panel)
+        self.assertIn("if(selectedReviewEnabled&&p.connectedLastVerified)",session)
+        for guard in ("Proposal preview(){\n        if(!selectedReviewEnabled)return null;",
+                      "void accept(Proposal p){\n        if(!selectedReviewEnabled)return;",
+                      "void pull(){if(!selectedReviewEnabled)return;",
+                      "else if(selected!=null){\n                    if(!selectedReviewEnabled)throw new IOException();"):
+            self.assertIn(guard,session)
+        self.assertIn("this(binding,worker,publish,listener,true)",session)
+        self.assertIn("this(owner,binding,worker,onPresentationChanged,true)",panel)
     def test_fixture_isolated_manifest(self):
         root=ET.parse(LAB/"AndroidManifest.xml").getroot()
         self.assertEqual(root.get("package"),"com.inpersonmeetkit.app.pairinglab")

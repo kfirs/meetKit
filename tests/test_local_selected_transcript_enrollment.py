@@ -72,6 +72,39 @@ class Enrollment(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM bindings').fetchone()[0],1)
             self.assertEqual(db.execute('SELECT COUNT(*) FROM requests').fetchone()[0],1)
+    def test_selected_result_cancel_lost_response_cold_and_other_recipient_unchanged(self):
+        active=self.pair_active()
+        e=self.envelope()
+        r=self.post('prepare',e,self.ot,prefix=TRANSPORT)
+        self.post('resolve',{'request_id':r['request_id']},self.at,prefix=TRANSPORT)
+        result=self.result(r);self.post('return',result,self.at,prefix=TRANSPORT)
+        other={**self.pair,'agent_config_id':str(uuid4()),'agent_principal':self.other}
+        started=self.post('begin',{**other,'duration_seconds':3600},self.ot)
+        g={**other,'enrollment_id':started['enrollment_id']}
+        self.post('accept',g,self.bt);self.post('confirm',g,self.ot)
+        other_e={**e,**other,'meeting_id':str(uuid4())}
+        other_r=self.post('prepare',other_e,self.ot,prefix=TRANSPORT)
+        self.post('resolve',{'request_id':other_r['request_id']},self.bt,prefix=TRANSPORT)
+        other_result=self.result(other_r);self.post('return',other_result,self.bt,prefix=TRANSPORT)
+        # Explicit owner metadata cancel, not a new send. Lose the response.
+        meta={k:r[k] for k in IDENT+('envelope_digest',)}
+        self.post('cancel',meta,self.bt,403,prefix=TRANSPORT)
+        self.post('cancel',meta,self.ot,prefix=TRANSPORT)
+        self.store=LocalEnrollmentStore(self.path,clock=lambda:self.now);self.app=self.client()
+        self.assertEqual(self.post('reconcile',meta,self.ot,prefix=TRANSPORT),{'state':'canceled'})
+        self.assertEqual(self.post('cancel',meta,self.ot,prefix=TRANSPORT),{'state':'canceled'})
+        self.post('cancel',{**meta,'envelope_digest':'c'*64},self.ot,403,prefix=TRANSPORT)
+        self.post('result',r,self.ot,403,prefix=TRANSPORT)
+        self.post('return',result,self.at,403,prefix=TRANSPORT)
+        self.post('prepare',e,self.ot,403,prefix=TRANSPORT)
+        self.post('resolve',{'request_id':r['request_id']},self.at,403,prefix=TRANSPORT)
+        self.assertEqual(self.post('result',other_r,self.ot,prefix=TRANSPORT),other_result)
+        self.assertEqual(self.post('pairing',self.pair,self.ot,prefix=TRANSPORT)['state'],'active')
+        self.assertEqual(self.post('status',{**self.pair,'enrollment_id':active['enrollment_id']},self.ot)['state'],'active')
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT envelope,result,revoked FROM requests WHERE id=?',(r['request_id'],)).fetchone(),(None,None,1))
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM requests').fetchone()[0],2)
+
     def test_role_scope_and_conflict(self):
         for t in (self.at,self.bt,'X'*48):self.post('begin',self.begin,t,403)
         self.post('begin',self.begin,None,401);g=self.grant()

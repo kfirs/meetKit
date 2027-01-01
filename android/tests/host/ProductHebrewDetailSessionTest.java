@@ -21,7 +21,7 @@ public final class ProductHebrewDetailSessionTest {
     static final class BindingFixture implements Binding {
         final FHost host;final String pack;final Map<String,ProductLocalAudioWitness> originals=new HashMap<>();
         Scope current;Runnable retire;Offer issued;ProductHebrewExecution.Request latest;int checks,actions,opens;
-        Action wrongAction;Phase blocked;boolean denyPublish;
+        Action wrongAction;Phase blocked;boolean denyPublish;boolean invalidateAfterOpen,throwLeaseClose;int leaseCloses;
         BindingFixture(FHost host,String pack){this.host=host;this.pack=pack;}
         public void attach(Scope exact,Runnable invalidated){current=exact;retire=invalidated;host.generation=exact.generation;host.selected=true;}
         public void retire(Scope exact){if(current==exact){current=null;host.selected=false;issued=null;}}
@@ -38,13 +38,16 @@ public final class ProductHebrewDetailSessionTest {
         }
         public HostLease openOnWorker(Offer exact,ProductHebrewExecution.Request request)throws Exception{
             need(current(exact.scope)&&exact==issued&&latest==request);opens++;
-            return new HostLease(){public ProductHebrewExecution.Host host(){return host;}public void close(){}};
+            if(invalidateAfterOpen)host.selected=false;
+            return new HostLease(){public ProductHebrewExecution.Host host(){return host;}public void close()throws Exception{leaseCloses++;if(throwLeaseClose)throw new java.io.IOException("synthetic lease close unknown");}};
         }
         public boolean publishCurrent(Offer exact,ProductHebrewExecution.Request request,LegacyTranscriptWorkerSpike.Result result,Runnable publication){
             if(denyPublish||!current(exact.scope)||exact!=issued||request!=null&&latest!=request)return false;
             if(result!=null&&!result.meeting.equals(exact.scope.meeting))return false;
             publication.run();return true;
         }
+        public boolean shareCurrent(Offer exact,ProductHebrewExecution.Request request){return !denyPublish&&current(exact.scope)&&exact==issued&&latest==request&&request.reopen()&&!request.canceled();}
+        public boolean publishShareCurrent(Offer exact,ProductHebrewExecution.Request request,Runnable publication){if(!shareCurrent(exact,request))return false;publication.run();return shareCurrent(exact,request);}
         void revoke(){host.selected=false;retire.run();}
     }
     public static void main(String[] args)throws Exception{

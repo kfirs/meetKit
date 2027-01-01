@@ -24,4 +24,7 @@
     <string name="speaker_review_no_sample">אין דוגמה מהימנה של דובר יחיד.</string>
     <string name="speaker_review_name_for">שם לבחירה עבור %1$s</string>
     <string name="speaker_review_back">חזרה לדוברים</string>
+    <string name="speaker_review_production_intro">זיהוי הדוברים משוער ונפרד לכל קטע. כששמירת שמות מקומית זמינה, השמות נשארים במכשיר עבור התמלול המאומת המסוים הזה.</string>
+    <string name="speaker_review_names_unavailable">עריכת שם מקומי אינה זמינה עבור הבחירה הזו.</string>
+    <string name="speaker_review_cleanup_held">סקירת דוברים אינה זמינה: לא ניתן לאמת את סגירת האחסון הפרטי. פתחו מחדש רק לאחר התאוששות.</string>
 </resources>

@@ -14,13 +14,13 @@ class Source(unittest.TestCase):
   self.assertIn('selection!=exact',s);self.assertIn('!current()||!exact.available()',s)
   self.assertIn('old.retire()',s);self.assertIn('name.setText("")',s)
   self.assertIn('name.setSaveEnabled(false)',s);self.assertIn('IME_FLAG_NO_PERSONALIZED_LEARNING',s)
-  self.assertIn('setMinHeight(dp(48))',s);self.assertIn('new SynchronousQueue<>()',s)
+  self.assertIn('setMinHeight(dp(48))',s);self.assertIn('new ArrayBlockingQueue<>(1)',s)
  def test_exact_worker_scope(self):
   s=(P/'SpeakerReviewSelection.java').read_text()
   for field in ('owner','installation','meeting','epoch','witness','textResult'):
    self.assertIn('t.expected.'+field,s)
   self.assertIn('binding.current(scope)',s)
-  self.assertIn('if(!explicit||presenter!=null)',s)
+  self.assertIn('if(!explicit||opened||presenter!=null||durable!=null)',s)
   self.assertIn('presenter.name(identity,key,name,true,this::current)',s)
   self.assertIn('label.speaker<0',s);self.assertIn('Reason.OVERLAP',s)
 if __name__=='__main__':unittest.main()

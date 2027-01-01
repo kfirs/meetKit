@@ -19,6 +19,9 @@ final class PairingPanelSession {
         boolean publishCurrent(AgentTranscriptHandoff.Connection expected,Runnable action);
         /** Called on attach/detach, synchronously retire UI and dispatch lease on detach. */
         void visible(boolean enabled);
+        /** Settings-only disconnect must synchronously retire selected review
+         * dispatch/presentation before worker cancellation. No default grant. */
+        default boolean retireSelectedReviews(){return false;}
         /** Read-only, exact selection/receipt, fresh authorization on worker. */
         Review read(PairingSettingsController.PairingPermit permit)throws Exception;
         /** Exact held selection; consent already one-use and bound to the displayed envelope. */
@@ -51,11 +54,14 @@ final class PairingPanelSession {
     }
     interface Listener {void changed(State value);}
     static final String UNAVAILABLE="No verified agent connection is available here yet. Names stay on this device; no sharing is granted.";
-    private final Binding binding;private final Executor worker,publish;private final Listener listener;
+    private final Binding binding;private final boolean selectedReviewEnabled;private final Executor worker,publish;private final Listener listener;
     private volatile long epoch;private volatile boolean visible;private volatile AgentTranscriptHandoff.Connection attachedRecipient;
     private State state=unavailable();private Proposal proposal;private boolean inFlight;
     PairingPanelSession(Binding binding,Executor worker,Executor publish,Listener listener){
-        this.binding=binding;this.worker=Objects.requireNonNull(worker);this.publish=Objects.requireNonNull(publish);this.listener=Objects.requireNonNull(listener);
+        this(binding,worker,publish,listener,true);
+    }
+    PairingPanelSession(Binding binding,Executor worker,Executor publish,Listener listener,boolean selectedReviewEnabled){
+        this.binding=binding;this.selectedReviewEnabled=selectedReviewEnabled;this.worker=Objects.requireNonNull(worker);this.publish=Objects.requireNonNull(publish);this.listener=Objects.requireNonNull(listener);
     }
     private static State unavailable(){return new State("",UNAVAILABLE,null,Review.none(),false);}
     private State waiting(){return new State("","Checking verified connection…",null,Review.none(),true);}
@@ -75,9 +81,13 @@ final class PairingPanelSession {
     void act(PairingSettingsController.Action action){
         if(!live(epoch)){if(binding!=null)detach();return;}
         if(!visible||!state.allows(action))return;
+        if(action==PairingSettingsController.Action.DISCONNECT&&!selectedReviewEnabled){
+            try{if(!binding.retireSelectedReviews()){detach();return;}}catch(RuntimeException held){detach();return;}
+        }
         proposal=null;launch(action,null,null);
     }
     Proposal preview(){
+        if(!selectedReviewEnabled)return null;
         if(!live(epoch)){if(binding!=null)detach();return null;}
         if(!visible||!state.canShare())return null;
         proposal=new Proposal(state.review.selection,attachedRecipient,epoch);
@@ -85,6 +95,7 @@ final class PairingPanelSession {
     }
     void cancel(Proposal p){if(proposal==p)proposal=null;}
     void accept(Proposal p){
+        if(!selectedReviewEnabled)return;
         if(p==null||p!=proposal||p.used)return;
         if(p.epoch!=epoch||!visible||!state.canShare()||!live(epoch)
                 ||p.selection!=state.review.selection||p.recipient!=binding.recipient()){p.used=true;proposal=null;if(binding!=null)detach();return;}
@@ -92,7 +103,7 @@ final class PairingPanelSession {
         try{launch(null,p.selection,AgentTranscriptHandoff.Consent.explicit(p.selection,p.recipient,true));}
         catch(Exception held){show(unavailable());}
     }
-    void pull(){if(!live(epoch)){if(binding!=null)detach();return;}if(visible&&state.canPull()){proposal=null;launch(null,state.review.selection,null);}}
+    void pull(){if(!selectedReviewEnabled)return;if(!live(epoch)){if(binding!=null)detach();return;}if(visible&&state.canPull()){proposal=null;launch(null,state.review.selection,null);}}
     private static String status(PairingSettingsController.Phase p){
         switch(p){
             case EMPTY:return "Verified recipient available. Create a connection to continue.";
@@ -110,7 +121,7 @@ final class PairingPanelSession {
         if(!live(e))throw new IOException();
         PairingSettingsController.View p=binding.controller().view();
         Review r=Review.none();
-        if(p.connectedLastVerified){
+        if(selectedReviewEnabled&&p.connectedLastVerified){
             PairingSettingsController.PairingPermit permit=binding.controller().confirmedSlotForFreshCheck();
             if(live(e)&&permit.current())r=binding.read(permit);
             if(!permit.current())return unavailable();
@@ -133,6 +144,7 @@ final class PairingPanelSession {
                     case DISCONNECT:c.disconnect(true);break;
                 }
                 else if(selected!=null){
+                    if(!selectedReviewEnabled)throw new IOException();
                     PairingSettingsController.PairingPermit permit=c.confirmedSlotForFreshCheck();
                     if(!live(e)||!permit.current())throw new IOException();
                     if(consent!=null)binding.send(permit,selected,consent);else binding.pull(permit,selected);
