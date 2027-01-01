@@ -23,4 +23,5 @@
     <string name="speaker_review_no_words">No matching timed words available.</string>
     <string name="speaker_review_no_sample">No reliable exclusive sample available.</string>
     <string name="speaker_review_name_for">Optional name for %1$s</string>
+    <string name="speaker_review_back">Back to speakers</string>
 </resources>
